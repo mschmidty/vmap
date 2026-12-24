@@ -53,9 +53,9 @@ harmonize_plots <- function(plot_list, species_list, aoi, crs = "EPSG:5070") {
     sf::st_join(
       aoi |> dplyr::select("ecoregion_l3_code", "ecoregion_l3"),
       join = sf::st_intersects,
-      left = TRUE,
-      largest = TRUE
-    )
+      left = TRUE
+    ) |>
+    dplyr::distinct(.data$source, .data$source_plot_id, .keep_all = TRUE)
 
   plot_keys <- plots |>
     sf::st_drop_geometry() |>
