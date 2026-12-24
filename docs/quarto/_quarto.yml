@@ -1,0 +1,16 @@
+project:
+  type: default
+  output-dir: ../src/content/docs
+
+format:
+  gfm:
+    variant: +yaml_metadata_block+tex_math_dollars
+    fig-format: png
+    fig-dpi: 160
+    df-print: kable
+
+execute:
+  echo: false
+  warning: false
+  message: false
+  freeze: auto

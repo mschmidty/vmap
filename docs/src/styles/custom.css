@@ -1,0 +1,25 @@
+@import 'https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css';
+
+/* Subtle forest/earth accent palette tailored to vmap */
+:root {
+  --sl-color-accent-low: #132a1d;
+  --sl-color-accent: #2d6a4f;
+  --sl-color-accent-high: #95d5b2;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d8f3dc;
+  --sl-color-accent: #2d6a4f;
+  --sl-color-accent-high: #1b4332;
+}
+
+/* Keep Quarto-generated tables and figures crisp and full-width */
+.sl-markdown-content img {
+  border-radius: 0.5rem;
+  border: 1px solid var(--sl-color-gray-5);
+}
+
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+}

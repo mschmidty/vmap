@@ -1,0 +1,201 @@
+---
+title: "Southern Rockies Pilot Results"
+description: "Spatial block CV validation for the 11-group tree species hurdle ensemble, multi-model stacking comparison, and harmonized tree canopy cover baseline."
+sidebar:
+  order: 1
+---
+
+```{r setup, include=FALSE}
+proj_root <- normalizePath("../../..", mustWork = TRUE)
+if (file.exists(file.path(proj_root, "renv", "activate.R"))) {
+  invisible(utils::capture.output(suppressMessages(renv::load(proj_root))))
+}
+
+library(dplyr)
+library(ggplot2)
+library(knitr)
+
+store_path <- file.path(proj_root, "_targets")
+tc <- targets::tar_read(tree_community_eval, store = store_path)
+tg <- targets::tar_read(tree_group_targets, store = store_path)
+mc_tree <- targets::tar_read(model_cover_tree, store = store_path)
+mc_cov <- targets::tar_read(model_canopy_cover, store = store_path)
+mc_hgt <- targets::tar_read(model_canopy_height, store = store_path)
+
+theme_vmap <- theme_minimal(base_size = 12) +
+  theme(
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(face = "bold", size = 13),
+    plot.subtitle = element_text(color = "#4b5563", size = 10.5),
+    legend.position = "bottom"
+  )
+```
+
+This report is rendered directly from the `vmap` `{targets}` store via Quarto (`docs/quarto/results/southern-rockies-pilot.qmd`) into Astro Markdown. All validation metrics use **50 km `plot_id`-grouped spatial block cross-validation** (zero remeasurement leakage) on the **Southern Rockies EPA Level III ecoregion (`US_L3CODE = 21`)** using `2022–2025` public-land FIA (`OWNGRPCD` 10/20/30) and exact-coordinate BLM AIM plots (`N = 2,092` visits for tree species; `2,571` visits for structural baselines) with cached summer Landsat C2 L2, 3DEP + HLI (with FIA published topography override on FIA training rows), annual PRISM, SoilGrids, and MTBS fire history.
+
+## 1. Multi-Model Ensemble Comparison (Stage 1 Presence)
+
+Each of the **11 active Southern Rockies tree species groups** is modeled with three base learners (`ranger`, `lightgbm`, `xgboost`) on identical spatial block CV folds and combined via **nested out-of-fold convex stacking** (optimizing simplex weights $w_m \ge 0, \sum w_m = 1$ strictly on training folds to minimize binary log-loss).
+
+```{r ensemble-presence-table}
+tc$ensemble_summary$presence |>
+  arrange(mean_log_loss) |>
+  transmute(
+    Model = model,
+    `Mean ROC-AUC` = round(mean_roc_auc, 3),
+    `Mean PR-AUC` = round(mean_pr_auc, 3),
+    `Mean Brier` = round(mean_brier, 4),
+    `Mean Log-Loss` = round(mean_log_loss, 3)
+  ) |>
+  kable()
+```
+
+```{r ensemble-comparison, fig.width=8, fig.height=4.2}
+ens_df <- tc$ensemble_summary$presence |>
+  mutate(
+    is_ens = model %in% c("convex_stack", "equal_blend"),
+    model = reorder(model, -mean_log_loss)
+  )
+
+ggplot(ens_df, aes(x = model, y = mean_log_loss, fill = is_ens)) +
+  geom_col(width = 0.62, show.legend = FALSE) +
+  geom_text(
+    aes(label = sprintf("%.3f", mean_log_loss)),
+    hjust = -0.15,
+    size = 3.6
+  ) +
+  coord_flip(ylim = c(0, max(ens_df$mean_log_loss) * 1.15)) +
+  scale_fill_manual(values = c("FALSE" = "#94a3b8", "TRUE" = "#2d6a4f")) +
+  labs(
+    title = "Stage 1 Presence Calibration Across Base Learners vs. Ensembles",
+    subtitle = "Mean binary log-loss across 11 Southern Rockies tree groups (lower is better)",
+    x = NULL,
+    y = "Mean Spatial CV Log-Loss"
+  ) +
+  theme_vmap
+```
+
+Both `convex_stack` (`log-loss = 0.268`, `Brier = 0.0827`) and `equal_blend` (`0.270`) beat every individual learner on probability calibration—substantially correcting `lightgbm`'s overconfident tail probabilities (`log-loss = 0.388`) while preserving strong ranking (`ROC-AUC = 0.891–0.893`).
+
+## 2. Per-Group Spatial Block CV Performance
+
+```{r group-roc, fig.width=8.2, fig.height=4.8}
+pg <- tc$per_group_summary |>
+  left_join(
+    tg$active_groups |> select(group_id, group_label, functional_class),
+    by = "group_id"
+  ) |>
+  mutate(group_label = reorder(group_label, roc_auc))
+
+ggplot(pg, aes(x = group_label, y = roc_auc, fill = functional_class)) +
+  geom_col(width = 0.68) +
+  geom_text(aes(label = sprintf("%.3f", roc_auc)), hjust = -0.15, size = 3.5) +
+  coord_flip(ylim = c(0, 1.05)) +
+  scale_fill_manual(
+    values = c("conifer" = "#2d6a4f", "hardwood" = "#d97706"),
+    name = "Functional Class"
+  ) +
+  labs(
+    title = "Spatial Block CV ROC-AUC by Tree Species Group",
+    subtitle = "Nested out-of-fold 3-engine convex stack (50 km blocks, zero plot_id leakage)",
+    x = NULL,
+    y = "Spatial CV ROC-AUC"
+  ) +
+  theme_vmap
+```
+
+```{r per-group-table}
+pg |>
+  arrange(desc(roc_auc)) |>
+  transmute(
+    `Species Group` = as.character(group_label),
+    `Pos. Train Plots` = n_pos,
+    `ROC-AUC` = round(roc_auc, 3),
+    `PR-AUC` = round(pr_auc, 3),
+    `Brier` = round(brier_score, 4),
+    `TSS` = round(tss, 3),
+    `Cond. BA RMSE (m²/ha)` = round(cond_ba_rmse, 2),
+    `90% BA Coverage` = round(cond_ba_coverage, 3)
+  ) |>
+  kable()
+```
+
+### Community Dominant Tree Group & Coordinate Precision Diagnostics
+
+Deriving the 12-class dominant tree group ($\arg\max_g \widehat{\text{BA}}_g$, gated to `non_forest` when $\max_g \hat{p}_g < 0.25$) illustrates the measurable impact of FIA coordinate fuzzing:
+
+```{r community-table}
+bind_rows(
+  tc$dominant_metrics |> mutate(Stratum = "Overall"),
+  tc$dominant_metrics_by_precision |>
+    mutate(Stratum = paste("coord_precision =", coord_precision)) |>
+    select(-coord_precision)
+) |>
+  transmute(
+    Stratum,
+    N = n,
+    Accuracy = round(accuracy, 3),
+    `Macro-F1` = round(macro_f1, 3),
+    `Balanced Accuracy` = round(balanced_accuracy, 3)
+  ) |>
+  kable()
+```
+
+Exact-coordinate BLM AIM plots achieve **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"])`** 12-class accuracy (`r sprintf("%.3f", tc$dominant_metrics_by_precision$balanced_accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"])` balanced accuracy) compared to **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "fuzzed"])`** on fuzzed public FIA plots.
+
+## 3. Structural Baselines & Cross-Protocol Harmonization Fix
+
+Separating harmonized tree canopy cover (`cover_tree_pct`: BLM AIM `FH_TreeCover` + FIA `LIVE_CANOPY_CVR_PCT`) from unharmonized `canopy_cover_pct` (which previously mixed AIM total foliar cover with FIA tree-only cover) eliminated the severe cross-protocol source bias:
+
+```{r structural-table}
+bind_rows(
+  mc_cov$cv_metrics_by_source |> mutate(Target = "canopy_cover_pct (unharmonized)"),
+  mc_tree$cv_metrics_by_source |> mutate(Target = "cover_tree_pct (harmonized)"),
+  mc_hgt$cv_metrics_by_source |> mutate(Target = "canopy_height_m")
+) |>
+  transmute(
+    Target,
+    Source = source,
+    N = n,
+    RMSE = round(rmse, 2),
+    `R²` = round(rsq, 3),
+    Bias = round(bias, 2),
+    `90% Coverage` = round(coverage, 3)
+  ) |>
+  kable()
+```
+
+```{r cover-harmonization, fig.width=7.8, fig.height=3.8}
+cov_cmp <- bind_rows(
+  mc_cov$cv_metrics_by_source |> mutate(Target = "Unharmonized canopy_cover_pct"),
+  mc_tree$cv_metrics_by_source |> mutate(Target = "Harmonized cover_tree_pct")
+)
+
+ggplot(cov_cmp, aes(x = source, y = bias, fill = Target)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "#6b7280") +
+  geom_col(position = position_dodge(width = 0.65), width = 0.55) +
+  geom_text(
+    aes(label = sprintf("%+.1f%%", bias)),
+    position = position_dodge(width = 0.65),
+    vjust = ifelse(cov_cmp$bias >= 0, -0.4, 1.3),
+    size = 3.5
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Unharmonized canopy_cover_pct" = "#cbd5e1",
+      "Harmonized cover_tree_pct" = "#2d6a4f"
+    )
+  ) +
+  labs(
+    title = "Cross-Protocol Bias Reduction After Harmonizing Tree Canopy Cover",
+    subtitle = "Spatial block CV mean bias (predicted - observed, %)",
+    x = "Plot Source",
+    y = "Mean Bias (%)"
+  ) +
+  theme_vmap
+```
+
+## Key Takeaways & Next Experiments
+
+1. **Seasonal phenology & bioclimatics next:** These baseline numbers use summer-only Landsat + annual PRISM. Staging `cov_landsat_spring/fall/winter` and `cov_prism_seasonal` via `_targets_data.R` should particularly sharpen deciduous groups (`aspen`, `western_oak`) and moisture-limited conifers.
+2. **Stage 2 conditional BA bias & sample size:** Expected total BA currently shows mild downward bias (`-4.4 m²/ha`) from `expm1()` on right-skewed `log1p(BA)` plus limited 2022–2023 positive sample sizes (`52–277` plots/group). Adding Duan smearing and backfilling `2018–2021` plot-years incrementally are the highest-leverage improvements for BA.

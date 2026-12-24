@@ -1,0 +1,37 @@
+---
+title: vmap Documentation & Results
+description: Western US Vegetation Attribute Mapping — pipeline architecture, validation reports, and technical explainers.
+template: splash
+hero:
+  tagline: Reproducible 30 m vegetation species-group and structural attribute mapping across the 11 Western CONUS states.
+  actions:
+    - text: Southern Rockies Pilot Results
+      link: results/southern-rockies-pilot/
+      icon: right-arrow
+      variant: primary
+    - text: Pipeline Architecture
+      link: architecture/pipeline-overview/
+      variant: secondary
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## What Lives Here
+
+<CardGrid>
+  <Card title="Architecture & Workflow" icon="setting">
+    How the decoupled two-stage <code>{'{targets}'}</code> pipeline separates slow cloud/API staging from fast offline modeling, and how to publish Quarto reports here.
+    <br /><a href="architecture/pipeline-overview/">Read the overview →</a>
+  </Card>
+  <Card title="Results & Validation" icon="document">
+    Quarto-rendered reports backed directly by <code>targets::tar_read()</code> metrics and plots from spatial block cross-validation.
+    <br /><a href="results/southern-rockies-pilot/">View Southern Rockies pilot →</a>
+  </Card>
+  <Card title="Technical Explainers" icon="open-book">
+    Plain-language deep dives into modeling methods, remote sensing trade-offs, and statistical design choices as the project evolves.
+    <br /><a href="explainers/two-stage-hurdle-ensemble/">Read the hurdle ensemble explainer →</a>
+  </Card>
+  <Card title="Quarto + Astro Ready" icon="rocket">
+    Author data-backed reports in <code>docs/quarto/</code> and render clean Markdown + figures into Starlight with one command, ready for GitHub Pages.
+  </Card>
+</CardGrid>

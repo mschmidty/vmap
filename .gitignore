@@ -53,3 +53,11 @@ outputs/
 # OS / editor
 .DS_Store
 Thumbs.db
+
+# Astro docs build & Quarto scratch caches
+docs/node_modules/
+docs/dist/
+docs/.astro/
+docs/quarto/*_cache/
+docs/quarto/.quarto/
+docs/quarto/_freeze/

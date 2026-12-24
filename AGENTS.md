@@ -70,7 +70,7 @@ vmap/
 ├── config/             # Split configs: data.yml, model.yml, tree_species_groups.yml
 ├── data/               # Git-ignored local data staging (data/raw/, data/processed/)
 ├── tests/              # Unit & integration tests (e.g., testthat)
-├── docs/               # Notes, reports, Quarto/RMarkdown docs
+├── docs/               # Astro Starlight website & Quarto sources (docs/quarto/ -> docs/src/content/docs/)
 └── outputs/            # Git-ignored local artifacts, figures, predictions
 ```
 
@@ -109,6 +109,10 @@ Rscript -e 'targets::tar_make(script = "_targets_data.R", store = "_targets_data
 
 # Format R code
 air format .
+
+# Render Quarto reports to Astro Markdown and build/preview docs website
+(cd docs && npm run render:quarto && npm run build)
+(cd docs && npm run dev)
 ```
 
 ---
@@ -134,7 +138,10 @@ air format .
 - **Before long or expensive runs:** Ask before starting large downloads, full-extent raster predictions, or multi-hour model training jobs.
 - **Verification:** Run relevant tests or a small-AOI smoke test after code changes and report exact outputs/checks performed.
 - **Design Decisions:** Ask when scientific or modeling choices are ambiguous (e.g., target transformations, spatial CV block size, covariate selection, handling missing data) rather than silently assuming.
-- **Documentation:** Keep this `AGENTS.md` updated when core conventions, commands, or directory structures change.
+- **Documentation & Explainers (`docs/`):**
+  - Keep this `AGENTS.md` updated when core conventions, commands, or directory structures change.
+  - When the user asks for an explanation of a method, modeling concept, or design decision, add a clear Markdown explainer page under `docs/src/content/docs/explainers/<slug>.md` (with Starlight frontmatter `title` and `description`) so it appears automatically on the Astro docs site.
+  - When documenting data- or figure-backed experimental results, author a Quarto source in `docs/quarto/results/<slug>.qmd` (avoid `fig-`/`tbl-` chunk label prefixes so Quarto emits clean Markdown images & pipe tables) and render via `(cd docs && npm run render:quarto)` into `docs/src/content/docs/results/`.
 - **Git** Break this work down into incremental commits on top of each other. We don't want anything too small, but we don't want one mega commit either. We want to prioritize each commit shipping incremental work that is reviewable.
 - **Validation** Avoid overdefensive validations that are already asserted ahead of time or result in acceptable errors downstream. Avoid tests that are redundant or not valuable enough.
 - **Random** Avoid overly generalized functions or small one-time-use helpers.
