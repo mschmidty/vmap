@@ -177,87 +177,118 @@ fetch_aim_plots <- function(
 
 #' Fetch BLM AIM per-species indicators for retained plots
 #'
-#' Queries the BLM AIM Terrestrial Species Indicators FeatureServer in batches
-#' by `PrimaryKey` (no geometry returned) and formats species presence and
-#' overlapping foliar cover (`%`, `[0, 100]`).
+#' Queries the BLM AIM Terrestrial Species Indicators FeatureServer using the
+#' layer's spatial index (`aoi` bounding box) with parallel `OBJECTID`-ordered
+#' pagination, then filters locally to `primary_keys`. Formats species presence
+#' and overlapping foliar cover (`%`, `[0, 100]`).
 #'
 #' @param primary_keys Character vector of TerrADat `PrimaryKey` values.
+#' @param aoi An `sf` polygon AOI in `EPSG:5070` (or any valid CRS).
 #' @param species_url Character ArcGIS REST `/query` endpoint for species layer.
-#' @param chunk_size Integer keys per POST request. Defaults to `100L`.
+#' @param min_year Integer minimum `DateVisited` year to query. Defaults to `2010L`.
+#' @param page_size Integer records per page. Defaults to `2000L`.
+#' @param max_active Integer concurrent HTTP requests. Defaults to `10L`.
 #'
 #' @return A tibble with columns `source`, `source_plot_id`, `species_code`,
 #'   `scientific_name`, `presence`, `cover_pct`, and `basal_area_m2_ha`.
 fetch_aim_species <- function(
   primary_keys,
+  aoi,
   species_url = "https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/services/BLM_Natl_AIM_Terrestrial_Species_Indicators_Public/FeatureServer/6/query",
-  chunk_size = 100L
+  min_year = 2010L,
+  page_size = 2000L,
+  max_active = 10L
 ) {
   keys <- unique(stats::na.omit(as.character(primary_keys)))
+  empty_out <- tibble::tibble(
+    source = character(),
+    source_plot_id = character(),
+    species_code = character(),
+    scientific_name = character(),
+    presence = integer(),
+    cover_pct = numeric(),
+    basal_area_m2_ha = numeric()
+  )
   if (length(keys) == 0L) {
-    return(tibble::tibble(
-      source = character(),
-      source_plot_id = character(),
-      species_code = character(),
-      scientific_name = character(),
-      presence = integer(),
-      cover_pct = numeric(),
-      basal_area_m2_ha = numeric()
-    ))
+    return(empty_out)
   }
 
-  chunks <- split(keys, ceiling(seq_along(keys) / chunk_size))
-  out <- purrr::map(chunks, function(chunk) {
-    in_clause <- paste(sprintf("'%s'", gsub("'", "''", chunk)), collapse = ",")
-    where_sql <- sprintf("PrimaryKey IN (%s)", in_clause)
+  bbox_4326 <- aoi |>
+    sf::st_transform(4326) |>
+    sf::st_bbox()
 
-    pages <- list()
-    offset <- 0L
-    page_size <- 2000L
+  geom_param <- paste(
+    bbox_4326[["xmin"]],
+    bbox_4326[["ymin"]],
+    bbox_4326[["xmax"]],
+    bbox_4326[["ymax"]],
+    sep = ","
+  )
+  where_sql <- sprintf(
+    "DateVisited >= TIMESTAMP '%04d-01-01 00:00:00'",
+    as.integer(min_year)
+  )
 
-    repeat {
-      resp <- httr2::request(species_url) |>
-        httr2::req_body_form(
-          where = where_sql,
-          outFields = "PrimaryKey,Species,CurrentPLANTSCode,ScientificName,AH_SpeciesCover",
-          returnGeometry = "false",
-          resultOffset = offset,
-          resultRecordCount = page_size,
-          f = "json"
-        ) |>
-        httr2::req_retry(max_tries = 3) |>
-        httr2::req_perform() |>
-        httr2::resp_body_json(simplifyVector = TRUE)
+  count_resp <- httr2::request(species_url) |>
+    httr2::req_url_query(
+      where = where_sql,
+      geometry = geom_param,
+      geometryType = "esriGeometryEnvelope",
+      inSR = 4326,
+      spatialRel = "esriSpatialRelIntersects",
+      returnCountOnly = "true",
+      f = "json"
+    ) |>
+    httr2::req_retry(max_tries = 3) |>
+    httr2::req_perform() |>
+    httr2::resp_body_json()
 
-      feats <- resp$features
-      if (
-        is.null(feats) || length(feats) == 0L || nrow(feats$attributes) == 0L
-      ) {
-        break
-      }
+  total_n <- as.integer(count_resp$count)
+  if (is.na(total_n) || total_n == 0L) {
+    return(empty_out)
+  }
 
-      attrs <- feats$attributes
-      pages[[length(pages) + 1L]] <- attrs
+  offsets <- seq(0L, total_n - 1L, by = as.integer(page_size))
+  reqs <- purrr::map(offsets, function(off) {
+    httr2::request(species_url) |>
+      httr2::req_url_query(
+        where = where_sql,
+        geometry = geom_param,
+        geometryType = "esriGeometryEnvelope",
+        inSR = 4326,
+        spatialRel = "esriSpatialRelIntersects",
+        outFields = "PrimaryKey,Species,CurrentPLANTSCode,ScientificName,AH_SpeciesCover",
+        returnGeometry = "false",
+        orderByFields = "OBJECTID ASC",
+        resultOffset = off,
+        resultRecordCount = as.integer(page_size),
+        f = "json"
+      ) |>
+      httr2::req_retry(max_tries = 3)
+  })
 
-      if (!isTRUE(resp$exceededTransferLimit) && nrow(attrs) < page_size) {
-        break
-      }
-      offset <- offset + nrow(attrs)
+  resps <- httr2::req_perform_parallel(
+    reqs,
+    max_active = as.integer(max_active),
+    progress = FALSE
+  )
+
+  out <- purrr::map(resps, function(resp) {
+    feats <- httr2::resp_body_json(resp, simplifyVector = TRUE)$features
+    if (is.null(feats) || length(feats) == 0L || is.null(feats$attributes)) {
+      return(NULL)
     }
-
-    dplyr::bind_rows(pages)
+    feats$attributes
   }) |>
     dplyr::bind_rows()
 
   if (nrow(out) == 0L) {
-    return(tibble::tibble(
-      source = character(),
-      source_plot_id = character(),
-      species_code = character(),
-      scientific_name = character(),
-      presence = integer(),
-      cover_pct = numeric(),
-      basal_area_m2_ha = numeric()
-    ))
+    return(empty_out)
+  }
+
+  out <- out[as.character(out$PrimaryKey) %in% keys, , drop = FALSE]
+  if (nrow(out) == 0L) {
+    return(empty_out)
   }
 
   cover <- as.numeric(out$AH_SpeciesCover)

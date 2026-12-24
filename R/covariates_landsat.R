@@ -63,12 +63,7 @@ build_landsat_composite <- function(
   ext_5070 <- terra::ext(template_grid)
   res_5070 <- terra::res(template_grid)
   bbox_4326 <- sf::st_as_sfc(sf::st_bbox(
-    c(
-      xmin = ext_5070$xmin,
-      ymin = ext_5070$ymin,
-      xmax = ext_5070$xmax,
-      ymax = ext_5070$ymax
-    ),
+    as.vector(ext_5070)[c("xmin", "ymin", "xmax", "ymax")],
     crs = sf::st_crs(terra::crs(template_grid))
   )) |>
     sf::st_transform(4326) |>
