@@ -65,8 +65,9 @@ Instructions and project context for AI coding agents working in `vmap`.
 vmap/
 ├── AGENTS.md           # Agent instructions (this file)
 ├── R/                  # Reusable R functions (modular, pure where possible)
-├── _targets.R          # {targets} pipeline definition
-├── config/             # Model, AOI, taxonomy (tree_species_groups.yml), and pipeline configs
+├── _targets_data.R     # Stage A {targets} pipeline: remote acquisition & incremental staging -> data/processed/
+├── _targets.R          # Stage B {targets} pipeline: offline modeling, spatial CV, ensembles, & COG prediction
+├── config/             # Split configs: data.yml, model.yml, tree_species_groups.yml
 ├── data/               # Git-ignored local data staging (data/raw/, data/processed/)
 ├── tests/              # Unit & integration tests (e.g., testthat)
 ├── docs/               # Notes, reports, Quarto/RMarkdown docs
@@ -100,8 +101,11 @@ Rscript -e 'renv::restore()'
 # Run unit tests
 Rscript -e 'testthat::test_local()'
 
-# Run pipeline
+# Run offline modeling & prediction pipeline (reads staged data/processed/)
 Rscript -e 'targets::tar_make()'
+
+# Run/refresh decoupled data acquisition & incremental covariate staging pipeline
+Rscript -e 'targets::tar_make(script = "_targets_data.R", store = "_targets_data")'
 
 # Format R code
 air format .

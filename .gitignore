@@ -19,8 +19,9 @@ renv/staging/
 __pycache__/
 *.py[cod]
 
-# {targets} store
+# {targets} stores
 _targets/
+_targets_data/
 
 # Data & outputs (never commit raw/sensitive field plots or large rasters)
 data/

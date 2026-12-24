@@ -1,0 +1,54 @@
+# Modeling, spatial CV, and prediction configuration for vmap
+# Consumed by _targets.R (reads pre-staged files from data/processed/ so
+# modeling experiments run completely offline without re-fetching remote data).
+
+seed: 2026
+processed_dir: "data/processed/pilot"
+prediction_year: 2024
+landsat_extract_min_year: 2022
+
+cv:
+  v: 5
+  default_block_size_m: 50000
+  temporal_holdout_year: 2024
+  grouping_col: "plot_id"
+  strata_col: "ecoregion_l3"
+
+targets:
+  canopy_cover:
+    units: "%"
+    range: [0, 100]
+    type: continuous_bounded
+  canopy_height:
+    units: "m"
+    range: [0, null]
+    type: continuous_nonnegative
+  functional_group_cover:
+    units: "%"
+    range: [0, 100]
+    type: overlapping_continuous
+  species_presence:
+    units: "binary"
+    range: [0, 1]
+    type: binary
+  species_basal_area:
+    units: "m2/ha"
+    range: [0, null]
+    type: zero_inflated_continuous
+    fia_ft2_ac_to_m2_ha: 0.229568
+
+tree_species:
+  groups_config: "config/tree_species_groups.yml"
+  fia_ownership_groups: [10, 20, 30]
+  aim_treed_nonhit_as_na: true
+  min_plots_presence: 40
+  min_plots_ba: 30
+  use_fia_plot_topo: true
+  engines: [ranger, lightgbm, xgboost]
+  ensemble_method: "convex_stack"
+  num_trees: 300
+  non_forest_prob_thresh: 0.25
+
+terra:
+  memfrac: 0.6
+  tempdir: null

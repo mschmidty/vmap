@@ -1,0 +1,361 @@
+# Stage A: Decoupled data acquisition and incremental covariate staging pipeline
+# Run via:
+#   Rscript -e 'targets::tar_make(script = "_targets_data.R", store = "_targets_data")'
+# Or selectively for one season/target, e.g.:
+#   Rscript -e 'targets::tar_make(names = c("staged_cov_prism_seasonal", "staged_cov_landsat_fall"), script = "_targets_data.R", store = "_targets_data")'
+
+library(targets)
+
+cfg <- yaml::read_yaml("config/data.yml")
+
+tar_option_set(
+  packages = c(
+    "DBI",
+    "RSQLite",
+    "dplyr",
+    "exactextractr",
+    "gdalcubes",
+    "httr2",
+    "jsonlite",
+    "purrr",
+    "qs2",
+    "rstac",
+    "sf",
+    "terra",
+    "tidyr",
+    "yaml"
+  ),
+  seed = cfg$seed,
+  format = "qs"
+)
+
+if (!is.null(cfg$terra$tempdir)) {
+  terra::terraOptions(
+    memfrac = cfg$terra$memfrac,
+    tempdir = cfg$terra$tempdir
+  )
+} else {
+  terra::terraOptions(memfrac = cfg$terra$memfrac)
+}
+
+terra::setGDALconfig("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
+terra::setGDALconfig("GDAL_HTTP_MERGE_CONSECUTIVE_RANGES", "YES")
+terra::setGDALconfig("GDAL_HTTP_MULTIPLEX", "YES")
+
+tar_source("R")
+
+list(
+  tar_target(data_config_file, "config/data.yml", format = "file"),
+  tar_target(data_config, yaml::read_yaml(data_config_file)),
+
+  # Pilot AOI & grid specs
+  tar_target(
+    staged_pilot_aoi,
+    stage_if_missing(
+      file.path(data_config$processed_dir, "pilot_aoi.qs2"),
+      function() {
+        fetch_ecoregion_aoi(
+          l3_codes = data_config$study_area$pilot_ecoregion$code,
+          source_url = data_config$study_area$epa_l3_url,
+          crs = data_config$grid$crs
+        )
+      }
+    ),
+    format = "file"
+  ),
+  tar_target(
+    smoke_grid_spec,
+    {
+      grid <- make_template_grid(
+        bbox = data_config$study_area$smoke_bbox,
+        crs = data_config$grid$crs,
+        res = data_config$grid$resolution,
+        origin = unlist(data_config$grid$origin)
+      )
+      list(
+        bbox = as.vector(terra::ext(grid)),
+        crs = data_config$grid$crs,
+        resolution = terra::res(grid),
+        origin = terra::origin(grid),
+        nrow = terra::nrow(grid),
+        ncol = terra::ncol(grid)
+      )
+    }
+  ),
+
+  # Field plot acquisition (reuses staged files if present; set force = TRUE to refresh)
+  tar_target(
+    staged_aim_plots,
+    stage_if_missing(
+      file.path(data_config$processed_dir, "aim_plots.qs2"),
+      function() {
+        fetch_aim_plots(
+          aoi = stage_read(staged_pilot_aoi),
+          terradat_url = data_config$data_sources$blm_aim$terradat_url,
+          min_year = data_config$temporal$plot_min_year,
+          crs = data_config$grid$crs
+        )
+      }
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_aim_species,
+    stage_if_missing(
+      file.path(data_config$processed_dir, "aim_species.qs2"),
+      function() {
+        aim_p <- stage_read(staged_aim_plots)
+        fetch_aim_species(
+          primary_keys = aim_p$source_plot_id,
+          aoi = stage_read(staged_pilot_aoi),
+          species_url = data_config$data_sources$blm_aim$species_url,
+          min_year = data_config$temporal$plot_min_year
+        )
+      }
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_neon_data,
+    stage_if_missing(
+      file.path(data_config$processed_dir, "neon_data.qs2"),
+      function() {
+        fetch_neon_plots(
+          sites = data_config$study_area$pilot_ecoregion$neon_sites,
+          aoi = stage_read(staged_pilot_aoi),
+          api_base = data_config$data_sources$neon$api_base,
+          woody_product = data_config$data_sources$neon$woody_product,
+          min_year = data_config$temporal$plot_min_year,
+          crs = data_config$grid$crs
+        )
+      }
+    ),
+    format = "file"
+  ),
+  tar_target(
+    fia_db_paths,
+    download_fia_sqlite(
+      states = data_config$study_area$pilot_ecoregion$states,
+      raw_dir = data_config$data_sources$fia$raw_dir,
+      datamart_base = data_config$data_sources$fia$datamart_base
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_fia_data,
+    stage_save(
+      extract_fia_sqlite(
+        db_paths = fia_db_paths,
+        aoi = stage_read(staged_pilot_aoi),
+        min_year = data_config$temporal$plot_min_year,
+        crs = data_config$grid$crs,
+        ft2_ac_to_m2_ha = data_config$data_sources$fia$ft2_ac_to_m2_ha
+      ),
+      file.path(data_config$processed_dir, "fia_data.qs2")
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_harmonized_plots,
+    {
+      aim_p <- stage_read(staged_aim_plots)
+      aim_s <- stage_read(staged_aim_species)
+      neon <- stage_read(staged_neon_data)
+      fia <- stage_read(staged_fia_data)
+      h <- harmonize_plots(
+        plot_list = list(aim_p, neon$plots, fia$plots),
+        species_list = list(aim_s, neon$species, fia$species),
+        aoi = stage_read(staged_pilot_aoi),
+        crs = data_config$grid$crs
+      )
+      stage_save(
+        h,
+        file.path(data_config$processed_dir, "harmonized_plots.qs2")
+      )
+    },
+    format = "file"
+  ),
+  tar_target(
+    extract_target_plots,
+    stage_read(staged_harmonized_plots)$plots |>
+      dplyr::filter(
+        .data$obs_year >= data_config$temporal$landsat_extract_min_year
+      )
+  ),
+
+  # Disturbance, soils, topography, & climate covariates (incremental by plot-year)
+  tar_target(
+    staged_mtbs_perims,
+    stage_if_missing(
+      file.path(data_config$processed_dir, "mtbs_perims.qs2"),
+      function() {
+        fetch_mtbs_perimeters(
+          aoi = stage_read(staged_pilot_aoi),
+          source_url = data_config$data_sources$mtbs$perimeters_url,
+          crs = data_config$grid$crs
+        )
+      }
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_mtbs,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_mtbs.qs2"),
+      extract_fn = extract_mtbs_at_plots,
+      mtbs_perims = stage_read(staged_mtbs_perims)
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_soilgrids,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_soilgrids.qs2"),
+      extract_fn = extract_soilgrids_at_plots,
+      props = unlist(data_config$data_sources$soilgrids$props),
+      depth = data_config$data_sources$soilgrids$depth,
+      wcs_url = data_config$data_sources$soilgrids$wcs_url
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_3dep,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_3dep.qs2"),
+      extract_fn = extract_3dep_at_plots,
+      stac_url = data_config$data_sources$dem_3dep$stac_url,
+      collection = data_config$data_sources$dem_3dep$collection,
+      gsd = data_config$data_sources$dem_3dep$gsd
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_prism,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_prism.qs2"),
+      extract_fn = extract_prism_at_plots,
+      vars = unlist(data_config$data_sources$prism$vars),
+      res = data_config$data_sources$prism$resolution,
+      api_base = data_config$data_sources$prism$api_base
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_prism_seasonal,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_prism_seasonal.qs2"),
+      extract_fn = extract_prism_seasonal_at_plots,
+      res = data_config$data_sources$prism$resolution,
+      api_base = data_config$data_sources$prism$api_base
+    ),
+    format = "file"
+  ),
+
+  # Per-season Landsat point extractions (each cached & incremental by plot-year)
+  tar_target(
+    staged_cov_landsat_summer,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_landsat_summer.qs2"),
+      extract_fn = extract_landsat_points_stac,
+      start_mmdd = data_config$temporal$landsat_seasons$summer$start_mmdd,
+      end_mmdd = data_config$temporal$landsat_seasons$summer$end_mmdd,
+      max_cloud_cover = data_config$temporal$landsat_seasons$summer$max_cloud_cover,
+      max_scenes_per_tile = data_config$temporal$landsat_seasons$summer$max_scenes_per_tile,
+      mask_snow = isTRUE(data_config$temporal$landsat_seasons$summer$mask_snow),
+      prefix = "ls_",
+      fuzzed_buffer_m = data_config$temporal$fuzzed_landsat_buffer_m,
+      workers = as.integer(data_config$temporal$landsat_workers),
+      stac_url = data_config$data_sources$landsat$stac_url,
+      collection = data_config$data_sources$landsat$collection
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_landsat_spring,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_landsat_spring.qs2"),
+      extract_fn = extract_landsat_points_stac,
+      start_mmdd = data_config$temporal$landsat_seasons$spring$start_mmdd,
+      end_mmdd = data_config$temporal$landsat_seasons$spring$end_mmdd,
+      max_cloud_cover = data_config$temporal$landsat_seasons$spring$max_cloud_cover,
+      max_scenes_per_tile = data_config$temporal$landsat_seasons$spring$max_scenes_per_tile,
+      mask_snow = isTRUE(data_config$temporal$landsat_seasons$spring$mask_snow),
+      prefix = "ls_spring_",
+      fuzzed_buffer_m = data_config$temporal$fuzzed_landsat_buffer_m,
+      workers = as.integer(data_config$temporal$landsat_workers),
+      stac_url = data_config$data_sources$landsat$stac_url,
+      collection = data_config$data_sources$landsat$collection
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_landsat_fall,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_landsat_fall.qs2"),
+      extract_fn = extract_landsat_points_stac,
+      start_mmdd = data_config$temporal$landsat_seasons$fall$start_mmdd,
+      end_mmdd = data_config$temporal$landsat_seasons$fall$end_mmdd,
+      max_cloud_cover = data_config$temporal$landsat_seasons$fall$max_cloud_cover,
+      max_scenes_per_tile = data_config$temporal$landsat_seasons$fall$max_scenes_per_tile,
+      mask_snow = isTRUE(data_config$temporal$landsat_seasons$fall$mask_snow),
+      prefix = "ls_fall_",
+      fuzzed_buffer_m = data_config$temporal$fuzzed_landsat_buffer_m,
+      workers = as.integer(data_config$temporal$landsat_workers),
+      stac_url = data_config$data_sources$landsat$stac_url,
+      collection = data_config$data_sources$landsat$collection
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_landsat_winter,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_landsat_winter.qs2"),
+      extract_fn = extract_landsat_points_stac,
+      start_mmdd = data_config$temporal$landsat_seasons$winter$start_mmdd,
+      end_mmdd = data_config$temporal$landsat_seasons$winter$end_mmdd,
+      max_cloud_cover = data_config$temporal$landsat_seasons$winter$max_cloud_cover,
+      max_scenes_per_tile = data_config$temporal$landsat_seasons$winter$max_scenes_per_tile,
+      mask_snow = isTRUE(data_config$temporal$landsat_seasons$winter$mask_snow),
+      prefix = "ls_winter_",
+      fuzzed_buffer_m = data_config$temporal$fuzzed_landsat_buffer_m,
+      workers = as.integer(data_config$temporal$landsat_workers),
+      stac_url = data_config$data_sources$landsat$stac_url,
+      collection = data_config$data_sources$landsat$collection
+    ),
+    format = "file"
+  ),
+
+  # 9x9 km aligned 30m smoke-tile covariate COG stack for prediction verification
+  tar_target(
+    smoke_cov_stack_2024,
+    build_covariate_stack_tile(
+      template_grid = make_template_grid(
+        bbox = smoke_grid_spec$bbox,
+        crs = smoke_grid_spec$crs,
+        res = smoke_grid_spec$resolution[[1]],
+        origin = smoke_grid_spec$origin
+      ),
+      year = data_config$temporal$prediction_year,
+      config = data_config,
+      mtbs_perims = stage_read(staged_mtbs_perims),
+      out_dir = sprintf(
+        "outputs/covariates/smoke_%d",
+        data_config$temporal$prediction_year
+      ),
+      summer_landsat_path = sprintf(
+        "outputs/covariates/landsat_smoke_%d.tif",
+        data_config$temporal$prediction_year
+      )
+    ),
+    format = "file"
+  )
+)

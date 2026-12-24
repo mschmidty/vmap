@@ -191,7 +191,7 @@ build_mtbs_raster_stack <- function(
 #'
 #' @param template_grid A `terra::SpatRaster` in `EPSG:5070` (30 m).
 #' @param year Integer target prediction year.
-#' @param config Parsed list from `config/default.yml`.
+#' @param config Parsed list from `config/data.yml`.
 #' @param mtbs_perims An `sf` polygon layer from [fetch_mtbs_perimeters()].
 #' @param out_dir Character output directory for component covariate COGs.
 #' @param summer_landsat_path Optional existing aligned summer Landsat COG to

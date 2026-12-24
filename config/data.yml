@@ -1,6 +1,9 @@
-# Default configuration for vmap (Western US vegetation attribute mapping)
+# Data acquisition and covariate staging configuration for vmap
+# Consumed by _targets_data.R (independent from config/model.yml so modeling
+# edits never invalidate slow remote API/STAC extractions).
 
 seed: 2026
+processed_dir: "data/processed/pilot"
 
 study_area:
   states: [WA, OR, CA, ID, NV, MT, WY, UT, CO, AZ, NM]
@@ -11,7 +14,6 @@ study_area:
     states: [CO, WY, NM]
     neon_sites: [NIWO]
   # Small 9 km x 9 km box in the Southern Rockies (near Niwot Ridge, CO; EPSG:5070)
-  # for fast STAC / raster smoke tests before scaling to the full ecoregion.
   smoke_bbox:
     xmin: -814515
     xmax: -805515
@@ -28,8 +30,10 @@ temporal:
   prediction_year: 2024
   plot_min_year: 2010
   # Start on-demand Landsat point extraction on recent years (2022+) for fast pilot runs;
-  # lower to 2010 to extract the full 16-year plot record.
+  # lower to 2010 to incrementally backfill earlier plot-years.
   landsat_extract_min_year: 2022
+  landsat_workers: 16
+  fuzzed_landsat_buffer_m: 0
   landsat_season:
     start_mmdd: "06-15"
     end_mmdd: "09-15"
@@ -39,7 +43,7 @@ temporal:
       start_mmdd: "04-01"
       end_mmdd: "06-14"
       max_cloud_cover: 50
-      max_scenes_per_tile: 2
+      max_scenes_per_tile: 1
       mask_snow: true
     summer:
       start_mmdd: "06-15"
@@ -51,13 +55,13 @@ temporal:
       start_mmdd: "09-16"
       end_mmdd: "11-15"
       max_cloud_cover: 50
-      max_scenes_per_tile: 2
+      max_scenes_per_tile: 1
       mask_snow: true
     winter:
       start_mmdd: "11-16"
       end_mmdd: "03-31"
       max_cloud_cover: 60
-      max_scenes_per_tile: 2
+      max_scenes_per_tile: 1
       mask_snow: false
 
 data_sources:
@@ -72,6 +76,7 @@ data_sources:
     datamart_base: "https://apps.fs.usda.gov/fia/datamart/Databases"
     raw_dir: "data/raw/fia"
     keep_raw: true
+    ft2_ac_to_m2_ha: 0.229568
   landsat:
     stac_url: "https://planetarycomputer.microsoft.com/api/stac/v1"
     collection: "landsat-c2-l2"
@@ -90,49 +95,6 @@ data_sources:
     props: [clay, sand, soc, phh2o, bdod]
   mtbs:
     perimeters_url: "/vsizip/vsicurl/https://edcintl.cr.usgs.gov/downloads/sciweb1/shared/MTBS_Fire/data/composite_data/burned_area_extent_shapefile/mtbs_perimeter_data.zip"
-
-cv:
-  v: 5
-  default_block_size_m: 50000
-  temporal_holdout_year: 2024
-  grouping_col: "plot_id"
-  strata_col: "ecoregion_l3"
-
-targets:
-  canopy_cover:
-    units: "%"
-    range: [0, 100]
-    type: continuous_bounded
-  canopy_height:
-    units: "m"
-    range: [0, null]
-    type: continuous_nonnegative
-  functional_group_cover:
-    units: "%"
-    range: [0, 100]
-    type: overlapping_continuous
-  species_presence:
-    units: "binary"
-    range: [0, 1]
-    type: binary
-  species_basal_area:
-    units: "m2/ha"
-    range: [0, null]
-    type: zero_inflated_continuous
-    fia_ft2_ac_to_m2_ha: 0.229568
-
-tree_species:
-  groups_config: "config/tree_species_groups.yml"
-  fia_ownership_groups: [10, 20, 30]
-  aim_treed_nonhit_as_na: true
-  min_plots_presence: 40
-  min_plots_ba: 30
-  fuzzed_landsat_buffer_m: 0
-  use_fia_plot_topo: true
-  engines: [ranger, lightgbm, xgboost]
-  ensemble_method: "convex_stack"
-  num_trees: 300
-  non_forest_prob_thresh: 0.25
 
 terra:
   memfrac: 0.6

@@ -6,7 +6,7 @@
 #'
 #' @param bbox Named numeric vector or list with `xmin`, `xmax`, `ymin`, `ymax`
 #'   in projected units (meters for `EPSG:5070`), e.g. from `sf::st_bbox()` or
-#'   `config/default.yml`.
+#'   `config/data.yml`.
 #' @param crs Character CRS specification. Defaults to `"EPSG:5070"`.
 #' @param res Numeric pixel size in CRS units (meters). Defaults to `30`.
 #' @param origin Numeric length-2 grid origin `(x, y)` in CRS units (meters).
