@@ -47,9 +47,25 @@ data_sources:
   landsat:
     stac_url: "https://planetarycomputer.microsoft.com/api/stac/v1"
     collection: "landsat-c2-l2"
+  dem_3dep:
+    stac_url: "https://planetarycomputer.microsoft.com/api/stac/v1"
+    collection: "3dep-seamless"
+    gsd: 30
+  prism:
+    api_base: "https://services.nacse.org/prism/data/get/us"
+    resolution: "4km"
+    vars: [ppt, tmean, tmin, tmax, vpdmax]
+  soilgrids:
+    base_url: "/vsicurl/https://files.isric.org/soilgrids/latest/data"
+    depth: "0-5cm"
+    props: [clay, sand, soc, phh2o, bdod]
+  mtbs:
+    perimeters_url: "/vsizip/vsicurl/https://edcintl.cr.usgs.gov/downloads/sciweb1/shared/MTBS_Fire/data/composite_data/burned_area_extent_shapefile/mtbs_perimeter_data.zip"
 
 cv:
+  v: 5
   default_block_size_m: 50000
+  temporal_holdout_year: 2024
   grouping_col: "plot_id"
   strata_col: "ecoregion_l3"
 
