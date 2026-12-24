@@ -208,23 +208,37 @@ build_covariate_stack_tile <- function(
 ) {
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-  ls_path <- build_landsat_seasonal_composite(
-    template_grid = template_grid,
-    year = year,
-    seasons_cfg = config$temporal$landsat_seasons,
-    out_path = file.path(out_dir, sprintf("landsat_seasonal_%d.tif", year)),
-    summer_cog_path = summer_landsat_path,
-    stac_url = config$data_sources$landsat$stac_url,
-    collection = config$data_sources$landsat$collection
-  )
+  ls_target <- file.path(out_dir, sprintf("landsat_seasonal_%d.tif", year))
+  ls_ok <- file.exists(ls_target) &&
+    "ls_d_ndvi_sum_fall" %in% names(terra::rast(ls_target))
+  ls_path <- if (ls_ok) {
+    ls_target
+  } else {
+    build_landsat_seasonal_composite(
+      template_grid = template_grid,
+      year = year,
+      seasons_cfg = config$temporal$landsat_seasons,
+      out_path = ls_target,
+      summer_cog_path = summer_landsat_path,
+      stac_url = config$data_sources$landsat$stac_url,
+      collection = config$data_sources$landsat$collection
+    )
+  }
 
-  dem_path <- build_3dep_derivatives(
-    template_grid = template_grid,
-    out_path = file.path(out_dir, "dem_3dep.tif"),
-    stac_url = config$data_sources$dem_3dep$stac_url,
-    collection = config$data_sources$dem_3dep$collection,
-    gsd = config$data_sources$dem_3dep$gsd
-  )
+  dem_target <- file.path(out_dir, "dem_3dep.tif")
+  dem_ok <- file.exists(dem_target) &&
+    "hli" %in% names(terra::rast(dem_target))
+  dem_path <- if (dem_ok) {
+    dem_target
+  } else {
+    build_3dep_derivatives(
+      template_grid = template_grid,
+      out_path = dem_target,
+      stac_url = config$data_sources$dem_3dep$stac_url,
+      collection = config$data_sources$dem_3dep$collection,
+      gsd = config$data_sources$dem_3dep$gsd
+    )
+  }
 
   prism_path <- build_prism_raster_stack(
     template_grid = template_grid,

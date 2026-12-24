@@ -90,18 +90,54 @@ extract_prism_at_plots <- function(
   dplyr::bind_rows(per_year)
 }
 
-#' Download a single ephemeral PRISM raster zip and return its SpatRaster path
+#' Download and cache a PRISM raster `.tif` locally to respect NACSE rate limits
 #'
-#' Internal helper for annual and monthly PRISM downloads via NACSE web service.
-#' Caller owns cleanup of `tmp_dir`.
-fetch_prism_raster_file <- function(var, date_str, res, api_base, tmp_dir) {
+#' PRISM enforces a strict 2-downloads-per-day-per-file limit per IP. Caching
+#' the extracted `.tif` (~1.5–3 MB at 4 km) under `cache_dir` (git-ignored
+#' `data/raw/prism/`) guarantees each `(res, var, date_str)` grid is fetched at
+#' most once and shared across plot extraction and tiled raster prediction.
+#'
+#' @param var Character PRISM variable (`ppt`, `tmean`, `tmin`, `tmax`, `vpdmax`).
+#' @param date_str Character year (`"YYYY"`) or year-month (`"YYYYMM"`).
+#' @param res Character resolution (`"4km"` or `"800m"`).
+#' @param api_base Character PRISM web service base URL.
+#' @param cache_dir Character local cache directory (`"data/raw/prism"`).
+#'
+#' @return Character path to the cached `.tif`/`.bil` raster file.
+fetch_prism_raster_file <- function(
+  var,
+  date_str,
+  res = "4km",
+  api_base = "https://services.nacse.org/prism/data/get/us",
+  cache_dir = "data/raw/prism"
+) {
+  dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+  cached_tif <- file.path(
+    cache_dir,
+    sprintf("prism_%s_%s_%s.tif", res, var, date_str)
+  )
+  if (file.exists(cached_tif) && file.size(cached_tif) > 1024) {
+    return(cached_tif)
+  }
+
+  tmp_dir <- tempfile(sprintf("prism_%s_%s_", var, date_str))
+  dir.create(tmp_dir, recursive = TRUE)
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+
   zip_path <- file.path(tmp_dir, sprintf("prism_%s_%s.zip", var, date_str))
   url <- sprintf("%s/%s/%s/%s", api_base, res, var, date_str)
 
-  httr2::request(url) |>
+  resp <- httr2::request(url) |>
+    httr2::req_throttle(rate = 1) |>
     httr2::req_retry(max_tries = 3) |>
     httr2::req_timeout(120) |>
     httr2::req_perform(path = zip_path)
+
+  ctype <- tolower(httr2::resp_content_type(resp))
+  if (!grepl("zip", ctype) && file.size(zip_path) < 5000) {
+    msg <- paste(readLines(zip_path, warn = FALSE), collapse = " ")
+    stop("PRISM API refused ", var, " ", date_str, ": ", msg, call. = FALSE)
+  }
 
   extracted <- utils::unzip(zip_path, exdir = tmp_dir)
   rast_file <- grep(
@@ -119,18 +155,26 @@ fetch_prism_raster_file <- function(var, date_str, res, api_base, tmp_dir) {
       call. = FALSE
     )
   }
-  rast_file[[1]]
+
+  # Persist raster (+ sidecar .hdr if .bil) into cache_dir; delete zip/temp
+  if (grepl("\\.tif$", rast_file[[1]], ignore.case = TRUE)) {
+    file.copy(rast_file[[1]], cached_tif, overwrite = TRUE)
+    return(cached_tif)
+  }
+  r <- terra::rast(rast_file[[1]])
+  terra::writeRaster(r, cached_tif, overwrite = TRUE)
+  cached_tif
 }
 
 #' Extract seasonal PRISM bioclimatic predictors matched to plot observation year
 #'
-#' Downloads ephemeral monthly PRISM grids (`YYYYMM`, 4 km) needed to derive
-#' Western US tree-species bioclimatic predictors: seasonal precipitation sums
-#' (`prism_ppt_winter`, `prism_ppt_spring`, `prism_ppt_summer`,
-#' `prism_ppt_fall`, `prism_ppt_winter_frac`), coldest/warmest month extremes
-#' (`prism_tmin_jan`, `prism_tmax_jul`, `prism_temp_range`), and peak summer
-#' vapor pressure deficit (`prism_vpdmax_summer`). Temporary files are deleted
-#' immediately after extraction.
+#' Downloads monthly PRISM grids (`YYYYMM`, 4 km) into `cache_dir` (at most once
+#' per file) to derive Western US tree-species bioclimatic predictors: seasonal
+#' precipitation sums (`prism_ppt_winter`, `prism_ppt_spring`,
+#' `prism_ppt_summer`, `prism_ppt_fall`, `prism_ppt_winter_frac`),
+#' coldest/warmest month extremes (`prism_tmin_jan`, `prism_tmax_jul`,
+#' `prism_temp_range`), and peak summer vapor pressure deficit
+#' (`prism_vpdmax_summer`).
 #'
 #' @param plots_sf An `sf` point data frame (e.g. `EPSG:5070`) with `source`,
 #'   `source_plot_id`, and `obs_year`.
@@ -138,6 +182,7 @@ fetch_prism_raster_file <- function(var, date_str, res, api_base, tmp_dir) {
 #'   `"4km"`.
 #' @param api_base Character PRISM web service base URL.
 #' @param max_year Integer latest completed PRISM year. Defaults to `2025L`.
+#' @param cache_dir Character local cache directory (`"data/raw/prism"`).
 #'
 #' @return A tibble keyed by `source`, `source_plot_id`, `obs_year` with
 #'   seasonal PRISM columns (`mm`, `deg C`, `hPa`, and dimensionless fraction).
@@ -145,7 +190,8 @@ extract_prism_seasonal_at_plots <- function(
   plots_sf,
   res = "4km",
   api_base = "https://services.nacse.org/prism/data/get/us",
-  max_year = 2025L
+  max_year = 2025L,
+  cache_dir = "data/raw/prism"
 ) {
   if (nrow(plots_sf) == 0L) {
     return(tibble::tibble(
@@ -162,10 +208,6 @@ extract_prism_seasonal_at_plots <- function(
     idx <- which(prism_years == yr)
     sub_plots <- plots_sf[idx, ]
 
-    tmp_dir <- tempfile(sprintf("prism_seas_%d_", yr))
-    dir.create(tmp_dir, recursive = TRUE)
-    on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
-
     # 17 compact monthly rasters per year: 12 ppt + Jan tmin + Jul tmax + Jun-Aug vpdmax
     specs <- dplyr::bind_rows(
       tibble::tibble(
@@ -180,33 +222,17 @@ extract_prism_seasonal_at_plots <- function(
       )
     )
 
-    zip_paths <- file.path(tmp_dir, paste0(specs$key, ".zip"))
-    reqs <- purrr::map2(specs$var, specs$date_str, function(v, d) {
-      httr2::request(sprintf("%s/%s/%s/%s", api_base, res, v, d)) |>
-        httr2::req_retry(max_tries = 3) |>
-        httr2::req_timeout(120)
-    })
-
-    httr2::req_perform_parallel(
-      reqs,
-      paths = zip_paths,
-      max_active = 4L,
-      progress = FALSE
-    )
-
     vals <- list()
     pts_proj <- NULL
     for (i in seq_len(nrow(specs))) {
-      sub_dir <- file.path(tmp_dir, specs$key[[i]])
-      dir.create(sub_dir, showWarnings = FALSE)
-      extracted <- utils::unzip(zip_paths[[i]], exdir = sub_dir)
-      rast_file <- grep(
-        "\\.(tif|bil)$",
-        extracted,
-        value = TRUE,
-        ignore.case = TRUE
+      rf <- fetch_prism_raster_file(
+        var = specs$var[[i]],
+        date_str = specs$date_str[[i]],
+        res = res,
+        api_base = api_base,
+        cache_dir = cache_dir
       )
-      r <- terra::rast(rast_file[[1]])
+      r <- terra::rast(rf)
       if (is.null(pts_proj)) {
         pts_proj <- sub_plots |>
           sf::st_transform(terra::crs(r)) |>
@@ -246,9 +272,11 @@ extract_prism_seasonal_at_plots <- function(
 
 #' Build an aligned 30m COG of annual and seasonal PRISM covariates for a tile
 #'
-#' Downloads ephemeral PRISM grids for `year`, projects bilinearly onto
-#' `template_grid` (`EPSG:5070`, 30 m), writes a ZSTD-compressed COG to
-#' `out_path`, cleans up temporary files, and asserts exact grid alignment.
+#' Reuses cached PRISM `.tif` grids in `cache_dir` (downloading any missing grid
+#' at most once), projects bilinearly onto `template_grid` (`EPSG:5070`, 30 m),
+#' writes a ZSTD-compressed COG to `out_path`, and asserts exact grid alignment.
+#' When `seasonal = TRUE`, annual `prism_ppt` is computed directly as the sum of
+#' the 12 monthly precipitation rasters to avoid redundant annual downloads.
 #'
 #' @param template_grid A `terra::SpatRaster` in `EPSG:5070` (30 m).
 #' @param year Integer target year.
@@ -258,6 +286,7 @@ extract_prism_seasonal_at_plots <- function(
 #' @param res Character PRISM resolution (`"4km"` or `"800m"`).
 #' @param api_base Character PRISM web service base URL.
 #' @param max_year Integer latest completed PRISM year.
+#' @param cache_dir Character local cache directory (`"data/raw/prism"`).
 #'
 #' @return Character `out_path` to the aligned PRISM COG.
 build_prism_raster_stack <- function(
@@ -268,59 +297,41 @@ build_prism_raster_stack <- function(
   seasonal = TRUE,
   res = "4km",
   api_base = "https://services.nacse.org/prism/data/get/us",
-  max_year = 2025L
+  max_year = 2025L,
+  cache_dir = "data/raw/prism"
 ) {
   dir.create(dirname(out_path), recursive = TRUE, showWarnings = FALSE)
   yr <- min(as.integer(year), as.integer(max_year))
 
-  tmp_dir <- tempfile(sprintf("prism_tile_%d_", yr))
-  dir.create(tmp_dir, recursive = TRUE)
-  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
-
-  ann_layers <- purrr::map(vars, function(v) {
-    sub_dir <- file.path(tmp_dir, paste0("ann_", v))
-    dir.create(sub_dir, showWarnings = FALSE)
+  read_proj <- function(v, date_str) {
     rf <- fetch_prism_raster_file(
-      v,
-      sprintf("%04d", yr),
-      res,
-      api_base,
-      sub_dir
+      var = v,
+      date_str = date_str,
+      res = res,
+      api_base = api_base,
+      cache_dir = cache_dir
     )
-    r <- terra::project(terra::rast(rf), template_grid, method = "bilinear")
-    names(r) <- paste0("prism_", v)
-    r
-  })
-  out_r <- terra::rast(ann_layers)
+    terra::project(terra::rast(rf), template_grid, method = "bilinear")
+  }
 
+  seas_r <- NULL
+  ppt_ann_r <- NULL
   if (isTRUE(seasonal)) {
-    read_proj <- function(v, mo) {
-      sub_dir <- file.path(tmp_dir, sprintf("m_%s_%02d", v, mo))
-      dir.create(sub_dir, showWarnings = FALSE)
-      rf <- fetch_prism_raster_file(
-        v,
-        sprintf("%04d%02d", yr, mo),
-        res,
-        api_base,
-        sub_dir
-      )
-      terra::project(terra::rast(rf), template_grid, method = "bilinear")
-    }
-
-    ppt_m <- purrr::map(1:12, ~ read_proj("ppt", .x))
+    ppt_m <- purrr::map(1:12, ~ read_proj("ppt", sprintf("%04d%02d", yr, .x)))
     ppt_winter <- ppt_m[[12]] + ppt_m[[1]] + ppt_m[[2]]
     ppt_spring <- ppt_m[[3]] + ppt_m[[4]] + ppt_m[[5]]
     ppt_summer <- ppt_m[[6]] + ppt_m[[7]] + ppt_m[[8]]
     ppt_fall <- ppt_m[[9]] + ppt_m[[10]] + ppt_m[[11]]
-    ppt_ann <- ppt_winter + ppt_spring + ppt_summer + ppt_fall
-    ppt_wfrac <- ppt_winter / terra::clamp(ppt_ann, lower = 1.0, values = TRUE)
+    ppt_ann_r <- ppt_winter + ppt_spring + ppt_summer + ppt_fall
+    ppt_wfrac <- ppt_winter /
+      terra::clamp(ppt_ann_r, lower = 1.0, values = TRUE)
 
-    tmin_jan <- read_proj("tmin", 1L)
-    tmax_jul <- read_proj("tmax", 7L)
+    tmin_jan <- read_proj("tmin", sprintf("%04d01", yr))
+    tmax_jul <- read_proj("tmax", sprintf("%04d07", yr))
     temp_range <- tmax_jul - tmin_jan
-    vpd_sum <- (read_proj("vpdmax", 6L) +
-      read_proj("vpdmax", 7L) +
-      read_proj("vpdmax", 8L)) /
+    vpd_sum <- (read_proj("vpdmax", sprintf("%04d06", yr)) +
+      read_proj("vpdmax", sprintf("%04d07", yr)) +
+      read_proj("vpdmax", sprintf("%04d08", yr))) /
       3.0
 
     seas_r <- c(
@@ -345,18 +356,23 @@ build_prism_raster_stack <- function(
       "prism_temp_range",
       "prism_vpdmax_summer"
     )
+  }
+
+  ann_layers <- purrr::map(vars, function(v) {
+    r <- if (identical(v, "ppt") && !is.null(ppt_ann_r)) {
+      ppt_ann_r
+    } else {
+      read_proj(v, sprintf("%04d", yr))
+    }
+    names(r) <- paste0("prism_", v)
+    r
+  })
+  out_r <- do.call(c, ann_layers)
+  if (!is.null(seas_r)) {
     out_r <- c(out_r, seas_r)
   }
 
-  terra::writeRaster(
-    out_r,
-    filename = out_path,
-    filetype = "COG",
-    datatype = "FLT4S",
-    gdal = c("COMPRESS=ZSTD", "PREDICTOR=YES"),
-    overwrite = TRUE
-  )
-
+  write_zstd_cog(out_r, out_path)
   assert_grid_aligned(terra::rast(out_path), template_grid, check_extent = TRUE)
   out_path
 }

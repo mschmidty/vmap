@@ -330,17 +330,10 @@ build_landsat_seasonal_composite <- function(
     r
   })
 
-  stacked <- terra::rast(season_rasts) |>
+  stacked <- do.call(c, unname(season_rasts)) |>
     compute_phenology_deltas()
 
-  terra::writeRaster(
-    stacked,
-    filename = out_path,
-    filetype = "COG",
-    datatype = "FLT4S",
-    gdal = c("COMPRESS=ZSTD", "PREDICTOR=YES"),
-    overwrite = TRUE
-  )
+  write_zstd_cog(stacked, out_path)
 
   assert_grid_aligned(terra::rast(out_path), template_grid, check_extent = TRUE)
   out_path
