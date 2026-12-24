@@ -14,14 +14,25 @@ Imports:
     gdalcubes,
     httr2,
     jsonlite,
+    lightgbm,
+    parsnip,
     purrr,
     qs2,
+    ranger,
+    recipes,
+    rsample,
     rstac,
     sf,
+    spatialsample,
     targets,
     terra,
+    tidymodels,
     tidyr,
-    yaml
+    tidysdm,
+    workflows,
+    xgboost,
+    yaml,
+    yardstick
 Suggests:
     testthat (>= 3.0.0)
 Config/testthat/edition: 3
