@@ -63,7 +63,11 @@ harmonize_plots <- function(plot_list, species_list, aoi, crs = "EPSG:5070") {
 
   non_empty_sp <- purrr::keep(species_list, ~ !is.null(.x) && nrow(.x) > 0L)
   species <- if (length(non_empty_sp) > 0L) {
-    dplyr::bind_rows(non_empty_sp) |>
+    sp_bound <- dplyr::bind_rows(non_empty_sp)
+    if (!"fia_w_spgrpcd" %in% names(sp_bound)) {
+      sp_bound$fia_w_spgrpcd <- NA_integer_
+    }
+    sp_bound |>
       dplyr::inner_join(plot_keys, by = c("source", "source_plot_id")) |>
       dplyr::mutate(
         cover_pct = ifelse(
@@ -75,7 +79,8 @@ harmonize_plots <- function(plot_list, species_list, aoi, crs = "EPSG:5070") {
           is.na(.data$basal_area_m2_ha) | .data$basal_area_m2_ha < 0,
           NA_real_,
           .data$basal_area_m2_ha
-        )
+        ),
+        fia_w_spgrpcd = as.integer(.data$fia_w_spgrpcd)
       ) |>
       dplyr::select(
         "plot_id",
@@ -86,7 +91,8 @@ harmonize_plots <- function(plot_list, species_list, aoi, crs = "EPSG:5070") {
         "scientific_name",
         "presence",
         "cover_pct",
-        "basal_area_m2_ha"
+        "basal_area_m2_ha",
+        "fia_w_spgrpcd"
       )
   } else {
     tibble::tibble(
@@ -98,7 +104,8 @@ harmonize_plots <- function(plot_list, species_list, aoi, crs = "EPSG:5070") {
       scientific_name = character(),
       presence = integer(),
       cover_pct = numeric(),
-      basal_area_m2_ha = numeric()
+      basal_area_m2_ha = numeric(),
+      fia_w_spgrpcd = integer()
     )
   }
 

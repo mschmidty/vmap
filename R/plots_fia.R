@@ -87,19 +87,27 @@ extract_fia_sqlite <- function(
     )
     on.exit(DBI::dbDisconnect(con), add = TRUE)
 
-    plots_sql <- "
+    plot_fields <- DBI::dbListFields(con, "PLOT")
+    cond_fields <- DBI::dbListFields(con, "COND")
+    elev_expr <- if ("ELEV" %in% plot_fields) "ELEV" else "NULL AS ELEV"
+
+    plots_sql <- sprintf(
+      "
       SELECT
         CAST(CN AS TEXT) AS plt_cn,
         STATECD, UNITCD, COUNTYCD, PLOT,
         MEASYEAR, MEASMON, MEASDAY,
         PLOT_STATUS_CD,
+        %s,
         LAT, LON
       FROM PLOT
       WHERE PLOT_STATUS_CD IN (1, 2)
         AND MEASYEAR >= ?
         AND LAT BETWEEN ? AND ?
         AND LON BETWEEN ? AND ?
-    "
+      ",
+      elev_expr
+    )
 
     plots_raw <- DBI::dbGetQuery(
       con,
@@ -117,27 +125,41 @@ extract_fia_sqlite <- function(
       return(list(plots = NULL, species = NULL))
     }
 
-    cond_sql <- "
+    own_expr <- if ("OWNGRPCD" %in% cond_fields) {
+      "c.OWNGRPCD"
+    } else {
+      "NULL AS OWNGRPCD"
+    }
+    slope_expr <- if ("SLOPE" %in% cond_fields) "c.SLOPE" else "NULL AS SLOPE"
+    aspect_expr <- if ("ASPECT" %in% cond_fields) {
+      "c.ASPECT"
+    } else {
+      "NULL AS ASPECT"
+    }
+
+    cond_sql <- sprintf(
+      "
       SELECT
         CAST(c.PLT_CN AS TEXT) AS plt_cn,
-        CASE
-          WHEN COUNT(c.LIVE_CANOPY_CVR_PCT) > 0
-            THEN SUM(COALESCE(c.LIVE_CANOPY_CVR_PCT, 0.0) * c.CONDPROP_UNADJ) /
-                 NULLIF(SUM(c.CONDPROP_UNADJ), 0.0)
-          WHEN MAX(CASE WHEN c.COND_STATUS_CD = 1 THEN 1 ELSE 0 END) = 0
-            THEN 0.0
-          ELSE NULL
-        END AS cover_tree_pct
+        c.COND_STATUS_CD,
+        c.CONDPROP_UNADJ,
+        c.LIVE_CANOPY_CVR_PCT,
+        %s,
+        %s,
+        %s
       FROM COND c
       INNER JOIN PLOT p ON p.CN = c.PLT_CN
       WHERE p.PLOT_STATUS_CD IN (1, 2)
         AND p.MEASYEAR >= ?
         AND p.LAT BETWEEN ? AND ?
         AND p.LON BETWEEN ? AND ?
-      GROUP BY c.PLT_CN
-    "
+      ",
+      own_expr,
+      slope_expr,
+      aspect_expr
+    )
 
-    cond_df <- DBI::dbGetQuery(
+    cond_raw <- DBI::dbGetQuery(
       con,
       cond_sql,
       params = list(
@@ -148,6 +170,91 @@ extract_fia_sqlite <- function(
         bbox_4326[["xmax"]]
       )
     )
+
+    cond_df <- if (nrow(cond_raw) > 0L) {
+      cond_raw |>
+        dplyr::mutate(
+          w = dplyr::coalesce(as.numeric(.data$CONDPROP_UNADJ), 0.0),
+          slope_deg_i = ifelse(
+            !is.na(.data$SLOPE),
+            atan(as.numeric(.data$SLOPE) / 100) * 180 / pi,
+            NA_real_
+          ),
+          aspect_rad_i = as.numeric(.data$ASPECT) * pi / 180,
+          north_i = dplyr::case_when(
+            is.na(.data$SLOPE) | is.na(.data$ASPECT) ~ NA_real_,
+            .data$SLOPE <= 0 | .data$ASPECT <= 0 ~ 0.0,
+            TRUE ~ cos(.data$aspect_rad_i)
+          ),
+          east_i = dplyr::case_when(
+            is.na(.data$SLOPE) | is.na(.data$ASPECT) ~ NA_real_,
+            .data$SLOPE <= 0 | .data$ASPECT <= 0 ~ 0.0,
+            TRUE ~ sin(.data$aspect_rad_i)
+          )
+        ) |>
+        dplyr::group_by(dplyr::across(dplyr::all_of("plt_cn"))) |>
+        dplyr::summarise(
+          cover_tree_pct = if (any(!is.na(.data$LIVE_CANOPY_CVR_PCT))) {
+            w_tot <- sum(.data$w, na.rm = TRUE)
+            if (w_tot > 0) {
+              sum(
+                dplyr::coalesce(as.numeric(.data$LIVE_CANOPY_CVR_PCT), 0.0) *
+                  .data$w,
+                na.rm = TRUE
+              ) /
+                w_tot
+            } else {
+              NA_real_
+            }
+          } else if (!any(.data$COND_STATUS_CD == 1L, na.rm = TRUE)) {
+            0.0
+          } else {
+            NA_real_
+          },
+          owngrpcd = {
+            ord <- order(
+              -(.data$w),
+              -(as.integer(.data$COND_STATUS_CD == 1L)),
+              na.last = TRUE
+            )
+            as.integer(.data$OWNGRPCD[ord[[1]]])
+          },
+          plot_slope_deg = {
+            ok <- !is.na(.data$slope_deg_i) & .data$w > 0
+            if (any(ok)) {
+              stats::weighted.mean(.data$slope_deg_i[ok], .data$w[ok])
+            } else {
+              NA_real_
+            }
+          },
+          plot_northness = {
+            ok <- !is.na(.data$north_i) & .data$w > 0
+            if (any(ok)) {
+              stats::weighted.mean(.data$north_i[ok], .data$w[ok])
+            } else {
+              NA_real_
+            }
+          },
+          plot_eastness = {
+            ok <- !is.na(.data$east_i) & .data$w > 0
+            if (any(ok)) {
+              stats::weighted.mean(.data$east_i[ok], .data$w[ok])
+            } else {
+              NA_real_
+            }
+          },
+          .groups = "drop"
+        )
+    } else {
+      tibble::tibble(
+        plt_cn = character(),
+        cover_tree_pct = numeric(),
+        owngrpcd = integer(),
+        plot_slope_deg = numeric(),
+        plot_northness = numeric(),
+        plot_eastness = numeric()
+      )
+    }
 
     tree_sql <- "
       SELECT
@@ -179,9 +286,18 @@ extract_fia_sqlite <- function(
     )
 
     ref_sp <- if ("REF_SPECIES" %in% DBI::dbListTables(con)) {
+      ref_fields <- DBI::dbListFields(con, "REF_SPECIES")
+      wgrp_expr <- if ("W_SPGRPCD" %in% ref_fields) {
+        "W_SPGRPCD"
+      } else {
+        "NULL AS W_SPGRPCD"
+      }
       DBI::dbGetQuery(
         con,
-        "SELECT SPCD, SPECIES_SYMBOL, GENUS, SPECIES FROM REF_SPECIES"
+        sprintf(
+          "SELECT SPCD, SPECIES_SYMBOL, GENUS, SPECIES, %s FROM REF_SPECIES",
+          wgrp_expr
+        )
       )
     } else {
       data.frame(
@@ -189,6 +305,7 @@ extract_fia_sqlite <- function(
         SPECIES_SYMBOL = character(),
         GENUS = character(),
         SPECIES = character(),
+        W_SPGRPCD = integer(),
         stringsAsFactors = FALSE
       )
     }
@@ -236,7 +353,8 @@ extract_fia_sqlite <- function(
         ),
         presence = 1L,
         cover_pct = NA_real_,
-        basal_area_m2_ha = .data$basal_area_m2_ha
+        basal_area_m2_ha = .data$basal_area_m2_ha,
+        fia_w_spgrpcd = as.integer(.data$W_SPGRPCD)
       )
 
     mon <- ifelse(is.na(plots_raw$MEASMON), 7L, as.integer(plots_raw$MEASMON))
@@ -265,6 +383,11 @@ extract_fia_sqlite <- function(
         obs_date = obs_date,
         obs_year = as.integer(.data$MEASYEAR),
         coord_precision = "fuzzed",
+        owngrpcd = as.integer(.data$owngrpcd),
+        plot_elev_m = as.numeric(.data$ELEV) * 0.3048,
+        plot_slope_deg = as.numeric(.data$plot_slope_deg),
+        plot_northness = as.numeric(.data$plot_northness),
+        plot_eastness = as.numeric(.data$plot_eastness),
         canopy_cover_pct = as.numeric(.data$cover_tree_pct),
         canopy_height_m = as.numeric(.data$canopy_height_m),
         cover_tree_pct = as.numeric(.data$cover_tree_pct),
@@ -297,7 +420,8 @@ extract_fia_sqlite <- function(
         scientific_name = character(),
         presence = integer(),
         cover_pct = numeric(),
-        basal_area_m2_ha = numeric()
+        basal_area_m2_ha = numeric(),
+        fia_w_spgrpcd = integer()
       )
     ))
   }

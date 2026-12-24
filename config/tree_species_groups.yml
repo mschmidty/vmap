@@ -1,0 +1,177 @@
+# Hybrid Western US tree species-group taxonomy (11 Western CONUS states)
+# Schema is lifeform-tagged so shrub species groups can follow the same pattern.
+# Matching priority in assign_tree_species_groups():
+#   1. Exact USDA PLANTS species_code
+#   2. Genus parsed from scientific_name (only for unambiguous tree genera)
+#   3. FIA Western species group code (W_SPGRPCD) for FIA records
+
+lifeform: tree
+
+groups:
+  - id: ponderosa_jeffrey_pine
+    label: "Ponderosa / Jeffrey pine"
+    functional_class: conifer
+    rollup: false
+    species_codes: [PIPO, PIPOS, PIPOP, PIJE, PIEN2, PIAR5]
+    genera: []
+    fia_w_spgrpcd: [11]
+
+  - id: douglas_fir
+    label: "Douglas-fir"
+    functional_class: conifer
+    rollup: false
+    species_codes: [PSME, PSMEG, PSMEM, PSMA]
+    genera: [Pseudotsuga]
+    fia_w_spgrpcd: [10]
+
+  - id: lodgepole_pine
+    label: "Lodgepole pine"
+    functional_class: conifer
+    rollup: false
+    species_codes: [PICO, PICOC, PICOL, PICOM]
+    genera: []
+    fia_w_spgrpcd: [21]
+
+  - id: engelmann_spruce
+    label: "Engelmann / blue spruce"
+    functional_class: conifer
+    rollup: false
+    species_codes: [PIEN, PIPU, PIBR]
+    genera: []
+    fia_w_spgrpcd: [18]
+
+  - id: subalpine_fir
+    label: "Subalpine fir"
+    functional_class: conifer
+    rollup: false
+    species_codes: [ABLA, ABLAA, ABLAL]
+    genera: []
+    fia_w_spgrpcd: []
+
+  - id: white_grand_fir
+    label: "White / grand fir"
+    functional_class: conifer
+    rollup: false
+    species_codes: [ABCO, ABGR]
+    genera: []
+    fia_w_spgrpcd: []
+
+  - id: pacific_true_fir
+    label: "Pacific / red / noble fir"
+    functional_class: conifer
+    rollup: false
+    species_codes: [ABAM, ABMA, ABMAS, ABPR, ABBR]
+    genera: []
+    fia_w_spgrpcd: [12]
+
+  - id: high_elev_five_needle_pine
+    label: "High-elevation five-needle pines"
+    functional_class: conifer
+    rollup: false
+    species_codes: [PIFL2, PIAR, PIST3, PIAL, PILO, PIBA, PIMO3]
+    genera: []
+    fia_w_spgrpcd: [15]
+
+  - id: pinyon_pine
+    label: "Pinyon pine"
+    functional_class: conifer
+    rollup: false
+    species_codes: [PIED, PIMO, PICE, PIDI3, PIQU, PIMO2]
+    genera: []
+    fia_w_spgrpcd: []
+
+  - id: juniper
+    label: "Western juniper"
+    functional_class: conifer
+    rollup: false
+    species_codes: [JUSC2, JUOS, JUMO, JUOC, JUDE2, JUCA7, JUCO11, JUAS, JUPI]
+    genera: [Juniperus]
+    fia_w_spgrpcd: [23]
+
+  - id: western_hemlock
+    label: "Western / mountain hemlock"
+    functional_class: conifer
+    rollup: false
+    species_codes: [TSHE, TSME]
+    genera: [Tsuga]
+    fia_w_spgrpcd: [13]
+
+  - id: western_redcedar
+    label: "Western redcedar / incense-cedar"
+    functional_class: conifer
+    rollup: false
+    species_codes: [THPL, CADE27, CHLA, CHNO, CANO9]
+    genera: [Thuja, Calocedrus]
+    fia_w_spgrpcd: [20, 22]
+
+  - id: western_larch
+    label: "Western / subalpine larch"
+    functional_class: conifer
+    rollup: false
+    species_codes: [LAOC, LALY]
+    genera: [Larix]
+    fia_w_spgrpcd: [19]
+
+  - id: sitka_spruce
+    label: "Sitka spruce"
+    functional_class: conifer
+    rollup: false
+    species_codes: [PISI]
+    genera: []
+    fia_w_spgrpcd: [17]
+
+  - id: redwood
+    label: "Coast redwood / giant sequoia"
+    functional_class: conifer
+    rollup: false
+    species_codes: [SESE3, SEGI2]
+    genera: [Sequoia, Sequoiadendron]
+    fia_w_spgrpcd: [16]
+
+  - id: aspen
+    label: "Quaking aspen"
+    functional_class: hardwood
+    rollup: false
+    species_codes: [POTR5]
+    genera: []
+    fia_w_spgrpcd: []
+
+  - id: cottonwood_riparian
+    label: "Cottonwood / poplar"
+    functional_class: hardwood
+    rollup: false
+    species_codes: [POAN3, POBAT, PODE3, POFR2, POBAC, POAC5]
+    genera: []
+    fia_w_spgrpcd: [44]
+
+  - id: western_oak
+    label: "Western oak"
+    functional_class: hardwood
+    rollup: false
+    species_codes: [QUGA, QUGA4, QUGR3, QUAR, QUKE, QUDO, QUAG, QUCH2, QUWI2, QULO, QUEM, QUOB, QUHY, QUTU2, QURU4]
+    genera: [Quercus]
+    fia_w_spgrpcd: [46]
+
+  - id: red_alder
+    label: "Red alder / bigleaf maple"
+    functional_class: hardwood
+    rollup: false
+    species_codes: [ALRU2, ACMA3]
+    genera: []
+    fia_w_spgrpcd: [45]
+
+  - id: other_western_conifer
+    label: "Other western conifers"
+    functional_class: conifer
+    rollup: true
+    species_codes: [PILA, PICO3, PIMU, PISA2, PIRA2, PIAT, PITO, PIRA, TABR2, TOCA]
+    genera: []
+    fia_w_spgrpcd: [14, 24, 56]
+
+  - id: other_western_hardwood
+    label: "Other western hardwoods"
+    functional_class: hardwood
+    rollup: true
+    species_codes: [ACNE2, ACGL, BEOC2, BEPA, LIDE3, NODE3, ARME, UMCA, CHCH7, PLRA, FRLA, CELE3, PRVI, PRVE, PRGL2]
+    genera: []
+    fia_w_spgrpcd: [47, 48, 55]
