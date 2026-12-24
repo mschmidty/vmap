@@ -15,9 +15,10 @@ block cross-validation** (zero remeasurement leakage) on the **Southern
 Rockies EPA Level III ecoregion (`US_L3CODE = 21`)** using `2022–2025`
 public-land FIA (`OWNGRPCD` 10/20/30) and exact-coordinate BLM AIM plots
 (`N = 2,092` visits for tree species; `2,571` visits for structural
-baselines) with cached summer Landsat C2 L2, 3DEP + HLI (with FIA
-published topography override on FIA training rows), annual PRISM,
-SoilGrids, and MTBS fire history.
+baselines) with **4-season Landsat C2 L2 phenology** (`spring`,
+`summer`, `fall`, `winter` + 4 seasonal delta indices), 3DEP + HLI (with
+FIA published topography override on FIA training rows), **annual &
+seasonal PRISM bioclimatics**, SoilGrids, and MTBS fire history.
 
 ## 1. Multi-Model Ensemble Comparison (Stage 1 Presence)
 
@@ -29,19 +30,19 @@ strictly on training folds to minimize binary log-loss).
 
 | Model        | Mean ROC-AUC | Mean PR-AUC | Mean Brier | Mean Log-Loss |
 |:-------------|-------------:|------------:|-----------:|--------------:|
-| convex_stack |        0.891 |       0.595 |     0.0827 |         0.268 |
-| equal_blend  |        0.893 |       0.600 |     0.0836 |         0.270 |
-| ranger       |        0.884 |       0.580 |     0.0850 |         0.275 |
-| xgboost      |        0.892 |       0.593 |     0.0857 |         0.280 |
-| lightgbm     |        0.895 |       0.596 |     0.0939 |         0.388 |
+| equal_blend  |        0.896 |       0.636 |     0.0791 |         0.259 |
+| convex_stack |        0.893 |       0.625 |     0.0794 |         0.260 |
+| xgboost      |        0.897 |       0.623 |     0.0821 |         0.272 |
+| ranger       |        0.882 |       0.604 |     0.0834 |         0.273 |
+| lightgbm     |        0.902 |       0.634 |     0.0870 |         0.377 |
 
 ![](southern-rockies-pilot_files/figure-commonmark/ensemble-comparison-1.png)
 
-Both `convex_stack` (`log-loss = 0.268`, `Brier = 0.0827`) and
-`equal_blend` (`0.270`) beat every individual learner on probability
-calibration—substantially correcting `lightgbm`’s overconfident tail
-probabilities (`log-loss = 0.388`) while preserving strong ranking
-(`ROC-AUC = 0.891–0.893`).
+Both `convex_stack` (`log-loss = 0.260`, `Brier = 0.0794`) and
+`equal_blend` (`log-loss = 0.259`, `PR-AUC = 0.636`) beat every
+individual learner on probability calibration—correcting `lightgbm`’s
+overconfident tail probabilities while preserving top ranking
+performance.
 
 ## 2. Per-Group Spatial Block CV Performance
 
@@ -49,17 +50,17 @@ probabilities (`log-loss = 0.388`) while preserving strong ranking
 
 | Species Group | Pos. Train Plots | ROC-AUC | PR-AUC | Brier | TSS | Cond. BA RMSE (m²/ha) | 90% BA Coverage |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| Pinyon pine | 175 | 0.951 | 0.730 | 0.0624 | 0.781 | 6.80 | 0.850 |
-| Western oak | 148 | 0.921 | 0.597 | 0.0721 | 0.691 | 7.62 | 0.881 |
-| Engelmann / blue spruce | 277 | 0.914 | 0.763 | 0.1027 | 0.690 | 12.46 | 0.898 |
-| Subalpine fir | 223 | 0.910 | 0.711 | 0.0965 | 0.662 | 8.02 | 0.884 |
-| Lodgepole pine | 146 | 0.899 | 0.572 | 0.0786 | 0.643 | 11.28 | 0.879 |
-| Ponderosa / Jeffrey pine | 141 | 0.897 | 0.606 | 0.0746 | 0.635 | 9.32 | 0.898 |
-| White / grand fir | 52 | 0.874 | 0.323 | 0.0394 | 0.619 | 8.14 | 0.870 |
-| Quaking aspen | 270 | 0.873 | 0.692 | 0.1160 | 0.622 | 11.07 | 0.891 |
-| Douglas-fir | 180 | 0.868 | 0.586 | 0.0982 | 0.580 | 7.11 | 0.874 |
-| Western juniper | 264 | 0.849 | 0.628 | 0.1169 | 0.535 | 9.01 | 0.886 |
-| High-elevation five-needle pines | 70 | 0.842 | 0.338 | 0.0528 | 0.498 | 7.54 | 0.889 |
+| Pinyon pine | 175 | 0.963 | 0.835 | 0.0521 | 0.813 | 6.74 | 0.867 |
+| Western oak | 148 | 0.928 | 0.638 | 0.0700 | 0.692 | 7.54 | 0.864 |
+| Ponderosa / Jeffrey pine | 141 | 0.918 | 0.610 | 0.0724 | 0.695 | 9.31 | 0.880 |
+| Engelmann / blue spruce | 277 | 0.918 | 0.749 | 0.1011 | 0.693 | 12.31 | 0.893 |
+| Subalpine fir | 223 | 0.913 | 0.740 | 0.0930 | 0.659 | 7.97 | 0.899 |
+| Lodgepole pine | 146 | 0.891 | 0.606 | 0.0791 | 0.620 | 11.07 | 0.897 |
+| Douglas-fir | 180 | 0.882 | 0.608 | 0.0937 | 0.620 | 6.99 | 0.889 |
+| Quaking aspen | 270 | 0.878 | 0.692 | 0.1149 | 0.622 | 11.07 | 0.896 |
+| Western juniper | 264 | 0.867 | 0.708 | 0.1054 | 0.590 | 9.02 | 0.899 |
+| White / grand fir | 52 | 0.841 | 0.370 | 0.0386 | 0.567 | 8.35 | 0.891 |
+| High-elevation five-needle pines | 70 | 0.821 | 0.320 | 0.0529 | 0.491 | 7.49 | 0.889 |
 
 ### Community Dominant Tree Group & Coordinate Precision Diagnostics
 
@@ -70,12 +71,12 @@ coordinate fuzzing:
 
 | Stratum                  |    N | Accuracy | Macro-F1 | Balanced Accuracy |
 |:-------------------------|-----:|---------:|---------:|------------------:|
-| Overall                  | 1304 |    0.486 |    0.351 |             0.662 |
-| coord_precision = exact  |  546 |    0.562 |    0.379 |             0.673 |
-| coord_precision = fuzzed |  758 |    0.431 |    0.317 |             0.646 |
+| Overall                  | 1304 |    0.512 |    0.360 |             0.663 |
+| coord_precision = exact  |  546 |    0.612 |    0.392 |             0.682 |
+| coord_precision = fuzzed |  758 |    0.439 |    0.329 |             0.648 |
 
-Exact-coordinate BLM AIM plots achieve **56.2%** 12-class accuracy
-(0.673 balanced accuracy) compared to **43.1%** on fuzzed public FIA
+Exact-coordinate BLM AIM plots achieve **61.2%** 12-class accuracy
+(0.682 balanced accuracy) compared to **43.9%** on fuzzed public FIA
 plots.
 
 ## 3. Structural Baselines & Cross-Protocol Harmonization Fix
@@ -87,25 +88,50 @@ FIA tree-only cover) eliminated the severe cross-protocol source bias:
 
 | Target                          | Source  |    N |  RMSE |    R² |   Bias | 90% Coverage |
 |:--------------------------------|:--------|-----:|------:|------:|-------:|-------------:|
-| canopy_cover_pct (unharmonized) | blm_aim |  548 | 29.16 | 0.122 | -23.87 |        0.861 |
-| canopy_cover_pct (unharmonized) | fia     | 1123 | 23.73 | 0.240 |  10.89 |        0.985 |
-| cover_tree_pct (harmonized)     | blm_aim |  548 | 13.77 | 0.601 |   0.89 |        0.978 |
-| cover_tree_pct (harmonized)     | fia     | 1123 | 19.51 | 0.349 |   0.00 |        0.934 |
-| canopy_height_m                 | blm_aim |  529 |  5.85 | 0.428 |   4.31 |        0.894 |
-| canopy_height_m                 | fia     |  721 |  6.27 | 0.346 |  -2.60 |        0.926 |
+| canopy_cover_pct (unharmonized) | blm_aim |  548 | 29.07 | 0.124 | -23.79 |        0.858 |
+| canopy_cover_pct (unharmonized) | fia     | 1123 | 23.75 | 0.239 |  10.90 |        0.981 |
+| cover_tree_pct (harmonized)     | blm_aim |  548 | 13.69 | 0.607 |   0.97 |        0.982 |
+| cover_tree_pct (harmonized)     | fia     | 1123 | 19.48 | 0.351 |   0.09 |        0.938 |
+| canopy_height_m                 | blm_aim |  529 |  5.83 | 0.431 |   4.30 |        0.900 |
+| canopy_height_m                 | fia     |  721 |  6.27 | 0.347 |  -2.61 |        0.921 |
 
 ![](southern-rockies-pilot_files/figure-commonmark/cover-harmonization-1.png)
 
+## 4. Wall-to-Wall 30 m Smoke-Tile Prediction (Niwot Ridge, CO)
+
+The 9 km × 9 km smoke tile near Niwot Ridge, CO (`300 × 300 = 90,000`
+aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted
+3-engine hurdle ensembles to produce Cloud-Optimized GeoTIFFs
+(`tree_presence_prob_2024.tif`, `tree_expected_ba_2024.tif`,
+`tree_community_2024.tif`).
+
+![](southern-rockies-pilot_files/figure-commonmark/niwot-smoke-map-1.png)
+
+| Predicted Group                     | Pixels (30 m) | Area (%) |
+|:------------------------------------|--------------:|---------:|
+| Engelmann / blue spruce             |         64484 |     71.6 |
+| Non-forest / no dominant tree group |         15520 |     17.2 |
+| Subalpine fir                       |          4052 |      4.5 |
+| Quaking aspen                       |          2840 |      3.2 |
+| Lodgepole pine                      |          2072 |      2.3 |
+| Douglas-fir                         |           924 |      1.0 |
+| Ponderosa / Jeffrey pine            |           108 |      0.1 |
+
 ## Key Takeaways & Next Experiments
 
-1.  **Seasonal phenology & bioclimatics next:** These baseline numbers
-    use summer-only Landsat + annual PRISM. Staging
-    `cov_landsat_spring/fall/winter` and `cov_prism_seasonal` via
-    `_targets_data.R` should particularly sharpen deciduous groups
-    (`aspen`, `western_oak`) and moisture-limited conifers.
+1.  **4-Season Phenology + Seasonal PRISM Impact:** Adding `spring`,
+    `fall`, and `winter` Landsat + seasonal PRISM lifted
+    exact-coordinate 12-class dominant-group accuracy from **56.2% →
+    61.2%**, mean presence PR-AUC from **0.600 → 0.636** (`pinyon_pine`
+    `0.835`, `juniper` `0.708`, `western_oak` `0.638`), and total tree
+    BA $R^2$ from **0.249 → 0.296**.
 2.  **Stage 2 conditional BA bias & sample size:** Expected total BA
-    currently shows mild downward bias (`-4.4 m²/ha`) from `expm1()` on
-    right-skewed `log1p(BA)` plus limited 2022–2023 positive sample
-    sizes (`52–277` plots/group). Adding Duan smearing and backfilling
-    `2018–2021` plot-years incrementally are the highest-leverage
-    improvements for BA.
+    still shows mild downward bias (`-4.7 m²/ha`) from `expm1()` on
+    right-skewed `log1p(BA)` plus limited `2022–2023` positive sample
+    sizes (`52–277` plots/group). Adding a Duan smearing correction and
+    incrementally backfilling `2018–2021` plot-years via
+    `_targets_data.R` are the highest-leverage next steps for BA.
+3.  **Next taxonomic layer:** Replicate the same
+    `config/*_species_groups.yml` + hurdle ensemble pipeline for
+    **Western US shrub species groups** (leveraging exact-coordinate BLM
+    AIM foliar cover).

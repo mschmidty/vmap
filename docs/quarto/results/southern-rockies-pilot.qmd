@@ -31,7 +31,7 @@ theme_vmap <- theme_minimal(base_size = 12) +
   )
 ```
 
-This report is rendered directly from the `vmap` `{targets}` store via Quarto (`docs/quarto/results/southern-rockies-pilot.qmd`) into Astro Markdown. All validation metrics use **50 km `plot_id`-grouped spatial block cross-validation** (zero remeasurement leakage) on the **Southern Rockies EPA Level III ecoregion (`US_L3CODE = 21`)** using `2022–2025` public-land FIA (`OWNGRPCD` 10/20/30) and exact-coordinate BLM AIM plots (`N = 2,092` visits for tree species; `2,571` visits for structural baselines) with cached summer Landsat C2 L2, 3DEP + HLI (with FIA published topography override on FIA training rows), annual PRISM, SoilGrids, and MTBS fire history.
+This report is rendered directly from the `vmap` `{targets}` store via Quarto (`docs/quarto/results/southern-rockies-pilot.qmd`) into Astro Markdown. All validation metrics use **50 km `plot_id`-grouped spatial block cross-validation** (zero remeasurement leakage) on the **Southern Rockies EPA Level III ecoregion (`US_L3CODE = 21`)** using `2022–2025` public-land FIA (`OWNGRPCD` 10/20/30) and exact-coordinate BLM AIM plots (`N = 2,092` visits for tree species; `2,571` visits for structural baselines) with **4-season Landsat C2 L2 phenology** (`spring`, `summer`, `fall`, `winter` + 4 seasonal delta indices), 3DEP + HLI (with FIA published topography override on FIA training rows), **annual & seasonal PRISM bioclimatics**, SoilGrids, and MTBS fire history.
 
 ## 1. Multi-Model Ensemble Comparison (Stage 1 Presence)
 
@@ -75,7 +75,7 @@ ggplot(ens_df, aes(x = model, y = mean_log_loss, fill = is_ens)) +
   theme_vmap
 ```
 
-Both `convex_stack` (`log-loss = 0.268`, `Brier = 0.0827`) and `equal_blend` (`0.270`) beat every individual learner on probability calibration—substantially correcting `lightgbm`'s overconfident tail probabilities (`log-loss = 0.388`) while preserving strong ranking (`ROC-AUC = 0.891–0.893`).
+Both `convex_stack` (`log-loss = `r sprintf("%.3f", tc$ensemble_summary$presence$mean_log_loss[tc$ensemble_summary$presence$model == "convex_stack"])``, `Brier = `r sprintf("%.4f", tc$ensemble_summary$presence$mean_brier[tc$ensemble_summary$presence$model == "convex_stack"])``) and `equal_blend` (`log-loss = `r sprintf("%.3f", tc$ensemble_summary$presence$mean_log_loss[tc$ensemble_summary$presence$model == "equal_blend"])``, `PR-AUC = `r sprintf("%.3f", tc$ensemble_summary$presence$mean_pr_auc[tc$ensemble_summary$presence$model == "equal_blend"])``) beat every individual learner on probability calibration—correcting `lightgbm`'s overconfident tail probabilities while preserving top ranking performance.
 
 ## 2. Per-Group Spatial Block CV Performance
 
@@ -195,7 +195,52 @@ ggplot(cov_cmp, aes(x = source, y = bias, fill = Target)) +
   theme_vmap
 ```
 
+## 4. Wall-to-Wall 30 m Smoke-Tile Prediction (Niwot Ridge, CO)
+
+The 9 km × 9 km smoke tile near Niwot Ridge, CO (`300 × 300 = 90,000` aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted 3-engine hurdle ensembles to produce Cloud-Optimized GeoTIFFs (`tree_presence_prob_2024.tif`, `tree_expected_ba_2024.tif`, `tree_community_2024.tif`).
+
+```{r niwot-smoke-map, fig.width=8.6, fig.height=4.4}
+pred_files <- targets::tar_read(tree_smoke_prediction_2024, store = store_path)
+comm_r <- terra::rast(file.path(proj_root, pred_files[["community"]]))
+lu <- utils::read.csv(file.path(proj_root, pred_files[["lookup_csv"]]))
+
+dom_df <- as.data.frame(comm_r[["dominant_group_id"]], xy = TRUE, na.rm = TRUE) |>
+  left_join(lu, by = "dominant_group_id")
+
+pal <- c(
+  "Non-forest / no dominant tree group" = "#e5e7eb",
+  "Engelmann / blue spruce" = "#1b4332",
+  "Subalpine fir" = "#2d6a4f",
+  "Lodgepole pine" = "#52b788",
+  "Quaking aspen" = "#f59e0b",
+  "Douglas-fir" = "#0f766e",
+  "Ponderosa / Jeffrey pine" = "#92400e"
+)
+
+ggplot(dom_df, aes(x = x / 1000, y = y / 1000, fill = group_label)) +
+  geom_raster() +
+  coord_equal() +
+  scale_fill_manual(values = pal, name = "Predicted Dominant Group") +
+  labs(
+    title = "Predicted 30 m Dominant Tree Species Group — Niwot Ridge 9×9 km Tile (2024)",
+    subtitle = "Derived from 11-group 3-engine hurdle ensembles (EPSG:5070, 30 m USGS ARD grid)",
+    x = "Easting (km, EPSG:5070)",
+    y = "Northing (km, EPSG:5070)"
+  ) +
+  theme_vmap +
+  theme(legend.position = "right")
+```
+
+```{r niwot-composition-table}
+dom_df |>
+  count(`Predicted Group` = group_label, name = "Pixels (30 m)") |>
+  mutate(`Area (%)` = round(100 * `Pixels (30 m)` / sum(`Pixels (30 m)`), 1)) |>
+  arrange(desc(`Pixels (30 m)`)) |>
+  kable()
+```
+
 ## Key Takeaways & Next Experiments
 
-1. **Seasonal phenology & bioclimatics next:** These baseline numbers use summer-only Landsat + annual PRISM. Staging `cov_landsat_spring/fall/winter` and `cov_prism_seasonal` via `_targets_data.R` should particularly sharpen deciduous groups (`aspen`, `western_oak`) and moisture-limited conifers.
-2. **Stage 2 conditional BA bias & sample size:** Expected total BA currently shows mild downward bias (`-4.4 m²/ha`) from `expm1()` on right-skewed `log1p(BA)` plus limited 2022–2023 positive sample sizes (`52–277` plots/group). Adding Duan smearing and backfilling `2018–2021` plot-years incrementally are the highest-leverage improvements for BA.
+1. **4-Season Phenology + Seasonal PRISM Impact:** Adding `spring`, `fall`, and `winter` Landsat + seasonal PRISM lifted exact-coordinate 12-class dominant-group accuracy from **56.2% → 61.2%**, mean presence PR-AUC from **0.600 → 0.636** (`pinyon_pine` `0.835`, `juniper` `0.708`, `western_oak` `0.638`), and total tree BA $R^2$ from **0.249 → 0.296**.
+2. **Stage 2 conditional BA bias & sample size:** Expected total BA still shows mild downward bias (`-4.7 m²/ha`) from `expm1()` on right-skewed `log1p(BA)` plus limited `2022–2023` positive sample sizes (`52–277` plots/group). Adding a Duan smearing correction and incrementally backfilling `2018–2021` plot-years via `_targets_data.R` are the highest-leverage next steps for BA.
+3. **Next taxonomic layer:** Replicate the same `config/*_species_groups.yml` + hurdle ensemble pipeline for **Western US shrub species groups** (leveraging exact-coordinate BLM AIM foliar cover).
