@@ -1,0 +1,169 @@
+test_that("fit_convex_ensemble_weights recovers valid simplex weights favoring informative models", {
+  set.seed(101)
+  n <- 200L
+  y_bin <- rbinom(n, 1, 0.4)
+  p_good <- ifelse(y_bin == 1L, runif(n, 0.65, 0.95), runif(n, 0.05, 0.35))
+  p_bad <- runif(n, 0.1, 0.9)
+  w_bin <- fit_convex_ensemble_weights(
+    cbind(good = p_good, bad = p_bad),
+    y_bin,
+    task = "binary"
+  )
+
+  expect_equal(sum(w_bin), 1.0, tolerance = 1e-8)
+  expect_true(all(w_bin >= 0))
+  expect_gt(w_bin[["good"]], 0.8)
+
+  y_reg <- rnorm(n, 2, 1)
+  r_good <- y_reg + rnorm(n, 0, 0.2)
+  r_bad <- rnorm(n, 2, 1.5)
+  w_reg <- fit_convex_ensemble_weights(
+    cbind(good = r_good, bad = r_bad),
+    y_reg,
+    task = "regression"
+  )
+
+  expect_equal(sum(w_reg), 1.0, tolerance = 1e-8)
+  expect_true(all(w_reg >= 0))
+  expect_gt(w_reg[["good"]], 0.8)
+})
+
+test_that("fit_tree_hurdle_group trains 3-engine ensemble and derive_community_predictions evaluates cleanly", {
+  set.seed(2026)
+  n <- 120L
+  elev <- runif(n, 1800, 3400)
+  ndvi <- runif(n, 0.1, 0.8)
+  fall_drop <- runif(n, -0.05, 0.4)
+
+  # Group A (spruce): high elevation, evergreen; Group B (aspen): mid-high elev, big fall NDVI drop
+  prob_a <- plogis((elev - 2600) / 150 + 2 * (ndvi - 0.35))
+  prob_b <- plogis((fall_drop - 0.18) * 22 + 2.0 * (ndvi - 0.3))
+  pres_a <- rbinom(n, 1, prob_a)
+  pres_b <- rbinom(n, 1, prob_b)
+
+  # Mix FIA (has BA) and BLM AIM (no BA, exact coords, occasional NA non-hit on treed plots)
+  src <- ifelse(seq_len(n) <= 95L, "fia", "blm_aim")
+  prec <- ifelse(src == "fia", "fuzzed", "exact")
+
+  ba_a <- ifelse(
+    src == "fia",
+    ifelse(
+      pres_a == 1L,
+      exp(0.8 + (elev - 2500) / 700 + rnorm(n, 0, 0.2)),
+      0.0
+    ),
+    NA_real_
+  )
+  ba_b <- ifelse(
+    src == "fia",
+    ifelse(pres_b == 1L, exp(0.6 + 2.5 * fall_drop + rnorm(n, 0, 0.2)), 0.0),
+    NA_real_
+  )
+  tot_ba <- ifelse(src == "fia", ba_a + ba_b, NA_real_)
+  dom_grp <- dplyr::case_when(
+    src == "fia" & tot_ba <= 0 ~ "non_forest",
+    src == "fia" & ba_a >= ba_b ~ "engelmann_spruce",
+    src == "fia" & ba_b > ba_a ~ "aspen",
+    pres_a == 1L ~ "engelmann_spruce",
+    pres_b == 1L ~ "aspen",
+    TRUE ~ "non_forest"
+  )
+
+  # Mark a few AIM treed non-hits as NA to ensure Stage 1 ignores them cleanly
+  pres_a_obs <- ifelse(
+    src == "blm_aim" & pres_a == 0L & pres_b == 1L,
+    NA_integer_,
+    pres_a
+  )
+
+  pts <- tibble::tibble(
+    plot_id = sprintf("p:%03d", seq_len(n)),
+    source = src,
+    source_plot_id = sprintf("sp:%03d", seq_len(n)),
+    obs_year = ifelse(seq_len(n) <= 100L, 2022L, 2024L),
+    coord_precision = prec,
+    ecoregion_l3 = "Southern Rockies",
+    elev_m = elev,
+    ls_ndvi = ndvi,
+    ls_d_ndvi_sum_fall = fall_drop,
+    pres_engelmann_spruce = pres_a_obs,
+    ba_engelmann_spruce = ba_a,
+    pres_aspen = pres_b,
+    ba_aspen = ba_b,
+    total_tree_ba_m2_ha = tot_ba,
+    dominant_tree_group = dom_grp,
+    px = runif(n, -950000, -850000),
+    py = runif(n, 1700000, 1900000)
+  ) |>
+    sf::st_as_sf(coords = c("px", "py"), crs = "EPSG:5070")
+
+  sp <- make_spatial_temporal_splits(
+    pts,
+    target_col = NULL,
+    v = 4L,
+    block_size_m = 30000,
+    temporal_holdout_year = 2024L,
+    seed = 2026L
+  )
+
+  preds <- c("elev_m", "ls_ndvi", "ls_d_ndvi_sum_fall")
+  m_spruce <- fit_tree_hurdle_group(
+    sp,
+    group_id = "engelmann_spruce",
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    ensemble_method = "convex_stack",
+    num_trees = 60L,
+    seed = 2026L,
+    num_threads = 2L
+  )
+  m_aspen <- fit_tree_hurdle_group(
+    sp,
+    group_id = "aspen",
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    ensemble_method = "convex_stack",
+    num_trees = 60L,
+    seed = 2026L,
+    num_threads = 2L
+  )
+
+  # Stage 1 & Stage 2 ensemble sanity checks
+  expect_gt(m_spruce$presence_cv_metrics$roc_auc, 0.80)
+  expect_gt(m_aspen$presence_cv_metrics$roc_auc, 0.80)
+  expect_gt(m_spruce$cond_ba_cv_metrics$rsq, 0.30)
+  expect_equal(sum(m_spruce$stage1_weights), 1.0, tolerance = 1e-8)
+  expect_equal(sum(m_spruce$stage2_weights), 1.0, tolerance = 1e-8)
+  expect_equal(nrow(m_spruce$stage1_comparison), 5L) # 3 engines + equal + convex
+  expect_equal(nrow(m_spruce$stage2_comparison), 5L)
+  expect_equal(nrow(m_spruce$presence_cv_by_precision), 2L)
+  expect_equal(nrow(m_spruce$temporal_predictions), 20L)
+
+  # Portable prediction helper works on fresh data frame (validating serialized lgb/xgb reload)
+  new_preds <- predict_tree_hurdle_group_df(
+    m_spruce,
+    sf::st_drop_geometry(pts)[1:5, ]
+  )
+  expect_equal(nrow(new_preds), 5L)
+  expect_true(all(new_preds$.pred_prob >= 0 & new_preds$.pred_prob <= 1))
+  expect_true(all(new_preds$.pred_ba_expected >= 0))
+
+  # Community derivation
+  comm <- derive_community_predictions(
+    list(m_spruce, m_aspen),
+    non_forest_prob_thresh = 0.25
+  )
+  expect_gt(comm$dominant_metrics$accuracy, 0.55)
+  expect_true(nrow(comm$confusion_matrix) >= 2L)
+  expect_equal(nrow(comm$per_group_summary), 2L)
+  expect_equal(nrow(comm$ensemble_summary$presence), 5L)
+  expect_equal(nrow(comm$ensemble_summary$cond_ba), 5L)
+
+  # Relative shares sum to 1 on forested plots and 0 on non_forest
+  forested <- comm$plot_community_preds$pred_dominant_group != "non_forest"
+  if (any(forested)) {
+    shares <- comm$plot_community_preds$rel_ba_engelmann_spruce[forested] +
+      comm$plot_community_preds$rel_ba_aspen[forested]
+    expect_true(all(abs(shares - 1.0) < 1e-6))
+  }
+})
