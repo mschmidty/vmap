@@ -249,6 +249,8 @@ extract_landsat_points_stac <- function(
   run_task <- function(task) {
     terra::setGDALconfig("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
     terra::setGDALconfig("GDAL_HTTP_MERGE_CONSECUTIVE_RANGES", "YES")
+    terra::setGDALconfig("GDAL_HTTP_MAX_RETRY", "3")
+    terra::setGDALconfig("GDAL_HTTP_RETRY_DELAY", "2")
 
     qa_r <- tryCatch(
       terra::rast(paste0("/vsicurl/", task$qa_href)),
@@ -265,7 +267,13 @@ extract_landsat_points_stac <- function(
     )
     pts_utm <- terra::project(pts_wgs, terra::crs(qa_r))
 
-    qa_vals <- terra::extract(qa_r, pts_utm, ID = FALSE)[[1]]
+    qa_vals <- tryCatch(
+      terra::extract(qa_r, pts_utm, ID = FALSE)[[1]],
+      error = function(e) NULL
+    )
+    if (is.null(qa_vals)) {
+      return(NULL)
+    }
     clear_mask <- !is.na(qa_vals) &
       bitwAnd(as.integer(qa_vals), as.integer(task$qa_bitmask)) == 0L
     if (!any(clear_mask)) {
@@ -287,18 +295,24 @@ extract_landsat_points_stac <- function(
       if (is.na(href)) {
         out_df[[nm]] <- NA_real_
       } else {
-        r <- terra::rast(paste0("/vsicurl/", href))
-        dn <- as.numeric(terra::extract(r, pts_clear, ID = FALSE)[[1]])
-        if (use_buf) {
-          buf_dn <- terra::extract(
-            r,
-            buf_polys,
-            fun = stats::median,
-            na.rm = TRUE,
-            ID = FALSE
-          )[[1]]
-          dn[fuzzed_clear] <- as.numeric(buf_dn)
-        }
+        dn <- tryCatch(
+          {
+            r <- terra::rast(paste0("/vsicurl/", href))
+            vals <- as.numeric(terra::extract(r, pts_clear, ID = FALSE)[[1]])
+            if (use_buf) {
+              buf_dn <- terra::extract(
+                r,
+                buf_polys,
+                fun = stats::median,
+                na.rm = TRUE,
+                ID = FALSE
+              )[[1]]
+              vals[fuzzed_clear] <- as.numeric(buf_dn)
+            }
+            vals
+          },
+          error = function(e) rep(NA_real_, nrow(out_df))
+        )
         sr <- dn * 0.0000275 - 0.2
         out_df[[nm]] <- ifelse(is.na(sr), NA_real_, pmin(pmax(sr, 0), 1))
       }
