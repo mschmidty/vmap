@@ -1,0 +1,54 @@
+# R & RStudio
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+*.Rproj
+
+# renv (track renv.lock, renv/activate.R, renv/settings.json)
+renv/library/
+renv/local/
+renv/cellar/
+renv/lock/
+renv/python/
+renv/sandbox/
+renv/staging/
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+
+# {targets} store
+_targets/
+
+# Data & outputs (never commit raw/sensitive field plots or large rasters)
+data/
+outputs/
+*.tif
+*.tiff
+*.vrt
+*.gpkg
+*.shp
+*.shx
+*.dbf
+*.prj
+*.parquet
+*.feather
+*.qs
+*.qs2
+*.rds
+*.Rds
+
+# Allow small non-sensitive test fixtures
+!tests/fixtures/**
+
+# Secrets & environment
+.env
+.env.*
+*.pem
+*.key
+
+# OS / editor
+.DS_Store
+Thumbs.db
