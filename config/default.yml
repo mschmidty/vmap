@@ -4,13 +4,19 @@ seed: 2026
 
 study_area:
   states: [WA, OR, CA, ID, NV, MT, WY, UT, CO, AZ, NM]
-  # Small 15 km x 15 km pilot box in Western Montana (EPSG:5070) for fast smoke tests;
-  # replace with a full EPA Level III ecoregion polygon/extent when ready.
-  pilot_bbox:
-    xmin: -1377015
-    xmax: -1362015
-    ymin: 2775015
-    ymax: 2790015
+  epa_l3_url: "/vsizip/vsicurl/https://dmap-prod-oms-edc.s3.us-east-1.amazonaws.com/ORD/Ecoregions/us/us_eco_l3.zip/us_eco_l3.shp"
+  pilot_ecoregion:
+    code: "21"
+    name: "Southern Rockies"
+    states: [CO, WY, NM]
+    neon_sites: [NIWO]
+  # Small 9 km x 9 km box in the Southern Rockies (near Niwot Ridge, CO; EPSG:5070)
+  # for fast STAC / raster smoke tests before scaling to the full ecoregion.
+  smoke_bbox:
+    xmin: -814515
+    xmax: -805515
+    ymin: 1924515
+    ymax: 1933515
 
 grid:
   crs: "EPSG:5070"
@@ -20,6 +26,27 @@ grid:
 
 temporal:
   prediction_year: 2024
+  plot_min_year: 2010
+  landsat_season:
+    start_mmdd: "06-15"
+    end_mmdd: "09-15"
+    max_cloud_cover: 40
+
+data_sources:
+  blm_aim:
+    terradat_url: "https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/services/BLM_Natl_AIM_TerrADat_Hub/FeatureServer/0/query"
+    species_url: "https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/services/BLM_Natl_AIM_Terrestrial_Species_Indicators_Public/FeatureServer/6/query"
+  neon:
+    api_base: "https://data.neonscience.org/api/v0"
+    woody_product: "DP1.10098.001"
+    cover_product: "DP1.10058.001"
+  fia:
+    datamart_base: "https://apps.fs.usda.gov/fia/datamart/Databases"
+    raw_dir: "data/raw/fia"
+    keep_raw: true
+  landsat:
+    stac_url: "https://planetarycomputer.microsoft.com/api/stac/v1"
+    collection: "landsat-c2-l2"
 
 cv:
   default_block_size_m: 50000
