@@ -23,17 +23,19 @@ scale_soilgrids_prop <- function(values, prop) {
   as.numeric(values) * factor
 }
 
-#' Extract ISRIC SoilGrids 250m soil properties at plot locations via `/vsicurl/`
+#' Extract ISRIC SoilGrids 250m soil properties at plot locations via WCS
 #'
-#' Streams SoilGrids 250 m VRTs directly over HTTP with zero local downloads,
-#' reprojects plot locations to the SoilGrids Homolosine CRS, extracts values
-#' bilinearly, and converts to standard physical units.
+#' Fetches cropped 250 m GeoTIFF subsets covering the bounding box of `plots_sf`
+#' in parallel from the ISRIC SoilGrids WCS endpoint into temporary files,
+#' extracts bilinearly interpolated values at plot locations, converts native
+#' integer units to standard physical units, and deletes temporary files on
+#' exit.
 #'
 #' @param plots_sf An `sf` point data frame (e.g. `EPSG:5070`) with `source`,
 #'   `source_plot_id`, and `obs_year`.
 #' @param props Character vector of SoilGrids properties.
 #' @param depth Character depth interval (e.g. `"0-5cm"`).
-#' @param base_url Character `/vsicurl/` base URL for SoilGrids VRTs.
+#' @param wcs_url Character ISRIC SoilGrids WCS endpoint URL.
 #'
 #' @return A tibble keyed by `source`, `source_plot_id`, `obs_year` with
 #'   scaled `soil_<prop>` columns.
@@ -41,7 +43,7 @@ extract_soilgrids_at_plots <- function(
   plots_sf,
   props = c("clay", "sand", "soc", "phh2o", "bdod"),
   depth = "0-5cm",
-  base_url = "/vsicurl/https://files.isric.org/soilgrids/latest/data"
+  wcs_url = "https://maps.isric.org/mapserv"
 ) {
   if (nrow(plots_sf) == 0L) {
     return(tibble::tibble(
@@ -51,24 +53,51 @@ extract_soilgrids_at_plots <- function(
     ))
   }
 
-  first_url <- sprintf(
-    "%s/%s/%s_%s_mean.vrt",
-    base_url,
-    props[[1]],
-    props[[1]],
-    depth
+  bb <- plots_sf |>
+    sf::st_transform(4326) |>
+    sf::st_bbox()
+
+  pad <- 0.05
+  lon_sub <- sprintf("long(%.4f,%.4f)", bb[["xmin"]] - pad, bb[["xmax"]] + pad)
+  lat_sub <- sprintf("lat(%.4f,%.4f)", bb[["ymin"]] - pad, bb[["ymax"]] + pad)
+
+  tmp_dir <- tempfile("soilgrids_wcs_")
+  dir.create(tmp_dir, recursive = TRUE)
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+
+  tmp_paths <- file.path(tmp_dir, sprintf("%s_%s.tif", props, depth))
+
+  reqs <- purrr::map(props, function(prop) {
+    httr2::request(wcs_url) |>
+      httr2::req_url_query(
+        map = sprintf("/map/%s.map", prop),
+        SERVICE = "WCS",
+        VERSION = "2.0.1",
+        REQUEST = "GetCoverage",
+        COVERAGEID = sprintf("%s_%s_mean", prop, depth),
+        FORMAT = "GEOTIFF_INT16",
+        SUBSETTINGCRS = "http://www.opengis.net/def/crs/EPSG/0/4326",
+        SUBSET = lon_sub,
+        SUBSET = lat_sub
+      ) |>
+      httr2::req_retry(max_tries = 3) |>
+      httr2::req_timeout(180)
+  })
+
+  httr2::req_perform_parallel(
+    reqs,
+    paths = tmp_paths,
+    max_active = min(length(props), 5L),
+    progress = FALSE
   )
-  first_r <- terra::rast(first_url)
+
+  first_r <- terra::rast(tmp_paths[[1]])
   pts_proj <- plots_sf |>
     sf::st_transform(terra::crs(first_r)) |>
     terra::vect()
 
-  prop_cols <- purrr::map(props, function(prop) {
-    r <- if (prop == props[[1]]) {
-      first_r
-    } else {
-      terra::rast(sprintf("%s/%s/%s_%s_mean.vrt", base_url, prop, prop, depth))
-    }
+  prop_cols <- purrr::map2(props, tmp_paths, function(prop, path) {
+    r <- terra::rast(path)
     raw_vals <- terra::extract(r, pts_proj, method = "bilinear", ID = FALSE)[[
       1
     ]]

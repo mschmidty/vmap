@@ -59,17 +59,21 @@ summarize_landsat_obs <- function(obs_df) {
 #' Extract growing-season Landsat C2 L2 medians directly at plot locations via STAC
 #'
 #' Queries Microsoft Planetary Computer `landsat-c2-l2` for each plot
-#' `obs_year`, masks pixels where any of QA_PIXEL bits 0..5 are set (Fill,
+#' `obs_year`, selects the clearest `max_scenes_per_tile` scenes per WRS-2
+#' Path/Row, masks pixels where any of QA_PIXEL bits 0..5 are set (Fill,
 #' Dilated Cloud, Cirrus, Cloud, Cloud Shadow, Snow), streams only clear pixel
-#' values over `/vsicurl/` without building wall-to-wall rasters, applies
-#' official C2 L2 scaling (`DN * 0.0000275 - 0.2`), and computes plot-year
-#' medians and spectral indices (`ndvi`, `nbr`, `ndmi`, `evi`).
+#' values over `/vsicurl/` via a PSOCK worker cluster (safe with GDAL/libcurl),
+#' applies official C2 L2 scaling (`DN * 0.0000275 - 0.2`), and computes
+#' plot-year medians and spectral indices (`ndvi`, `nbr`, `ndmi`, `evi`).
 #'
 #' @param plots_sf An `sf` point data frame (e.g. `EPSG:5070`) with `source`,
 #'   `source_plot_id`, and `obs_year`.
 #' @param start_mmdd Character season start (`"MM-DD"`). Defaults to `"06-15"`.
 #' @param end_mmdd Character season end (`"MM-DD"`). Defaults to `"09-15"`.
 #' @param max_cloud_cover Numeric maximum scene cloud cover `%`. Defaults to `40`.
+#' @param max_scenes_per_tile Integer clearest scenes retained per WRS-2
+#'   Path/Row per year. Defaults to `3L`.
+#' @param workers Integer parallel PSOCK workers. Defaults to `10L`.
 #' @param stac_url Character Planetary Computer STAC endpoint.
 #' @param collection Character STAC collection ID. Defaults to `"landsat-c2-l2"`.
 #'
@@ -80,6 +84,8 @@ extract_landsat_points_stac <- function(
   start_mmdd = "06-15",
   end_mmdd = "09-15",
   max_cloud_cover = 40,
+  max_scenes_per_tile = 3L,
+  workers = 10L,
   stac_url = "https://planetarycomputer.microsoft.com/api/stac/v1",
   collection = "landsat-c2-l2"
 ) {
@@ -99,10 +105,15 @@ extract_landsat_points_stac <- function(
     swir2 = "swir22"
   )
 
-  per_year <- purrr::map(years, function(yr) {
+  # Build plain serializable scene tasks across all years
+  tasks <- list()
+  for (yr in years) {
     yr_idx <- which(as.integer(plots_sf$obs_year) == yr)
     yr_plots_4326 <- plots_4326[yr_idx, ]
     yr_coords <- sf::st_coordinates(yr_plots_4326)
+    yr_meta <- yr_plots_4326 |>
+      sf::st_drop_geometry() |>
+      dplyr::select("source", "source_plot_id", "obs_year")
     bb <- sf::st_bbox(yr_plots_4326)
 
     t0 <- sprintf("%04d-%sT00:00:00Z", yr, start_mmdd)
@@ -118,21 +129,49 @@ extract_landsat_points_stac <- function(
       rstac::get_request() |>
       rstac::items_fetch()
 
-    keep_idx <- purrr::map_lgl(items$features, function(ft) {
+    meta_rows <- purrr::imap(items$features, function(ft, i) {
       cc <- ft$properties$`eo:cloud_cover`
       plat <- ft$properties$platform
+      sb <- ft$bbox
       ok_cc <- is.null(cc) || cc <= max_cloud_cover
       ok_plat <- yr < 2013L || !identical(plat, "landsat-7")
-      ok_cc && ok_plat
-    })
-    items$features <- items$features[keep_idx]
-    if (length(items$features) == 0L) {
-      return(NULL)
+      hits <- any(
+        yr_coords[, 1] >= sb[[1]] &
+          yr_coords[, 1] <= sb[[3]] &
+          yr_coords[, 2] >= sb[[2]] &
+          yr_coords[, 2] <= sb[[4]]
+      )
+      if (!ok_cc || !ok_plat || !hits) {
+        return(NULL)
+      }
+      wrs <- paste0(
+        ft$properties$`landsat:wrs_path`,
+        "_",
+        ft$properties$`landsat:wrs_row`
+      )
+      tibble::tibble(
+        idx = i,
+        wrs = wrs,
+        cloud = if (is.null(cc)) 50 else as.numeric(cc)
+      )
+    }) |>
+      dplyr::bind_rows()
+
+    if (nrow(meta_rows) == 0L) {
+      next
     }
 
+    keep_idx <- meta_rows |>
+      dplyr::arrange(.data$wrs, .data$cloud) |>
+      dplyr::group_by(dplyr::across(dplyr::all_of("wrs"))) |>
+      dplyr::slice_head(n = as.integer(max_scenes_per_tile)) |>
+      dplyr::ungroup() |>
+      dplyr::pull("idx")
+
+    items$features <- items$features[keep_idx]
     signed <- rstac::items_sign(items, rstac::sign_planetary_computer())
 
-    scene_obs <- purrr::map(signed$features, function(ft) {
+    for (ft in signed$features) {
       sb <- ft$bbox
       in_box <- which(
         yr_coords[, 1] >= sb[[1]] &
@@ -140,58 +179,88 @@ extract_landsat_points_stac <- function(
           yr_coords[, 2] >= sb[[2]] &
           yr_coords[, 2] <= sb[[4]]
       )
-      if (length(in_box) == 0L) {
-        return(NULL)
+      if (length(in_box) == 0L || is.null(ft$assets$qa_pixel$href)) {
+        next
       }
-
-      qa_href <- ft$assets$qa_pixel$href
-      if (is.null(qa_href)) {
-        return(NULL)
-      }
-
-      qa_r <- tryCatch(
-        terra::rast(paste0("/vsicurl/", qa_href)),
-        error = function(e) NULL
+      hrefs <- stats::setNames(
+        vapply(
+          band_map,
+          function(a) {
+            h <- ft$assets[[a]]$href
+            if (is.null(h)) NA_character_ else h
+          },
+          character(1)
+        ),
+        names(band_map)
       )
-      if (is.null(qa_r)) {
-        return(NULL)
-      }
+      tasks[[length(tasks) + 1L]] <- list(
+        qa_href = ft$assets$qa_pixel$href,
+        band_hrefs = hrefs,
+        lon = yr_coords[in_box, 1],
+        lat = yr_coords[in_box, 2],
+        meta = yr_meta[in_box, , drop = FALSE]
+      )
+    }
+  }
 
-      pts_utm <- yr_plots_4326[in_box, ] |>
-        sf::st_transform(terra::crs(qa_r)) |>
-        terra::vect()
+  if (length(tasks) == 0L) {
+    return(summarize_landsat_obs(data.frame()))
+  }
 
-      qa_vals <- terra::extract(qa_r, pts_utm, ID = FALSE)[[1]]
-      clear_mask <- !is.na(qa_vals) &
-        bitwAnd(as.integer(qa_vals), 63L) == 0L
-      if (!any(clear_mask)) {
-        return(NULL)
-      }
+  run_task <- function(task) {
+    terra::setGDALconfig("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
+    terra::setGDALconfig("GDAL_HTTP_MERGE_CONSECUTIVE_RANGES", "YES")
 
-      clear_idx <- in_box[clear_mask]
-      pts_clear <- pts_utm[clear_mask]
+    qa_r <- tryCatch(
+      terra::rast(paste0("/vsicurl/", task$qa_href)),
+      error = function(e) NULL
+    )
+    if (is.null(qa_r)) {
+      return(NULL)
+    }
 
-      band_vals <- purrr::imap(band_map, function(asset_nm, out_nm) {
-        href <- ft$assets[[asset_nm]]$href
-        if (is.null(href)) {
-          return(rep(NA_real_, length(clear_idx)))
-        }
+    pts_wgs <- terra::vect(
+      cbind(task$lon, task$lat),
+      type = "points",
+      crs = "EPSG:4326"
+    )
+    pts_utm <- terra::project(pts_wgs, terra::crs(qa_r))
+
+    qa_vals <- terra::extract(qa_r, pts_utm, ID = FALSE)[[1]]
+    clear_mask <- !is.na(qa_vals) & bitwAnd(as.integer(qa_vals), 63L) == 0L
+    if (!any(clear_mask)) {
+      return(NULL)
+    }
+
+    pts_clear <- pts_utm[clear_mask]
+    out_df <- task$meta[clear_mask, , drop = FALSE]
+
+    for (nm in names(task$band_hrefs)) {
+      href <- task$band_hrefs[[nm]]
+      if (is.na(href)) {
+        out_df[[nm]] <- NA_real_
+      } else {
         r <- terra::rast(paste0("/vsicurl/", href))
         dn <- terra::extract(r, pts_clear, ID = FALSE)[[1]]
         sr <- as.numeric(dn) * 0.0000275 - 0.2
-        ifelse(is.na(sr), NA_real_, pmin(pmax(sr, 0), 1))
-      })
+        out_df[[nm]] <- ifelse(is.na(sr), NA_real_, pmin(pmax(sr, 0), 1))
+      }
+    }
 
-      dplyr::bind_cols(
-        yr_plots_4326[clear_idx, ] |>
-          sf::st_drop_geometry() |>
-          dplyr::select("source", "source_plot_id", "obs_year"),
-        tibble::as_tibble(band_vals)
-      )
-    })
+    out_df
+  }
 
-    dplyr::bind_rows(scene_obs)
-  }) |>
+  n_workers <- min(as.integer(workers), length(tasks))
+  scene_obs <- if (n_workers > 1L) {
+    cl <- parallel::makePSOCKcluster(n_workers)
+    on.exit(parallel::stopCluster(cl), add = TRUE)
+    parallel::parLapplyLB(cl, tasks, run_task)
+  } else {
+    lapply(tasks, run_task)
+  }
+
+  per_year <- scene_obs |>
+    purrr::keep(is.data.frame) |>
     dplyr::bind_rows()
 
   summarize_landsat_obs(per_year)

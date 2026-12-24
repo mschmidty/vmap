@@ -27,6 +27,9 @@ grid:
 temporal:
   prediction_year: 2024
   plot_min_year: 2010
+  # Start on-demand Landsat point extraction on recent years (2022+) for fast pilot runs;
+  # lower to 2010 to extract the full 16-year plot record.
+  landsat_extract_min_year: 2022
   landsat_season:
     start_mmdd: "06-15"
     end_mmdd: "09-15"
@@ -56,7 +59,7 @@ data_sources:
     resolution: "4km"
     vars: [ppt, tmean, tmin, tmax, vpdmax]
   soilgrids:
-    base_url: "/vsicurl/https://files.isric.org/soilgrids/latest/data"
+    wcs_url: "https://maps.isric.org/mapserv"
     depth: "0-5cm"
     props: [clay, sand, soc, phh2o, bdod]
   mtbs:
