@@ -1,0 +1,54 @@
+# Default configuration for vmap (Western US vegetation attribute mapping)
+
+seed: 2026
+
+study_area:
+  states: [WA, OR, CA, ID, NV, MT, WY, UT, CO, AZ, NM]
+  # Small 15 km x 15 km pilot box in Western Montana (EPSG:5070) for fast smoke tests;
+  # replace with a full EPA Level III ecoregion polygon/extent when ready.
+  pilot_bbox:
+    xmin: -1377015
+    xmax: -1362015
+    ymin: 2775015
+    ymax: 2790015
+
+grid:
+  crs: "EPSG:5070"
+  resolution: 30
+  # USGS Landsat ARD / NLCD CONUS Albers 30m alignment (pixel edges at 15 mod 30)
+  origin: [15, 15]
+
+temporal:
+  prediction_year: 2024
+
+cv:
+  default_block_size_m: 50000
+  grouping_col: "plot_id"
+  strata_col: "ecoregion_l3"
+
+targets:
+  canopy_cover:
+    units: "%"
+    range: [0, 100]
+    type: continuous_bounded
+  canopy_height:
+    units: "m"
+    range: [0, null]
+    type: continuous_nonnegative
+  functional_group_cover:
+    units: "%"
+    range: [0, 100]
+    type: overlapping_continuous
+  species_presence:
+    units: "binary"
+    range: [0, 1]
+    type: binary
+  species_basal_area:
+    units: "m2/ha"
+    range: [0, null]
+    type: zero_inflated_continuous
+    fia_ft2_ac_to_m2_ha: 0.229568
+
+terra:
+  memfrac: 0.6
+  tempdir: null
