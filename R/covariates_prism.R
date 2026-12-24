@@ -362,7 +362,18 @@ build_prism_raster_stack <- function(
     r <- if (identical(v, "ppt") && !is.null(ppt_ann_r)) {
       ppt_ann_r
     } else {
-      read_proj(v, sprintf("%04d", yr))
+      tryCatch(
+        read_proj(v, sprintf("%04d", yr)),
+        error = function(e) {
+          # Fallback to monthly aggregation if annual file hit PRISM's 2x/day IP limit
+          m_rasts <- purrr::map(
+            1:12,
+            ~ read_proj(v, sprintf("%04d%02d", yr, .x))
+          )
+          m_stack <- do.call(c, m_rasts)
+          if (identical(v, "ppt")) sum(m_stack) else mean(m_stack)
+        }
+      )
     }
     names(r) <- paste0("prism_", v)
     r
