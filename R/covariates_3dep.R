@@ -1,22 +1,90 @@
+#' Compute McCune & Keon (2002) Heat Load Index (Eq. 2)
+#'
+#' Computes dimensionless potential direct incident radiation folded around the
+#' NE-SW axis (maximum on SW-facing slopes at 225 deg, minimum on NE-facing
+#' slopes at 45 deg). Works on both numeric vectors (e.g. FIA plot topography)
+#' and `terra::SpatRaster` objects.
+#'
+#' @param lat_deg Latitude in decimal degrees (30 to 60 deg N).
+#' @param slope_deg Slope in degrees (`[0, 90]`).
+#' @param aspect_deg Aspect azimuth in degrees (`[0, 360]`, clockwise from north).
+#'
+#' @return Numeric vector or `terra::SpatRaster` of Heat Load Index values.
+compute_heat_load_index <- function(lat_deg, slope_deg, aspect_deg) {
+  lat_rad <- lat_deg * pi / 180
+  slope_rad <- slope_deg * pi / 180
+  aspect_rad <- aspect_deg * pi / 180
+
+  # Shortest angular distance to SW (225 deg = 5*pi/4), folded so SW -> pi, NE -> 0
+  d_sw <- abs(aspect_rad - 5 * pi / 4)
+  if (inherits(d_sw, "SpatRaster")) {
+    d_sw <- terra::ifel(d_sw > pi, 2 * pi - d_sw, d_sw)
+    folded <- pi - d_sw
+    folded <- terra::ifel(is.na(folded) | slope_deg <= 0, 0, folded)
+  } else {
+    d_sw <- ifelse(d_sw > pi, 2 * pi - d_sw, d_sw)
+    folded <- pi - d_sw
+    folded <- ifelse(is.na(folded) | slope_deg <= 0, 0, folded)
+  }
+
+  ln_hli <- -1.467 +
+    1.582 * cos(lat_rad) * cos(slope_rad) -
+    1.500 * cos(folded) * sin(slope_rad) * sin(lat_rad) -
+    0.262 * sin(lat_rad) * sin(slope_rad) +
+    0.607 * sin(folded) * sin(slope_rad)
+
+  exp(ln_hli)
+}
+
 #' Compute topographic derivatives from a DEM SpatRaster
 #'
 #' Derives elevation (`m`), slope (`degrees`), aspect `northness` (`cos(aspect)`)
-#' and `eastness` (`sin(aspect)`), and topographic position index (`tpi_m`, `m`).
-#' Works for both projected (`EPSG:5070`) and lon/lat DEMs via `terra::terrain()`.
+#' and `eastness` (`sin(aspect)`), topographic position index (`tpi_m`, `m`),
+#' and McCune & Keon (2002) Heat Load Index (`hli`). Works for both projected
+#' (`EPSG:5070`) and lon/lat DEMs via `terra::terrain()`.
 #'
 #' @param dem Single-layer `terra::SpatRaster` of elevation in meters.
 #'
-#' @return A 5-layer `terra::SpatRaster` named `elev_m`, `slope_deg`,
-#'   `northness`, `eastness`, and `tpi_m`.
+#' @return A 6-layer `terra::SpatRaster` named `elev_m`, `slope_deg`,
+#'   `northness`, `eastness`, `tpi_m`, and `hli`.
 compute_topo_derivatives <- function(dem) {
   slope_deg <- terra::terrain(dem, v = "slope", unit = "degrees")
   aspect_rad <- terra::terrain(dem, v = "aspect", unit = "radians")
+  aspect_deg <- aspect_rad * 180 / pi
   northness <- cos(aspect_rad)
   eastness <- sin(aspect_rad)
   tpi_m <- terra::terrain(dem, v = "TPI")
 
-  out <- c(dem, slope_deg, northness, eastness, tpi_m)
-  names(out) <- c("elev_m", "slope_deg", "northness", "eastness", "tpi_m")
+  lat_r <- if (terra::is.lonlat(dem)) {
+    terra::init(dem, "y")
+  } else {
+    # Build a lightweight 20x20 grid in dem CRS to compute exact cell latitudes
+    coarse <- terra::rast(
+      ext = terra::ext(dem),
+      nrows = min(20L, terra::nrow(dem)),
+      ncols = min(20L, terra::ncol(dem)),
+      crs = terra::crs(dem)
+    )
+    xy <- terra::crds(coarse, df = TRUE)
+    pts_ll <- terra::project(
+      terra::vect(xy, geom = c("x", "y"), crs = terra::crs(dem)),
+      "EPSG:4326"
+    )
+    terra::values(coarse) <- terra::crds(pts_ll)[, 2]
+    terra::resample(coarse, dem, method = "bilinear")
+  }
+
+  hli <- compute_heat_load_index(lat_r, slope_deg, aspect_deg)
+
+  out <- c(dem, slope_deg, northness, eastness, tpi_m, hli)
+  names(out) <- c(
+    "elev_m",
+    "slope_deg",
+    "northness",
+    "eastness",
+    "tpi_m",
+    "hli"
+  )
   out
 }
 

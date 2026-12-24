@@ -26,6 +26,68 @@ compute_landsat_indices <- function(sr_rast) {
   out
 }
 
+#' Compute seasonal Landsat phenology delta features
+#'
+#' Derives deciduous-vs-evergreen and seasonal moisture contrast indices
+#' (`ls_d_ndvi_sum_fall`, `ls_d_ndvi_sum_spr`, `ls_d_ndmi_sum_fall`,
+#' `ls_d_ndvi_sum_win`) on either a plot training data frame or a multi-season
+#' `terra::SpatRaster`. Summer bands may be prefixed `ls_` (matching cached
+#' summer extraction) or `ls_summer_`.
+#'
+#' @param x A data frame / `sf` table or `terra::SpatRaster` containing seasonal
+#'   Landsat index columns/layers.
+#'
+#' @return `x` with any computable `ls_d_*` phenology delta columns/layers
+#'   appended.
+compute_phenology_deltas <- function(x) {
+  nm <- names(x)
+  sum_ndvi <- if ("ls_ndvi" %in% nm) {
+    "ls_ndvi"
+  } else if ("ls_summer_ndvi" %in% nm) {
+    "ls_summer_ndvi"
+  } else {
+    NULL
+  }
+  sum_ndmi <- if ("ls_ndmi" %in% nm) {
+    "ls_ndmi"
+  } else if ("ls_summer_ndmi" %in% nm) {
+    "ls_summer_ndmi"
+  } else {
+    NULL
+  }
+
+  pairs <- list(
+    ls_d_ndvi_sum_fall = c(sum_ndvi, "ls_fall_ndvi"),
+    ls_d_ndvi_sum_spr = c(sum_ndvi, "ls_spring_ndvi"),
+    ls_d_ndmi_sum_fall = c(sum_ndmi, "ls_fall_ndmi"),
+    ls_d_ndvi_sum_win = c(sum_ndvi, "ls_winter_ndvi")
+  )
+
+  if (inherits(x, "SpatRaster")) {
+    extra <- list()
+    for (out_nm in names(pairs)) {
+      p <- pairs[[out_nm]]
+      if (length(p) == 2L && all(p %in% nm)) {
+        r_diff <- x[[p[[1]]]] - x[[p[[2]]]]
+        names(r_diff) <- out_nm
+        extra[[out_nm]] <- r_diff
+      }
+    }
+    if (length(extra) > 0L) {
+      x <- c(x, terra::rast(extra))
+    }
+    return(x)
+  }
+
+  for (out_nm in names(pairs)) {
+    p <- pairs[[out_nm]]
+    if (length(p) == 2L && all(p %in% nm)) {
+      x[[out_nm]] <- as.numeric(x[[p[[1]]]]) - as.numeric(x[[p[[2]]]])
+    }
+  }
+  x
+}
+
 #' Build a growing-season Landsat Collection 2 L2 composite COG via STAC
 #'
 #' Queries Microsoft Planetary Computer `landsat-c2-l2` via `rstac`, streams
@@ -42,6 +104,8 @@ compute_landsat_indices <- function(sr_rast) {
 #' @param start_mmdd Character season start (`"MM-DD"`). Defaults to `"06-15"`.
 #' @param end_mmdd Character season end (`"MM-DD"`). Defaults to `"09-15"`.
 #' @param max_cloud_cover Numeric maximum scene cloud cover `%`. Defaults to `40`.
+#' @param mask_snow Logical; if `TRUE` mask QA_PIXEL bits `0:5` (including snow),
+#'   otherwise mask bits `0:4` (retaining snow-understory winter scenes).
 #' @param stac_url Character STAC API endpoint. Defaults to Planetary Computer.
 #' @param collection Character STAC collection ID. Defaults to `"landsat-c2-l2"`.
 #' @param threads Integer `gdalcubes` worker threads. Defaults to `4L`.
@@ -54,6 +118,7 @@ build_landsat_composite <- function(
   start_mmdd = "06-15",
   end_mmdd = "09-15",
   max_cloud_cover = 40,
+  mask_snow = TRUE,
   stac_url = "https://planetarycomputer.microsoft.com/api/stac/v1",
   collection = "landsat-c2-l2",
   threads = 4L
@@ -69,7 +134,12 @@ build_landsat_composite <- function(
     sf::st_transform(4326) |>
     sf::st_bbox()
 
-  t0 <- sprintf("%04d-%s", as.integer(year), start_mmdd)
+  start_yr <- if (start_mmdd > end_mmdd) {
+    as.integer(year) - 1L
+  } else {
+    as.integer(year)
+  }
+  t0 <- sprintf("%04d-%s", start_yr, start_mmdd)
   t1 <- sprintf("%04d-%s", as.integer(year), end_mmdd)
 
   items <- rstac::stac(stac_url) |>
@@ -118,10 +188,11 @@ build_landsat_composite <- function(
     url_fun = function(x) paste0("/vsicurl/", x)
   )
 
-  # Mask pixels with any of bits 0..5 set (Fill, Dilated Cloud, Cirrus, Cloud, Cloud Shadow, Snow)
+  # Mask QA_PIXEL bits 0:5 (including snow) or 0:4 (clouds/shadow only, for winter)
+  qa_bits <- if (isTRUE(mask_snow)) 0:5 else 0:4
   qa_mask <- gdalcubes::image_mask(
     "qa_pixel",
-    bits = 0:5,
+    bits = qa_bits,
     values = 0,
     invert = TRUE
   )
@@ -182,6 +253,88 @@ build_landsat_composite <- function(
 
   terra::writeRaster(
     r_out,
+    filename = out_path,
+    filetype = "COG",
+    datatype = "FLT4S",
+    gdal = c("COMPRESS=ZSTD", "PREDICTOR=YES"),
+    overwrite = TRUE
+  )
+
+  assert_grid_aligned(terra::rast(out_path), template_grid, check_extent = TRUE)
+  out_path
+}
+
+#' Build a multi-season Landsat C2 L2 + phenology-delta 30m COG for a tile
+#'
+#' Builds aligned seasonal composites (summer named `ls_*` to match cached
+#' training tables; other seasons named `ls_<season>_*`), appends phenology
+#' deltas via [compute_phenology_deltas()], writes a single ZSTD COG to
+#' `out_path`, and deletes intermediate seasonal rasters.
+#'
+#' @param template_grid A `terra::SpatRaster` in `EPSG:5070` (30 m).
+#' @param year Integer target year.
+#' @param seasons_cfg Named list of season specs (`start_mmdd`, `end_mmdd`,
+#'   `max_cloud_cover`, `mask_snow`).
+#' @param out_path Character destination `.tif` path.
+#' @param summer_cog_path Optional existing aligned summer COG path to reuse.
+#' @param stac_url Character Planetary Computer STAC endpoint.
+#' @param collection Character STAC collection ID.
+#' @param threads Integer `gdalcubes` worker threads.
+#'
+#' @return Character `out_path` to the aligned multi-season Landsat COG.
+build_landsat_seasonal_composite <- function(
+  template_grid,
+  year,
+  seasons_cfg,
+  out_path,
+  summer_cog_path = NULL,
+  stac_url = "https://planetarycomputer.microsoft.com/api/stac/v1",
+  collection = "landsat-c2-l2",
+  threads = 4L
+) {
+  dir.create(dirname(out_path), recursive = TRUE, showWarnings = FALSE)
+  tmp_dir <- tempfile("ls_seas_tile_")
+  dir.create(tmp_dir, recursive = TRUE)
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+
+  season_rasts <- purrr::imap(seasons_cfg, function(scfg, sname) {
+    path_i <- if (
+      identical(sname, "summer") &&
+        !is.null(summer_cog_path) &&
+        file.exists(summer_cog_path)
+    ) {
+      summer_cog_path
+    } else {
+      build_landsat_composite(
+        template_grid = template_grid,
+        year = year,
+        out_path = file.path(tmp_dir, paste0(sname, ".tif")),
+        start_mmdd = scfg$start_mmdd,
+        end_mmdd = scfg$end_mmdd,
+        max_cloud_cover = scfg$max_cloud_cover,
+        mask_snow = if (is.null(scfg$mask_snow)) {
+          TRUE
+        } else {
+          isTRUE(scfg$mask_snow)
+        },
+        stac_url = stac_url,
+        collection = collection,
+        threads = threads
+      )
+    }
+
+    r <- terra::rast(path_i)
+    assert_grid_aligned(r, template_grid, check_extent = TRUE)
+    pref <- if (identical(sname, "summer")) "ls_" else paste0("ls_", sname, "_")
+    names(r) <- paste0(pref, names(r))
+    r
+  })
+
+  stacked <- terra::rast(season_rasts) |>
+    compute_phenology_deltas()
+
+  terra::writeRaster(
+    stacked,
     filename = out_path,
     filetype = "COG",
     datatype = "FLT4S",

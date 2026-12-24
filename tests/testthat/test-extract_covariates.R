@@ -60,3 +60,99 @@ test_that("assemble_training_table joins multiple covariates without duplicating
   expect_equal(joined$elev_m, c(2500, NA_real_))
   expect_equal(joined$prism_ppt, c(520, 480))
 })
+
+test_that("compute_phenology_deltas and FIA plot topo override work cleanly", {
+  # Prefixed seasonal summary
+  obs <- tibble::tibble(
+    source = "fia",
+    source_plot_id = "F1",
+    obs_year = 2023L,
+    blue = 0.05,
+    green = 0.08,
+    red = 0.10,
+    nir = 0.30,
+    swir1 = 0.20,
+    swir2 = 0.12
+  )
+  fall_sum <- summarize_landsat_obs(obs, prefix = "ls_fall_")
+  expect_true("ls_fall_ndvi" %in% names(fall_sum))
+
+  plots <- sf::st_sf(
+    plot_id = c("fia:1", "fia:2", "blm_aim:1"),
+    source = c("fia", "fia", "blm_aim"),
+    source_plot_id = c("F1", "F2", "A1"),
+    obs_year = c(2023L, 2023L, 2023L),
+    plot_elev_m = c(3100, 2900, NA_real_),
+    plot_slope_deg = c(20, NA_real_, NA_real_),
+    plot_northness = c(-1, NA_real_, NA_real_),
+    plot_eastness = c(0, NA_real_, NA_real_),
+    geometry = sf::st_sfc(
+      sf::st_point(c(-810000, 1929000)),
+      sf::st_point(c(-811000, 1930000)),
+      sf::st_point(c(-812000, 1931000)),
+      crs = "EPSG:5070"
+    )
+  )
+
+  cov_ls_sum <- tibble::tibble(
+    source = c("fia", "fia", "blm_aim"),
+    source_plot_id = c("F1", "F2", "A1"),
+    obs_year = 2023L,
+    ls_ndvi = c(0.7, 0.5, 0.3),
+    ls_ndmi = c(0.4, 0.2, 0.0)
+  )
+  cov_ls_fall <- tibble::tibble(
+    source = c("fia", "fia", "blm_aim"),
+    source_plot_id = c("F1", "F2", "A1"),
+    obs_year = 2023L,
+    ls_fall_ndvi = c(0.3, 0.45, 0.25),
+    ls_fall_ndmi = c(0.2, 0.15, -0.05)
+  )
+  cov_topo <- tibble::tibble(
+    source = c("fia", "fia", "blm_aim"),
+    source_plot_id = c("F1", "F2", "A1"),
+    obs_year = 2023L,
+    elev_m = c(2600, 2700, 2400),
+    slope_deg = c(5, 12, 8),
+    northness = c(1, 0.5, 0.2),
+    eastness = c(0, 0.5, -0.2),
+    hli = c(0.5, 0.6, 0.7)
+  )
+
+  tbl <- assemble_training_table(
+    plots,
+    list(cov_ls_sum, cov_ls_fall, cov_topo),
+    use_fia_plot_topo = TRUE
+  )
+
+  expect_equal(tbl$ls_d_ndvi_sum_fall, c(0.4, 0.05, 0.05), tolerance = 1e-6)
+  expect_equal(tbl$ls_d_ndmi_sum_fall, c(0.2, 0.05, 0.05), tolerance = 1e-6)
+  # F1 uses FIA published elev/slope/aspect/HLI; F2 uses FIA elev & falls back to 3DEP slope/HLI; A1 uses 3DEP
+  expect_equal(tbl$elev_m, c(3100, 2900, 2400))
+  expect_equal(tbl$slope_deg, c(20, 12, 8))
+  expect_equal(tbl$northness, c(-1, 0.5, 0.2))
+  expect_gt(tbl$hli[[1]], 0.5)
+  expect_equal(tbl$hli[[2]], 0.6)
+  expect_equal(tbl$hli[[3]], 0.7)
+
+  # SpatRaster phenology deltas
+  tpl <- make_template_grid(c(
+    xmin = -814515,
+    xmax = -814455,
+    ymin = 1924515,
+    ymax = 1924575
+  ))
+  r1 <- tpl
+  terra::values(r1) <- 0.7
+  names(r1) <- "ls_ndvi"
+  r2 <- tpl
+  terra::values(r2) <- 0.3
+  names(r2) <- "ls_fall_ndvi"
+  r_out <- compute_phenology_deltas(c(r1, r2))
+  expect_true("ls_d_ndvi_sum_fall" %in% names(r_out))
+  expect_equal(
+    unique(as.numeric(terra::values(r_out[["ls_d_ndvi_sum_fall"]]))),
+    0.4,
+    tolerance = 1e-6
+  )
+})

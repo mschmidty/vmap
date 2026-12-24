@@ -14,7 +14,7 @@ test_that("compute_topo_derivatives produces expected slope, aspect, and TPI", {
   topo <- compute_topo_derivatives(dem)
   expect_equal(
     names(topo),
-    c("elev_m", "slope_deg", "northness", "eastness", "tpi_m")
+    c("elev_m", "slope_deg", "northness", "eastness", "tpi_m", "hli")
   )
   expect_true(assert_grid_aligned(topo, tpl, check_extent = TRUE))
 
@@ -28,6 +28,27 @@ test_that("compute_topo_derivatives produces expected slope, aspect, and TPI", {
   expect_equal(unname(center_vals["northness"]), 1.0, tolerance = 1e-3)
   expect_equal(unname(center_vals["eastness"]), 0.0, tolerance = 1e-3)
   expect_equal(unname(center_vals["tpi_m"]), 0.0, tolerance = 1e-3)
+  expect_gt(unname(center_vals["hli"]), 0.1)
+  expect_lt(unname(center_vals["hli"]), 1.5)
+})
+
+test_that("compute_heat_load_index ranks S/SW slopes warmest and N/NE coolest", {
+  hli_sw <- compute_heat_load_index(40, 25, 225)
+  hli_s <- compute_heat_load_index(40, 25, 180)
+  hli_flat <- compute_heat_load_index(40, 0, 0)
+  hli_n <- compute_heat_load_index(40, 25, 0)
+  hli_ne <- compute_heat_load_index(40, 25, 45)
+
+  expect_gt(hli_sw, hli_flat)
+  expect_gt(hli_s, hli_flat)
+  expect_gt(hli_flat, hli_n)
+  expect_gt(hli_n, hli_ne)
+  # 0 deg and 360 deg wrap smoothly
+  expect_equal(
+    compute_heat_load_index(40, 25, 0),
+    compute_heat_load_index(40, 25, 360),
+    tolerance = 1e-10
+  )
 })
 
 test_that("scale_soilgrids_prop converts native SoilGrids integer units accurately", {

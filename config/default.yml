@@ -34,6 +34,31 @@ temporal:
     start_mmdd: "06-15"
     end_mmdd: "09-15"
     max_cloud_cover: 40
+  landsat_seasons:
+    spring:
+      start_mmdd: "04-01"
+      end_mmdd: "06-14"
+      max_cloud_cover: 50
+      max_scenes_per_tile: 2
+      mask_snow: true
+    summer:
+      start_mmdd: "06-15"
+      end_mmdd: "09-15"
+      max_cloud_cover: 40
+      max_scenes_per_tile: 3
+      mask_snow: true
+    fall:
+      start_mmdd: "09-16"
+      end_mmdd: "11-15"
+      max_cloud_cover: 50
+      max_scenes_per_tile: 2
+      mask_snow: true
+    winter:
+      start_mmdd: "11-16"
+      end_mmdd: "03-31"
+      max_cloud_cover: 60
+      max_scenes_per_tile: 2
+      mask_snow: false
 
 data_sources:
   blm_aim:
@@ -58,6 +83,7 @@ data_sources:
     api_base: "https://services.nacse.org/prism/data/get/us"
     resolution: "4km"
     vars: [ppt, tmean, tmin, tmax, vpdmax]
+    seasonal: true
   soilgrids:
     wcs_url: "https://maps.isric.org/mapserv"
     depth: "0-5cm"
@@ -94,6 +120,19 @@ targets:
     range: [0, null]
     type: zero_inflated_continuous
     fia_ft2_ac_to_m2_ha: 0.229568
+
+tree_species:
+  groups_config: "config/tree_species_groups.yml"
+  fia_ownership_groups: [10, 20, 30]
+  aim_treed_nonhit_as_na: true
+  min_plots_presence: 40
+  min_plots_ba: 30
+  fuzzed_landsat_buffer_m: 0
+  use_fia_plot_topo: true
+  engines: [ranger, lightgbm, xgboost]
+  ensemble_method: "convex_stack"
+  num_trees: 300
+  non_forest_prob_thresh: 0.25
 
 terra:
   memfrac: 0.6
