@@ -7,6 +7,11 @@ Instructions and project context for AI coding agents working in `vmap`.
 ## 1. Project Overview
 
 - **Goal:** Predict vegetation attributes across the Western United States.
+  1. Predict Species or Species Group
+     1. predict tree species
+     1. predict shrub species
+     1. Don't predict grass or forb species except noxious/invasive.
+  1. Predict other vegetation attributes such as cover (%), bare ground (%), etc.
 - **Study Area:** 11 Western CONUS states (WA, OR, CA, ID, NV, MT, WY, UT, CO, AZ, NM); prototype on a single EPA Level III ecoregion pilot AOI before scaling to full extent.
 - **Target Vegetation Attributes:**
   - **Canopy cover:** `%`, `[0, 100]`, bounded continuous
@@ -61,8 +66,8 @@ vmap/
 ├── AGENTS.md           # Agent instructions (this file)
 ├── R/                  # Reusable R functions (modular, pure where possible)
 ├── _targets.R          # {targets} pipeline definition
-├── config/             # Model, AOI, and pipeline configuration files
-├── data-raw/           # Scripts to acquire/clean raw inputs (no raw data committed)
+├── config/             # Model, AOI, taxonomy (tree_species_groups.yml), and pipeline configs
+├── data/               # Git-ignored local data staging (data/raw/, data/processed/)
 ├── tests/              # Unit & integration tests (e.g., testthat)
 ├── docs/               # Notes, reports, Quarto/RMarkdown docs
 └── outputs/            # Git-ignored local artifacts, figures, predictions

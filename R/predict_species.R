@@ -1,0 +1,474 @@
+#' Write a SpatRaster or GeoTIFF file to a ZSTD-compressed Cloud-Optimized GeoTIFF
+#'
+#' Uses `sf::gdal_utils("translate")` (`-of COG -co COMPRESS=ZSTD -co PREDICTOR=YES`)
+#' to avoid GDAL `MEM` driver creation-option warnings while guaranteeing a valid
+#' tiled COG with overviews.
+write_zstd_cog <- function(x, dst) {
+  dir.create(dirname(dst), recursive = TRUE, showWarnings = FALSE)
+  src_path <- if (is.character(x)) {
+    x
+  } else {
+    tmp_tif <- tempfile(fileext = ".tif")
+    on.exit(unlink(tmp_tif), add = TRUE)
+    terra::writeRaster(
+      x,
+      filename = tmp_tif,
+      datatype = "FLT4S",
+      overwrite = TRUE
+    )
+    tmp_tif
+  }
+  if (file.exists(dst)) {
+    unlink(dst)
+  }
+  sf::gdal_utils(
+    util = "translate",
+    source = src_path,
+    destination = dst,
+    options = c("-of", "COG", "-co", "COMPRESS=ZSTD", "-co", "PREDICTOR=YES")
+  )
+  dst
+}
+
+#' Build an aligned 30m COG of ISRIC SoilGrids layers for a prediction tile
+#'
+#' Downloads ephemeral 250 m SoilGrids WCS subsets for the tile bounding box,
+#' scales native integer units via [scale_soilgrids_prop()], projects
+#' bilinearly onto `template_grid` (`EPSG:5070`, 30 m), writes a ZSTD COG,
+#' cleans up temporary files, and asserts exact grid alignment.
+#'
+#' @param template_grid A `terra::SpatRaster` in `EPSG:5070` (30 m).
+#' @param out_path Character destination `.tif` path.
+#' @param props Character vector of SoilGrids property names.
+#' @param depth Character SoilGrids depth interval (e.g. `"0-5cm"`).
+#' @param wcs_url Character ISRIC WCS endpoint URL.
+#'
+#' @return Character `out_path` to the aligned SoilGrids COG.
+build_soilgrids_raster_stack <- function(
+  template_grid,
+  out_path,
+  props = c("clay", "sand", "soc", "phh2o", "bdod"),
+  depth = "0-5cm",
+  wcs_url = "https://maps.isric.org/mapserv"
+) {
+  dir.create(dirname(out_path), recursive = TRUE, showWarnings = FALSE)
+
+  ext_5070 <- terra::ext(template_grid)
+  bb <- sf::st_as_sfc(sf::st_bbox(
+    as.vector(ext_5070)[c("xmin", "ymin", "xmax", "ymax")],
+    crs = sf::st_crs(terra::crs(template_grid))
+  )) |>
+    sf::st_transform(4326) |>
+    sf::st_bbox()
+
+  pad <- 0.05
+  lon_sub <- sprintf("long(%.4f,%.4f)", bb[["xmin"]] - pad, bb[["xmax"]] + pad)
+  lat_sub <- sprintf("lat(%.4f,%.4f)", bb[["ymin"]] - pad, bb[["ymax"]] + pad)
+
+  tmp_dir <- tempfile("soilgrids_tile_")
+  dir.create(tmp_dir, recursive = TRUE)
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+
+  tmp_paths <- file.path(tmp_dir, sprintf("%s_%s.tif", props, depth))
+  reqs <- purrr::map(props, function(prop) {
+    httr2::request(wcs_url) |>
+      httr2::req_url_query(
+        map = sprintf("/map/%s.map", prop),
+        SERVICE = "WCS",
+        VERSION = "2.0.1",
+        REQUEST = "GetCoverage",
+        COVERAGEID = sprintf("%s_%s_mean", prop, depth),
+        FORMAT = "GEOTIFF_INT16",
+        SUBSETTINGCRS = "http://www.opengis.net/def/crs/EPSG/0/4326",
+        SUBSET = lon_sub,
+        SUBSET = lat_sub
+      ) |>
+      httr2::req_retry(max_tries = 3) |>
+      httr2::req_timeout(180)
+  })
+
+  httr2::req_perform_parallel(
+    reqs,
+    paths = tmp_paths,
+    max_active = min(length(props), 5L),
+    progress = FALSE
+  )
+
+  layers <- purrr::map2(props, tmp_paths, function(prop, pth) {
+    r <- terra::rast(pth)
+    r_proj <- terra::project(r, template_grid, method = "bilinear")
+    r_scaled <- r_proj * scale_soilgrids_prop(1, prop)
+    names(r_scaled) <- paste0("soil_", prop)
+    r_scaled
+  })
+
+  out_r <- terra::rast(layers)
+  write_zstd_cog(out_r, out_path)
+
+  assert_grid_aligned(terra::rast(out_path), template_grid, check_extent = TRUE)
+  out_path
+}
+
+#' Build an aligned 30m COG of MTBS fire disturbance covariates for a tile
+#'
+#' Rasterizes `mtbs_perims` strictly with `fire_year <= year` onto
+#' `template_grid` (`EPSG:5070`, 30 m) to produce `mtbs_burned_ever`,
+#' `mtbs_burned_10yr`, `mtbs_n_fires_prior`, and `mtbs_years_since_fire`.
+#'
+#' @param template_grid A `terra::SpatRaster` in `EPSG:5070` (30 m).
+#' @param mtbs_perims An `sf` polygon layer from [fetch_mtbs_perimeters()] in
+#'   `EPSG:5070`.
+#' @param year Integer target prediction year.
+#' @param out_path Character destination `.tif` path.
+#'
+#' @return Character `out_path` to the aligned 4-band MTBS COG.
+build_mtbs_raster_stack <- function(
+  template_grid,
+  mtbs_perims,
+  year,
+  out_path
+) {
+  dir.create(dirname(out_path), recursive = TRUE, showWarnings = FALSE)
+  if (!terra::same.crs(template_grid, sf::st_crs(mtbs_perims)$wkt)) {
+    stop("template_grid and mtbs_perims CRS must match.", call. = FALSE)
+  }
+
+  ext_poly <- sf::st_as_sfc(
+    sf::st_bbox(
+      as.vector(terra::ext(template_grid))[c("xmin", "ymin", "xmax", "ymax")],
+      crs = sf::st_crs(terra::crs(template_grid))
+    )
+  )
+
+  sub_p <- mtbs_perims |>
+    dplyr::filter(
+      !is.na(.data$fire_year),
+      .data$fire_year <= as.integer(year)
+    ) |>
+    sf::st_filter(ext_poly)
+
+  zero_r <- terra::rast(template_grid)
+  terra::values(zero_r) <- 0
+  na_r <- terra::rast(template_grid)
+  terra::values(na_r) <- NA_real_
+
+  if (nrow(sub_p) == 0L) {
+    out_r <- c(zero_r, zero_r, zero_r, na_r)
+  } else {
+    v <- terra::vect(sub_p)
+    n_fires <- terra::rasterize(v, template_grid, fun = "count", background = 0)
+    last_yr <- terra::rasterize(
+      v,
+      template_grid,
+      field = "fire_year",
+      fun = "max",
+      background = NA
+    )
+    ysf <- as.numeric(year) - last_yr
+    burned_ever <- terra::ifel(n_fires > 0, 1, 0)
+    burned_10yr <- terra::ifel(!is.na(ysf) & ysf <= 10, 1, 0)
+    out_r <- c(burned_ever, burned_10yr, n_fires, ysf)
+  }
+
+  names(out_r) <- c(
+    "mtbs_burned_ever",
+    "mtbs_burned_10yr",
+    "mtbs_n_fires_prior",
+    "mtbs_years_since_fire"
+  )
+
+  write_zstd_cog(out_r, out_path)
+
+  assert_grid_aligned(terra::rast(out_path), template_grid, check_extent = TRUE)
+  out_path
+}
+
+#' Build all aligned 30m covariate COGs for a prediction tile
+#'
+#' Assembles multi-season Landsat + phenology deltas, 3DEP topo + HLI, annual +
+#' seasonal PRISM, SoilGrids, and MTBS rasters aligned strictly to
+#' `template_grid` (`EPSG:5070`, 30 m).
+#'
+#' @param template_grid A `terra::SpatRaster` in `EPSG:5070` (30 m).
+#' @param year Integer target prediction year.
+#' @param config Parsed list from `config/default.yml`.
+#' @param mtbs_perims An `sf` polygon layer from [fetch_mtbs_perimeters()].
+#' @param out_dir Character output directory for component covariate COGs.
+#' @param summer_landsat_path Optional existing aligned summer Landsat COG to
+#'   reuse.
+#'
+#' @return Named character vector of aligned component COG file paths.
+build_covariate_stack_tile <- function(
+  template_grid,
+  year,
+  config,
+  mtbs_perims,
+  out_dir,
+  summer_landsat_path = NULL
+) {
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+
+  ls_path <- build_landsat_seasonal_composite(
+    template_grid = template_grid,
+    year = year,
+    seasons_cfg = config$temporal$landsat_seasons,
+    out_path = file.path(out_dir, sprintf("landsat_seasonal_%d.tif", year)),
+    summer_cog_path = summer_landsat_path,
+    stac_url = config$data_sources$landsat$stac_url,
+    collection = config$data_sources$landsat$collection
+  )
+
+  dem_path <- build_3dep_derivatives(
+    template_grid = template_grid,
+    out_path = file.path(out_dir, "dem_3dep.tif"),
+    stac_url = config$data_sources$dem_3dep$stac_url,
+    collection = config$data_sources$dem_3dep$collection,
+    gsd = config$data_sources$dem_3dep$gsd
+  )
+
+  prism_path <- build_prism_raster_stack(
+    template_grid = template_grid,
+    year = year,
+    out_path = file.path(out_dir, sprintf("prism_%d.tif", year)),
+    vars = unlist(config$data_sources$prism$vars),
+    seasonal = isTRUE(config$data_sources$prism$seasonal),
+    res = config$data_sources$prism$resolution,
+    api_base = config$data_sources$prism$api_base
+  )
+
+  soil_path <- build_soilgrids_raster_stack(
+    template_grid = template_grid,
+    out_path = file.path(out_dir, "soilgrids.tif"),
+    props = unlist(config$data_sources$soilgrids$props),
+    depth = config$data_sources$soilgrids$depth,
+    wcs_url = config$data_sources$soilgrids$wcs_url
+  )
+
+  mtbs_path <- build_mtbs_raster_stack(
+    template_grid = template_grid,
+    mtbs_perims = mtbs_perims,
+    year = year,
+    out_path = file.path(out_dir, sprintf("mtbs_%d.tif", year))
+  )
+
+  paths <- c(
+    landsat = ls_path,
+    dem = dem_path,
+    prism = prism_path,
+    soilgrids = soil_path,
+    mtbs = mtbs_path
+  )
+
+  purrr::walk(paths, function(p) {
+    assert_grid_aligned(terra::rast(p), template_grid, check_extent = TRUE)
+  })
+
+  paths
+}
+
+#' Predict tree species-group presence, basal area, dominant group, and uncertainty COGs
+#'
+#' Streams a multi-band `EPSG:5070` 30 m covariate stack block-by-block through
+#' all fitted two-stage hurdle multi-model ensembles (`ranger` + `lightgbm` +
+#' `xgboost`) without loading full rasters into RAM. Writes ZSTD-compressed
+#' Cloud-Optimized GeoTIFFs and a categorical group lookup table, asserting
+#' exact grid alignment on every output raster.
+#'
+#' @param cov_stack Either a `terra::SpatRaster` or a character vector of
+#'   aligned raster file paths containing all model predictor layers.
+#' @param group_models List of fitted hurdle ensembles from
+#'   [fit_tree_hurdle_group()].
+#' @param group_defs Tibble from [load_tree_species_groups()] used for labels.
+#' @param year Integer target prediction year (for output filenames).
+#' @param out_dir Character output directory for prediction COGs & lookup CSV.
+#' @param non_forest_prob_thresh Numeric probability threshold below which a
+#'   pixel is assigned `dominant_group_id = 0` (`"non_forest"`). Defaults to
+#'   `0.25`.
+#'
+#' @return Named character vector of written output file paths (`presence_prob`,
+#'   `expected_ba`, `community`, `lookup_csv`).
+predict_tree_species_tile <- function(
+  cov_stack,
+  group_models,
+  group_defs,
+  year,
+  out_dir,
+  non_forest_prob_thresh = 0.25
+) {
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+  r_in <- if (inherits(cov_stack, "SpatRaster")) {
+    cov_stack
+  } else {
+    terra::rast(cov_stack)
+  }
+  k <- length(group_models)
+  if (k == 0L) {
+    stop("group_models must contain at least one fitted model.", call. = FALSE)
+  }
+
+  group_ids <- vapply(group_models, `[[`, character(1), "group_id")
+  req_preds <- unique(unlist(lapply(group_models, `[[`, "predictor_cols")))
+  missing_preds <- setdiff(req_preds, names(r_in))
+  if (length(missing_preds) > 0L) {
+    stop(
+      "Covariate raster stack is missing required predictors: ",
+      paste(missing_preds, collapse = ", "),
+      call. = FALSE
+    )
+  }
+
+  # Hydrate all C++ boosters (lightgbm/xgboost) once per tile
+  hydrated_list <- purrr::map(group_models, function(gm) {
+    list(
+      stage1 = purrr::map(gm$final_stage1_fits, hydrate_base_engine),
+      stage2 = purrr::map(gm$final_stage2_fits, hydrate_base_engine)
+    )
+  })
+
+  r_tpl <- terra::rast(r_in[[1]])
+  tmp_dir <- tempfile("vmap_pred_blk_")
+  dir.create(tmp_dir, recursive = TRUE)
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+
+  tmp_prob <- file.path(tmp_dir, "prob.tif")
+  tmp_ba <- file.path(tmp_dir, "ba.tif")
+  tmp_comm <- file.path(tmp_dir, "comm.tif")
+
+  r_prob <- terra::rast(r_tpl, nlyrs = k)
+  names(r_prob) <- group_ids
+  r_ba <- terra::rast(r_tpl, nlyrs = k)
+  names(r_ba) <- group_ids
+  r_comm <- terra::rast(r_tpl, nlyrs = 4L)
+  names(r_comm) <- c(
+    "dominant_group_id",
+    "dominant_group_prob",
+    "total_ba_m2_ha",
+    "ba_uncertainty_width_m2_ha"
+  )
+
+  b_in <- terra::blocks(r_in)
+  terra::readStart(r_in)
+  on.exit(terra::readStop(r_in), add = TRUE)
+
+  terra::writeStart(
+    r_prob,
+    filename = tmp_prob,
+    overwrite = TRUE,
+    datatype = "FLT4S"
+  )
+  terra::writeStart(
+    r_ba,
+    filename = tmp_ba,
+    overwrite = TRUE,
+    datatype = "FLT4S"
+  )
+  terra::writeStart(
+    r_comm,
+    filename = tmp_comm,
+    overwrite = TRUE,
+    datatype = "FLT4S"
+  )
+
+  for (i in seq_len(b_in$n)) {
+    row_i <- b_in$row[[i]]
+    nrows_i <- b_in$nrows[[i]]
+    blk_df <- terra::readValues(
+      r_in,
+      row = row_i,
+      nrows = nrows_i,
+      dataframe = TRUE
+    )
+    n_cells <- nrow(blk_df)
+
+    # Identify completely NA pixels (e.g. outside mask)
+    all_na <- rowSums(!is.na(blk_df[, req_preds, drop = FALSE])) == 0L
+    valid_idx <- which(!all_na)
+
+    prob_mat <- matrix(NA_real_, nrow = n_cells, ncol = k)
+    ba_mat <- matrix(NA_real_, nrow = n_cells, ncol = k)
+    width_mat <- matrix(NA_real_, nrow = n_cells, ncol = k)
+
+    if (length(valid_idx) > 0L) {
+      valid_df <- blk_df[valid_idx, , drop = FALSE]
+      for (g in seq_len(k)) {
+        pr_g <- predict_tree_hurdle_group_df(
+          group_models[[g]],
+          valid_df,
+          hydrated = hydrated_list[[g]]
+        )
+        prob_mat[valid_idx, g] <- pr_g$.pred_prob
+        ba_mat[valid_idx, g] <- pr_g$.pred_ba_expected
+        width_mat[valid_idx, g] <- pr_g$.pred_ba_width
+      }
+    }
+
+    comm_mat <- matrix(NA_real_, nrow = n_cells, ncol = 4L)
+    if (length(valid_idx) > 0L) {
+      p_sub <- prob_mat[valid_idx, , drop = FALSE]
+      b_sub <- ba_mat[valid_idx, , drop = FALSE]
+      w_sub <- width_mat[valid_idx, , drop = FALSE]
+
+      max_p <- apply(p_sub, 1L, max)
+      tot_ba <- rowSums(b_sub)
+      top_idx <- max.col(b_sub, ties.method = "first")
+      dom_id <- ifelse(max_p < non_forest_prob_thresh, 0, top_idx)
+      dom_prob <- ifelse(
+        dom_id == 0,
+        1 - max_p,
+        p_sub[cbind(seq_along(valid_idx), top_idx)]
+      )
+      mean_w <- rowMeans(w_sub)
+
+      comm_mat[valid_idx, 1L] <- dom_id
+      comm_mat[valid_idx, 2L] <- dom_prob
+      comm_mat[valid_idx, 3L] <- ifelse(dom_id == 0, 0, tot_ba)
+      comm_mat[valid_idx, 4L] <- mean_w
+    }
+
+    terra::writeValues(r_prob, prob_mat, start = row_i, nrows = nrows_i)
+    terra::writeValues(r_ba, ba_mat, start = row_i, nrows = nrows_i)
+    terra::writeValues(r_comm, comm_mat, start = row_i, nrows = nrows_i)
+  }
+
+  terra::writeStop(r_prob)
+  terra::writeStop(r_ba)
+  terra::writeStop(r_comm)
+
+  out_prob <- file.path(out_dir, sprintf("tree_presence_prob_%d.tif", year))
+  out_ba <- file.path(out_dir, sprintf("tree_expected_ba_%d.tif", year))
+  out_comm <- file.path(out_dir, sprintf("tree_community_%d.tif", year))
+  out_lu <- file.path(out_dir, "tree_group_lookup.csv")
+
+  write_cog <- function(src, dst) {
+    write_zstd_cog(src, dst)
+    assert_grid_aligned(terra::rast(dst), r_tpl, check_extent = TRUE)
+  }
+
+  write_cog(tmp_prob, out_prob)
+  write_cog(tmp_ba, out_ba)
+  write_cog(tmp_comm, out_comm)
+
+  lu_df <- dplyr::bind_rows(
+    tibble::tibble(
+      dominant_group_id = 0L,
+      group_id = "non_forest",
+      group_label = "Non-forest / no dominant tree group"
+    ),
+    tibble::tibble(
+      dominant_group_id = seq_len(k),
+      group_id = group_ids
+    ) |>
+      dplyr::left_join(
+        group_defs |> dplyr::select("group_id", "group_label"),
+        by = "group_id"
+      )
+  )
+  utils::write.csv(lu_df, out_lu, row.names = FALSE)
+
+  c(
+    presence_prob = out_prob,
+    expected_ba = out_ba,
+    community = out_comm,
+    lookup_csv = out_lu
+  )
+}

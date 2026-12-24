@@ -1,0 +1,163 @@
+test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 30m COGs", {
+  tpl <- make_template_grid(c(
+    xmin = -814515,
+    xmax = -813915,
+    ymin = 1924515,
+    ymax = 1925115
+  ))
+  coords <- terra::crds(tpl, df = TRUE)
+
+  # Build synthetic MTBS perimeter covering left half of tile in 2020 (and a 2025 future fire ignored for 2024)
+  poly <- sf::st_polygon(list(rbind(
+    c(-814515, 1924515),
+    c(-814215, 1924515),
+    c(-814215, 1925115),
+    c(-814515, 1925115),
+    c(-814515, 1924515)
+  )))
+  mtbs_perims <- sf::st_sf(
+    event_id = c("F2020", "F2025"),
+    fire_year = c(2020L, 2025L),
+    incid_type = c("Wildfire", "Wildfire"),
+    burn_acres = c(1000, 1000),
+    geometry = sf::st_sfc(poly, poly, crs = "EPSG:5070")
+  )
+
+  tmp_dir <- tempfile("vmap_pred_test_")
+  dir.create(tmp_dir, recursive = TRUE)
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+
+  mtbs_cog <- build_mtbs_raster_stack(
+    tpl,
+    mtbs_perims,
+    year = 2024L,
+    out_path = file.path(tmp_dir, "mtbs_2024.tif")
+  )
+  r_mtbs <- terra::rast(mtbs_cog)
+  expect_true(assert_grid_aligned(r_mtbs, tpl, check_extent = TRUE))
+  expect_equal(
+    names(r_mtbs),
+    c(
+      "mtbs_burned_ever",
+      "mtbs_burned_10yr",
+      "mtbs_n_fires_prior",
+      "mtbs_years_since_fire"
+    )
+  )
+  expect_equal(
+    max(terra::values(r_mtbs[["mtbs_n_fires_prior"]]), na.rm = TRUE),
+    1
+  )
+  expect_equal(
+    min(terra::values(r_mtbs[["mtbs_years_since_fire"]]), na.rm = TRUE),
+    4
+  )
+
+  # Fit compact 2-group hurdle ensemble on synthetic data and predict onto aligned 30m stack
+  set.seed(7)
+  n <- 90L
+  elev <- runif(n, 2000, 3400)
+  ndvi <- runif(n, 0.05, 0.85)
+  pres_a <- rbinom(n, 1, plogis((elev - 2700) / 140 + 3 * (ndvi - 0.35)))
+  pres_b <- rbinom(n, 1, plogis((2700 - elev) / 140 + 3 * (ndvi - 0.35)))
+  ba_a <- ifelse(pres_a == 1L, exp(1.2 + (elev - 2500) / 800), 0.0)
+  ba_b <- ifelse(pres_b == 1L, exp(1.0 + (3000 - elev) / 800), 0.0)
+
+  pts <- tibble::tibble(
+    plot_id = sprintf("fia:%03d", seq_len(n)),
+    source = "fia",
+    source_plot_id = sprintf("cn:%03d", seq_len(n)),
+    obs_year = 2023L,
+    coord_precision = "fuzzed",
+    ecoregion_l3 = "Southern Rockies",
+    elev_m = elev,
+    ls_ndvi = ndvi,
+    pres_engelmann_spruce = pres_a,
+    ba_engelmann_spruce = ba_a,
+    pres_ponderosa_jeffrey_pine = pres_b,
+    ba_ponderosa_jeffrey_pine = ba_b,
+    total_tree_ba_m2_ha = ba_a + ba_b,
+    dominant_tree_group = ifelse(
+      ba_a + ba_b == 0,
+      "non_forest",
+      ifelse(ba_a >= ba_b, "engelmann_spruce", "ponderosa_jeffrey_pine")
+    ),
+    px = runif(n, -950000, -850000),
+    py = runif(n, 1700000, 1900000)
+  ) |>
+    sf::st_as_sf(coords = c("px", "py"), crs = "EPSG:5070")
+
+  sp <- make_spatial_temporal_splits(
+    pts,
+    target_col = NULL,
+    v = 3L,
+    block_size_m = 30000,
+    temporal_holdout_year = 2024L,
+    seed = 7L
+  )
+
+  preds <- c("elev_m", "ls_ndvi")
+  m_spruce <- fit_tree_hurdle_group(
+    sp,
+    group_id = "engelmann_spruce",
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    num_trees = 40L,
+    seed = 7L,
+    num_threads = 2L
+  )
+  m_pine <- fit_tree_hurdle_group(
+    sp,
+    group_id = "ponderosa_jeffrey_pine",
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    num_trees = 40L,
+    seed = 7L,
+    num_threads = 2L
+  )
+
+  # Build aligned covariate stack: north half high elevation, south half low elevation, corner non-forest
+  r_elev <- tpl
+  terra::values(r_elev) <- 2100 +
+    1200 * (coords$y - min(coords$y)) / diff(range(coords$y))
+  names(r_elev) <- "elev_m"
+
+  r_ndvi <- tpl
+  ndvi_vals <- rep(0.75, terra::ncell(tpl))
+  ndvi_vals[1:20] <- 0.02 # barren corner -> non_forest
+  terra::values(r_ndvi) <- ndvi_vals
+  names(r_ndvi) <- "ls_ndvi"
+
+  defs <- load_tree_species_groups(
+    testthat::test_path("..", "..", "config", "tree_species_groups.yml")
+  )
+
+  out_files <- predict_tree_species_tile(
+    cov_stack = c(r_elev, r_ndvi),
+    group_models = list(m_spruce, m_pine),
+    group_defs = defs,
+    year = 2024L,
+    out_dir = file.path(tmp_dir, "pred_out"),
+    non_forest_prob_thresh = 0.25
+  )
+
+  expect_true(all(file.exists(out_files)))
+
+  r_prob <- terra::rast(out_files[["presence_prob"]])
+  r_ba <- terra::rast(out_files[["expected_ba"]])
+  r_comm <- terra::rast(out_files[["community"]])
+  lu <- utils::read.csv(out_files[["lookup_csv"]], stringsAsFactors = FALSE)
+
+  expect_true(assert_grid_aligned(r_prob, tpl, check_extent = TRUE))
+  expect_true(assert_grid_aligned(r_ba, tpl, check_extent = TRUE))
+  expect_true(assert_grid_aligned(r_comm, tpl, check_extent = TRUE))
+
+  expect_equal(names(r_prob), c("engelmann_spruce", "ponderosa_jeffrey_pine"))
+  expect_true(all(terra::values(r_prob) >= 0 & terra::values(r_prob) <= 1))
+  expect_true(all(terra::values(r_ba) >= 0))
+  expect_equal(lu$dominant_group_id, c(0L, 1L, 2L))
+  expect_equal(
+    lu$group_id,
+    c("non_forest", "engelmann_spruce", "ponderosa_jeffrey_pine")
+  )
+})

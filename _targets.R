@@ -11,6 +11,7 @@ tar_option_set(
     "gdalcubes",
     "httr2",
     "jsonlite",
+    "lightgbm",
     "purrr",
     "ranger",
     "recipes",
@@ -20,7 +21,9 @@ tar_option_set(
     "spatialsample",
     "terra",
     "tidyr",
-    "yaml"
+    "xgboost",
+    "yaml",
+    "yardstick"
   ),
   seed = cfg$seed,
   format = "qs"
@@ -71,6 +74,54 @@ predictor_cols <- c(
   "mtbs_burned_10yr",
   "mtbs_n_fires_prior",
   "mtbs_years_since_fire"
+)
+
+tree_predictor_cols <- c(
+  predictor_cols,
+  "hli",
+  "ls_spring_blue",
+  "ls_spring_green",
+  "ls_spring_red",
+  "ls_spring_nir",
+  "ls_spring_swir1",
+  "ls_spring_swir2",
+  "ls_spring_ndvi",
+  "ls_spring_nbr",
+  "ls_spring_ndmi",
+  "ls_spring_evi",
+  "ls_fall_blue",
+  "ls_fall_green",
+  "ls_fall_red",
+  "ls_fall_nir",
+  "ls_fall_swir1",
+  "ls_fall_swir2",
+  "ls_fall_ndvi",
+  "ls_fall_nbr",
+  "ls_fall_ndmi",
+  "ls_fall_evi",
+  "ls_winter_blue",
+  "ls_winter_green",
+  "ls_winter_red",
+  "ls_winter_nir",
+  "ls_winter_swir1",
+  "ls_winter_swir2",
+  "ls_winter_ndvi",
+  "ls_winter_nbr",
+  "ls_winter_ndmi",
+  "ls_winter_evi",
+  "ls_d_ndvi_sum_fall",
+  "ls_d_ndvi_sum_spr",
+  "ls_d_ndmi_sum_fall",
+  "ls_d_ndvi_sum_win",
+  "prism_ppt_winter",
+  "prism_ppt_spring",
+  "prism_ppt_summer",
+  "prism_ppt_fall",
+  "prism_ppt_winter_frac",
+  "prism_tmin_jan",
+  "prism_tmax_jul",
+  "prism_temp_range",
+  "prism_vpdmax_summer"
 )
 
 list(
@@ -342,5 +393,216 @@ list(
       seed = config$seed,
       num_threads = 8L
     )
+  ),
+
+  # Harmonized tree canopy cover target (AIM FH_TreeCover + FIA LIVE_CANOPY_CVR_PCT)
+  tar_target(
+    splits_cover_tree,
+    make_spatial_temporal_splits(
+      training_table,
+      target_col = "cover_tree_pct",
+      v = config$cv$v,
+      default_block_size_m = config$cv$default_block_size_m,
+      temporal_holdout_year = config$cv$temporal_holdout_year,
+      grouping_col = config$cv$grouping_col,
+      strata_col = config$cv$strata_col,
+      seed = config$seed
+    )
+  ),
+  tar_target(
+    model_cover_tree,
+    fit_baseline_rf(
+      splits_cover_tree,
+      target_col = "cover_tree_pct",
+      predictor_cols = predictor_cols,
+      lower_bound = 0,
+      upper_bound = 100,
+      num_trees = 300L,
+      seed = config$seed,
+      num_threads = 8L
+    )
+  ),
+
+  # Multi-season Landsat phenology (reuses cached summer cov_landsat) & seasonal PRISM
+  tar_target(
+    tree_pilot_plots,
+    filter_fia_ownership(
+      pilot_model_plots,
+      fia_ownership_groups = unlist(config$tree_species$fia_ownership_groups)
+    )
+  ),
+  tar_target(
+    cov_landsat_spring,
+    extract_landsat_points_stac(
+      tree_pilot_plots,
+      start_mmdd = config$temporal$landsat_seasons$spring$start_mmdd,
+      end_mmdd = config$temporal$landsat_seasons$spring$end_mmdd,
+      max_cloud_cover = config$temporal$landsat_seasons$spring$max_cloud_cover,
+      max_scenes_per_tile = config$temporal$landsat_seasons$spring$max_scenes_per_tile,
+      mask_snow = isTRUE(config$temporal$landsat_seasons$spring$mask_snow),
+      prefix = "ls_spring_",
+      fuzzed_buffer_m = config$tree_species$fuzzed_landsat_buffer_m,
+      stac_url = config$data_sources$landsat$stac_url,
+      collection = config$data_sources$landsat$collection
+    )
+  ),
+  tar_target(
+    cov_landsat_fall,
+    extract_landsat_points_stac(
+      tree_pilot_plots,
+      start_mmdd = config$temporal$landsat_seasons$fall$start_mmdd,
+      end_mmdd = config$temporal$landsat_seasons$fall$end_mmdd,
+      max_cloud_cover = config$temporal$landsat_seasons$fall$max_cloud_cover,
+      max_scenes_per_tile = config$temporal$landsat_seasons$fall$max_scenes_per_tile,
+      mask_snow = isTRUE(config$temporal$landsat_seasons$fall$mask_snow),
+      prefix = "ls_fall_",
+      fuzzed_buffer_m = config$tree_species$fuzzed_landsat_buffer_m,
+      stac_url = config$data_sources$landsat$stac_url,
+      collection = config$data_sources$landsat$collection
+    )
+  ),
+  tar_target(
+    cov_landsat_winter,
+    extract_landsat_points_stac(
+      tree_pilot_plots,
+      start_mmdd = config$temporal$landsat_seasons$winter$start_mmdd,
+      end_mmdd = config$temporal$landsat_seasons$winter$end_mmdd,
+      max_cloud_cover = config$temporal$landsat_seasons$winter$max_cloud_cover,
+      max_scenes_per_tile = config$temporal$landsat_seasons$winter$max_scenes_per_tile,
+      mask_snow = isTRUE(config$temporal$landsat_seasons$winter$mask_snow),
+      prefix = "ls_winter_",
+      fuzzed_buffer_m = config$tree_species$fuzzed_landsat_buffer_m,
+      stac_url = config$data_sources$landsat$stac_url,
+      collection = config$data_sources$landsat$collection
+    )
+  ),
+  tar_target(
+    cov_prism_seasonal,
+    extract_prism_seasonal_at_plots(
+      tree_pilot_plots,
+      res = config$data_sources$prism$resolution,
+      api_base = config$data_sources$prism$api_base
+    )
+  ),
+
+  # Hybrid Western tree species-group targets & shared spatial block CV splits
+  tar_target(
+    tree_groups_config_file,
+    config$tree_species$groups_config,
+    format = "file"
+  ),
+  tar_target(
+    tree_group_defs,
+    load_tree_species_groups(tree_groups_config_file)
+  ),
+  tar_target(
+    tree_group_targets,
+    build_tree_group_targets(
+      plots_sf = tree_pilot_plots,
+      species_tbl = harmonized_plots$species,
+      group_defs = tree_group_defs,
+      min_plots_presence = config$tree_species$min_plots_presence,
+      min_plots_ba = config$tree_species$min_plots_ba,
+      aim_treed_nonhit_as_na = isTRUE(
+        config$tree_species$aim_treed_nonhit_as_na
+      )
+    )
+  ),
+  tar_target(
+    active_tree_groups,
+    tree_group_targets$active_groups$group_id
+  ),
+  tar_target(
+    tree_training_table,
+    assemble_training_table(
+      tree_pilot_plots,
+      list(
+        cov_landsat,
+        cov_landsat_spring,
+        cov_landsat_fall,
+        cov_landsat_winter,
+        cov_3dep,
+        cov_prism,
+        cov_prism_seasonal,
+        cov_soilgrids,
+        cov_mtbs,
+        tree_group_targets$plot_targets
+      ),
+      use_fia_plot_topo = isTRUE(config$tree_species$use_fia_plot_topo)
+    )
+  ),
+  tar_target(
+    tree_shared_splits,
+    make_spatial_temporal_splits(
+      tree_training_table,
+      target_col = NULL,
+      v = config$cv$v,
+      default_block_size_m = config$cv$default_block_size_m,
+      temporal_holdout_year = config$cv$temporal_holdout_year,
+      grouping_col = config$cv$grouping_col,
+      strata_col = config$cv$strata_col,
+      seed = config$seed
+    )
+  ),
+
+  # Dynamically branched two-stage hurdle multi-model ensembles per tree group
+  tar_target(
+    tree_hurdle_models,
+    fit_tree_hurdle_group(
+      splits_obj = tree_shared_splits,
+      group_id = active_tree_groups,
+      predictor_cols = tree_predictor_cols,
+      engines = unlist(config$tree_species$engines),
+      ensemble_method = config$tree_species$ensemble_method,
+      num_trees = as.integer(config$tree_species$num_trees),
+      seed = config$seed,
+      num_threads = 8L
+    ),
+    pattern = map(active_tree_groups),
+    iteration = "list"
+  ),
+  tar_target(
+    tree_community_eval,
+    derive_community_predictions(
+      group_models = tree_hurdle_models,
+      non_forest_prob_thresh = config$tree_species$non_forest_prob_thresh
+    )
+  ),
+
+  # 9x9 km smoke-tile 30m wall-to-wall tree species COG prediction
+  tar_target(
+    smoke_cov_stack_2024,
+    build_covariate_stack_tile(
+      template_grid = make_template_grid(
+        bbox = smoke_grid_spec$bbox,
+        crs = smoke_grid_spec$crs,
+        res = smoke_grid_spec$resolution[[1]],
+        origin = smoke_grid_spec$origin
+      ),
+      year = config$temporal$prediction_year,
+      config = config,
+      mtbs_perims = mtbs_perims,
+      out_dir = sprintf(
+        "outputs/covariates/smoke_%d",
+        config$temporal$prediction_year
+      ),
+      summer_landsat_path = landsat_smoke_2024
+    ),
+    format = "file"
+  ),
+  tar_target(
+    tree_smoke_prediction_2024,
+    predict_tree_species_tile(
+      cov_stack = smoke_cov_stack_2024,
+      group_models = tree_hurdle_models,
+      group_defs = tree_group_defs,
+      year = config$temporal$prediction_year,
+      out_dir = sprintf(
+        "outputs/predictions/smoke_%d",
+        config$temporal$prediction_year
+      ),
+      non_forest_prob_thresh = config$tree_species$non_forest_prob_thresh
+    ),
+    format = "file"
   )
 )
