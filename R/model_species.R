@@ -2098,7 +2098,9 @@ fit_community_meta_classifier <- function(
     "ls_tc_wet",
     "ls_ndvi_f500",
     "s1_vh_db_f500",
-    "ls_tc_wet_f500"
+    "ls_tc_wet_f500",
+    "ls_traj_nbr_drop10",
+    "ls_traj_nbr_slope5"
   ),
   engines = c("ranger", "lightgbm", "xgboost"),
   prior_adjust_alpha = 0.30,

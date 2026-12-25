@@ -31,7 +31,7 @@ temporal:
   plot_min_year: 2010
   # Start on-demand Landsat point extraction on recent years (2018+) for pilot runs;
   # lower to 2010 to incrementally backfill earlier plot-years.
-  landsat_extract_min_year: 2018
+  landsat_extract_min_year: 2015
   landsat_workers: 16
   fuzzed_landsat_buffer_m: 0
   landsat_season:

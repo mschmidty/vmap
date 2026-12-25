@@ -332,6 +332,22 @@ build_covariate_stack_tile <- function(
     paths <- c(paths, sentinel2 = s2_path)
   }
 
+  traj_target <- file.path(out_dir, sprintf("landsat_traj_%d.tif", year))
+  traj_ok <- file.exists(traj_target) &&
+    all(trajectory_feature_names() %in% names(terra::rast(traj_target)))
+  traj_path <- if (traj_ok) {
+    traj_target
+  } else {
+    build_landsat_trajectory_tile(
+      template_grid = template_grid,
+      year = year,
+      out_path = traj_target,
+      stac_url = config$data_sources$landsat$stac_url,
+      collection = config$data_sources$landsat$collection
+    )
+  }
+  paths <- c(paths, trajectory = traj_path)
+
   purrr::walk(paths, function(p) {
     assert_grid_aligned(terra::rast(p), template_grid, check_extent = TRUE)
   })

@@ -5,7 +5,7 @@
 seed: 2026
 processed_dir: "data/processed/pilot"
 prediction_year: 2024
-landsat_extract_min_year: 2018
+landsat_extract_min_year: 2015
 
 cv:
   v: 5
@@ -58,7 +58,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "+ Sharp 30m Cover + Focal Species/BA/Height"
+  run_label: "+ 10yr Disturbance Trajectory & 2015-2017 Backfill"
   max_versions: 10
 
 terra:

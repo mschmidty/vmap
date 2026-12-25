@@ -489,6 +489,27 @@ list(
     ),
     format = "file"
   ),
+  tar_target(
+    staged_cov_landsat_trajectory,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(
+        data_config$processed_dir,
+        "cov_landsat_trajectory.qs2"
+      ),
+      extract_fn = extract_landsat_trajectory_stac,
+      window_years = 10L,
+      start_mmdd = data_config$temporal$landsat_seasons$summer$start_mmdd,
+      end_mmdd = data_config$temporal$landsat_seasons$summer$end_mmdd,
+      max_cloud_cover = data_config$temporal$landsat_seasons$summer$max_cloud_cover,
+      max_scenes_per_tile = data_config$temporal$landsat_seasons$summer$max_scenes_per_tile,
+      overview_level = 1L,
+      workers = 12L,
+      stac_url = data_config$data_sources$landsat$stac_url,
+      collection = data_config$data_sources$landsat$collection
+    ),
+    format = "file"
+  ),
 
   # 9x9 km aligned 30m smoke-tile covariate COG stack for prediction verification
   tar_target(
