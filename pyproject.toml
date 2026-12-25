@@ -1,0 +1,9 @@
+[project]
+name = "vmap"
+version = "0.1.0"
+description = "Python helpers for Google Earth Engine data extraction in vmap"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "earthengine-api>=1.4.0",
+    "requests>=2.32.0",
+]

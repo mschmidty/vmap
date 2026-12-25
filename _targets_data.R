@@ -511,6 +511,29 @@ list(
     format = "file"
   ),
 
+  # Official NASA GEDI L2A + L2B + L4B 500 m LiDAR structure via Google Earth Engine
+  tar_target(
+    staged_gedi_regional,
+    build_gedi_regional_raster(
+      aoi_sf = stage_read(staged_pilot_aoi),
+      out_path = data_config$data_sources$gedi$regional_path,
+      scale = data_config$data_sources$gedi$scale_m,
+      crs = data_config$grid$crs,
+      workers = as.integer(data_config$data_sources$gedi$workers)
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_gedi,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_gedi.qs2"),
+      extract_fn = extract_gedi_at_plots,
+      gedi_raster_path = staged_gedi_regional
+    ),
+    format = "file"
+  ),
+
   # 9x9 km aligned 30m smoke-tile covariate COG stack for prediction verification
   tar_target(
     smoke_cov_stack_2024,
@@ -531,7 +554,8 @@ list(
       summer_landsat_path = sprintf(
         "outputs/covariates/landsat_smoke_%d.tif",
         data_config$temporal$prediction_year
-      )
+      ),
+      regional_gedi_path = staged_gedi_regional
     ),
     format = "file"
   )

@@ -204,7 +204,8 @@ build_covariate_stack_tile <- function(
   config,
   mtbs_perims,
   out_dir,
-  summer_landsat_path = NULL
+  summer_landsat_path = NULL,
+  regional_gedi_path = NULL
 ) {
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
@@ -347,6 +348,23 @@ build_covariate_stack_tile <- function(
     )
   }
   paths <- c(paths, trajectory = traj_path)
+
+  gedi_reg <- regional_gedi_path %||% config$data_sources$gedi$regional_path
+  if (!is.null(gedi_reg) && file.exists(gedi_reg)) {
+    gedi_target <- file.path(out_dir, "gedi_500m.tif")
+    gedi_ok <- file.exists(gedi_target) &&
+      all(gedi_feature_names() %in% names(terra::rast(gedi_target)))
+    gedi_path <- if (gedi_ok) {
+      gedi_target
+    } else {
+      build_gedi_tile_raster(
+        template_grid = template_grid,
+        regional_gedi_path = gedi_reg,
+        out_path = gedi_target
+      )
+    }
+    paths <- c(paths, gedi = gedi_path)
+  }
 
   purrr::walk(paths, function(p) {
     assert_grid_aligned(terra::rast(p), template_grid, check_extent = TRUE)

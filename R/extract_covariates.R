@@ -479,7 +479,9 @@ ecological_feature_names <- function() {
     "s1_vh_x_tcw",
     "ls_d_ndvi_sum_fall_f500",
     "ls_d_tc_wet_sum_fall_f500",
-    "s1_vh_x_tcw_f500"
+    "s1_vh_x_tcw_f500",
+    "gedi_canopy_ratio",
+    "gedi_rh98_x_cover"
   )
 }
 
@@ -601,6 +603,14 @@ compute_ecological_features <- function(x) {
   if (all(c("s1_vh_db_f500", "ls_tc_wet_f500") %in% nm)) {
     x$s1_vh_x_tcw_f500 <- as.numeric(x$s1_vh_db_f500) *
       as.numeric(x$ls_tc_wet_f500)
+  }
+  if (all(c("gedi_rh50_mean", "gedi_rh98_mean") %in% nm)) {
+    x$gedi_canopy_ratio <- as.numeric(x$gedi_rh50_mean) /
+      pmax(as.numeric(x$gedi_rh98_mean), 1.0)
+  }
+  if (all(c("gedi_rh98_mean", "gedi_cover_mean") %in% nm)) {
+    x$gedi_rh98_x_cover <- as.numeric(x$gedi_rh98_mean) *
+      as.numeric(x$gedi_cover_mean)
   }
 
   x

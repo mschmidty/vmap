@@ -128,6 +128,10 @@ data_sources:
     props: [clay, sand, soc, phh2o, bdod]
   mtbs:
     perimeters_url: "/vsizip/vsicurl/https://edcintl.cr.usgs.gov/downloads/sciweb1/shared/MTBS_Fire/data/composite_data/burned_area_extent_shapefile/mtbs_perimeter_data.zip"
+  gedi:
+    scale_m: 500
+    regional_path: "outputs/covariates/sr_2024/_regional/gedi_regional_500m.tif"
+    workers: 6
 
 terra:
   memfrac: 0.6

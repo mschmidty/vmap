@@ -47,7 +47,7 @@ Instructions and project context for AI coding agents working in `vmap`.
   - **Location:** local path for now during experimentation
   - **Sensitivity / Privacy:** True FIA coordinates are restricted — NEVER commit, log, print, or upload raw coordinates or plot-level data
 - **Predictors / Covariates:**
-  - **Remote Sensing:** Landsat Collection 2 (4-season), Sentinel-1 RTC SAR (summer + winter), Sentinel-2 L2A Red-Edge (summer + fall)
+  - **Remote Sensing:** Landsat Collection 2 (4-season + 10-yr disturbance trajectory + 250 m/500 m focal), Sentinel-1 RTC SAR (summer + winter + focal), Sentinel-2 L2A Red-Edge (summer + fall), NASA GEDI L2A/L2B/L4B 500 m LiDAR via GEE
   - **Climate & Weather:** PRISM (annual + seasonal)
   - **Topography & Soils:** 3DEP DEM derivatives, SoilGrids
   - **Disturbance & Ancillary:** MTBS
@@ -65,6 +65,7 @@ Instructions and project context for AI coding agents working in `vmap`.
 vmap/
 ├── AGENTS.md           # Agent instructions (this file)
 ├── R/                  # Reusable R functions (modular, pure where possible)
+├── python/             # uv-managed Python helpers (Google Earth Engine NASA GEDI export)
 ├── _targets_data.R     # Stage A {targets} pipeline: remote acquisition & incremental staging -> data/processed/
 ├── _targets.R          # Stage B {targets} pipeline: offline modeling, spatial CV, ensembles, & COG prediction
 ├── config/             # Split configs: data.yml, model.yml, tree_species_groups.yml

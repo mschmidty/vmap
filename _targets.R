@@ -174,7 +174,10 @@ tree_predictor_cols <- c(
   "ls_d_ndvi_sum_fall_f500",
   "ls_d_tc_wet_sum_fall_f500",
   "s1_vh_x_tcw_f500",
-  trajectory_feature_names()
+  trajectory_feature_names(),
+  gedi_feature_names(),
+  "gedi_canopy_ratio",
+  "gedi_rh98_x_cover"
 )
 
 proc_dir <- cfg$processed_dir
@@ -239,7 +242,8 @@ list(
           "cov_landsat_fall_focal.qs2",
           "cov_s1_summer_focal.qs2",
           "cov_3dep_focal.qs2",
-          "cov_landsat_trajectory.qs2"
+          "cov_landsat_trajectory.qs2",
+          "cov_gedi.qs2"
         )
       )
       present <- paths[file.exists(paths)]
