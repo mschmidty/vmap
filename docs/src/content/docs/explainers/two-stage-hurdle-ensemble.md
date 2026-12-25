@@ -28,7 +28,9 @@ $$\widehat{\text{BA}}_g(x) = \underbrace{\hat{p}_g(x)}_{\text{Stage 1: } P(Y_g >
 ### Stage 2: Conditional Basal Area ($\widehat{\text{BA}}_{g \mid >0}$)
 
 - **Data sources:** Trained strictly on positive occurrences from basal-area-measured inventories (**public FIA + NEON**; BLM AIM has `NA` basal area and never enters Stage 2).
-- **Transform & uncertainty:** Models $\log(1 + \text{BA}_g)$ to stabilize right-skewed variance, then back-transforms via $\max(\exp(\hat{z}) - 1, 0)$. Prediction intervals (90%) are calibrated on out-of-fold spatial CV residuals by scaling `ranger`'s local quantile half-width so empirical coverage stays near 90%.
+- **Transform, regularization & bias correction:** Because basal area scales with $\text{DBH}^2$, modeling on the square-root scale ($\sqrt{\text{BA}_g} \propto \text{DBH}$) stabilizes right-skew without `log1p`'s exponential blow-up on large stems. Small positive sample sizes (`50–250` plots/group) use stronger Stage 2 regularization (shallow boosted trees `max_depth = 3`, `num_leaves = 7`, L2 penalty `5.0`, and `ranger` `min.node.size = 12`). To eliminate Jensen's inequality downward bias cleanly without leakage, out-of-fold predictions apply the exact second-order correction:
+  $$\widehat{\text{BA}}_{g \mid >0}(x) = \max(\hat{z}_g(x), 0)^2 + \widehat{\sigma}^2_{\text{OOF}, g}$$
+  where $\widehat{\sigma}^2_{\text{OOF}, g}$ is estimated strictly on training folds. Prediction intervals (90%) are calibrated on out-of-fold spatial CV residuals by scaling `ranger`'s local quantile half-width.
 
 ## Leak-Free Multi-Model Stacking (`ranger` + `lightgbm` + `xgboost`)
 
@@ -42,11 +44,12 @@ To combine them **without meta-learner leakage**, `fit_tree_hurdle_group()` (`R/
 2. For each held-out spatial fold $f$, convex simplex weights $w^{(-f)}_m \ge 0,\ \sum_m w^{(-f)}_m = 1$ are optimized via BFGS strictly on the **other $V - 1$ folds' out-of-fold predictions** (minimizing binary log-loss for Stage 1 and MSE in `log1p` space for Stage 2).
 3. Restricting weights to the convex simplex guarantees valid `[0, 1]` ensemble probabilities, avoids overfitting small groups, and keeps 30 m raster block prediction fast (`p_ens = w_rf * p_rf + w_lgb * p_lgb + w_xgb * p_xgb`).
 
-## Derived Community Products
+## Derived Community Products & Total-BA Reconciliation
 
-Because every species group shares the exact same spatial CV folds (and the same 30 m pixel grid at prediction time), we derive full community outputs directly from the per-group hurdle predictions:
+Because every species group shares the exact same spatial CV folds (and the same 30 m pixel grid at prediction time), we derive full community outputs directly from the per-group hurdle predictions and reconcile stand stocking against a **direct total-BA ensemble** (`fit_total_tree_ba()`) trained on all BA-measured plots:
 
-- **Total predicted tree BA:** $\widehat{\text{BA}}_{\text{total}} = \sum_g \widehat{\text{BA}}_g$
-- **Relative BA share per group:** $\widehat{\text{BA}}_g / \widehat{\text{BA}}_{\text{total}}$ (sums to 1 on forested pixels; 0 on non-forest)
-- **Dominant tree group:** `non_forest` when $\max_g \hat{p}_g < 0.25$ (`non_forest_prob_thresh`), otherwise $\arg\max_g \widehat{\text{BA}}_g$
+- **Direct total tree BA ($\widehat{\text{BA}}_{\text{total}}^{\text{direct}}$):** Trained across all FIA/NEON plots (including zero-BA plots) using the same regularized `sqrt` 3-engine ensemble, leveraging 4×–15× more plots than any single species group.
+- **Relative BA share per group:** $s_g(x) = \widehat{\text{BA}}_g^{\text{raw}}(x) / \sum_k \widehat{\text{BA}}_k^{\text{raw}}(x)$ (sums to 1 on forested pixels; 0 on non-forest).
+- **Reconciled species-group BA:** $\widehat{\text{BA}}_g^{\text{rec}}(x) = \widehat{\text{BA}}_{\text{total}}^{\text{direct}}(x) \cdot s_g(x)$ on forested pixels (`0` on non-forest), guaranteeing exact pixel-level coherence $\sum_g \widehat{\text{BA}}_g^{\text{rec}} = \widehat{\text{BA}}_{\text{total}}^{\text{direct}}$.
+- **Dominant tree group:** `non_forest` when $\max_g \hat{p}_g < 0.25$ (`non_forest_prob_thresh`), otherwise $\arg\max_g \widehat{\text{BA}}_g$.
 - **Uncertainty:** Per-pixel presence confidence (`dominant_group_prob`) and mean 90% BA interval width (`ba_uncertainty_width_m2_ha`).

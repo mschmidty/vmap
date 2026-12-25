@@ -17,6 +17,7 @@ library(knitr)
 
 store_path <- file.path(proj_root, "_targets")
 tc <- targets::tar_read(tree_community_eval, store = store_path)
+tba <- targets::tar_read(tree_total_ba_model, store = store_path)
 tg <- targets::tar_read(tree_group_targets, store = store_path)
 mc_tree <- targets::tar_read(model_cover_tree, store = store_path)
 mc_cov <- targets::tar_read(model_canopy_cover, store = store_path)
@@ -143,6 +144,27 @@ bind_rows(
 
 Exact-coordinate BLM AIM plots achieve **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"])`** 12-class accuracy (`r sprintf("%.3f", tc$dominant_metrics_by_precision$balanced_accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"])` balanced accuracy) compared to **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "fuzzed"])`** on fuzzed public FIA plots.
 
+### Stage 2 Basal Area & Total-BA Compositional Reconciliation
+
+Switching Stage 2 from `log1p(BA)` to regularized `sqrt(BA)` with nested OOF second-order bias correction ($E[Y] = \hat{z}^2 + \hat{\sigma}^2_{\text{OOF}}$) reduced mean conditional BA RMSE across all 11 groups from `8.89` to **`r sprintf("%.2f", tc$ensemble_summary$cond_ba$mean_rmse[tc$ensemble_summary$cond_ba$model == "convex_stack"])` m²/ha**, and reconciling species BAs against the direct total-BA ensemble (`tree_total_ba_model`) cut Total Tree BA RMSE from `13.6` to **`r sprintf("%.2f", tc$total_ba_metrics$rmse)` m²/ha** ($R^2 = `r sprintf("%.3f", tc$total_ba_metrics$rsq)`$):
+
+```{r total-ba-table}
+bind_rows(
+  tc$total_ba_sum_metrics |> mutate(Method = "Hurdle sum (sqrt, unreconciled)"),
+  tc$total_ba_metrics |> mutate(Method = "Reconciled direct total BA (non-forest gated)"),
+  tba$cv_metrics |> mutate(Method = "Direct total BA ensemble (ungated)")
+) |>
+  transmute(
+    Method,
+    N = n,
+    `RMSE (m²/ha)` = round(rmse, 2),
+    `MAE (m²/ha)` = round(mae, 2),
+    `R²` = round(rsq, 3),
+    `Bias (m²/ha)` = round(bias, 3)
+  ) |>
+  kable()
+```
+
 ## 3. Structural Baselines & Cross-Protocol Harmonization Fix
 
 Separating harmonized tree canopy cover (`cover_tree_pct`: BLM AIM `FH_TreeCover` + FIA `LIVE_CANOPY_CVR_PCT`) from unharmonized `canopy_cover_pct` (which previously mixed AIM total foliar cover with FIA tree-only cover) eliminated the severe cross-protocol source bias:
@@ -239,8 +261,27 @@ dom_df |>
   kable()
 ```
 
+```{r niwot-ba-map, fig.width=8.6, fig.height=4.4}
+ba_df <- as.data.frame(comm_r[["total_ba_m2_ha"]], xy = TRUE, na.rm = TRUE)
+
+ggplot(ba_df, aes(x = x / 1000, y = y / 1000, fill = total_ba_m2_ha)) +
+  geom_raster() +
+  coord_equal() +
+  scale_fill_viridis_c(option = "mako", direction = -1, name = "Total BA\n(m²/ha)") +
+  labs(
+    title = "Predicted 30 m Total Live Tree Basal Area — Niwot Ridge 9×9 km Tile (2024)",
+    subtitle = "Reconciled direct total-BA 3-engine sqrt ensemble (EPSG:5070, 30 m)",
+    x = "Easting (km, EPSG:5070)",
+    y = "Northing (km, EPSG:5070)"
+  ) +
+  theme_vmap +
+  theme(legend.position = "right")
+```
+
 ## Key Takeaways & Next Experiments
 
-1. **4-Season Phenology + Seasonal PRISM Impact:** Adding `spring`, `fall`, and `winter` Landsat + seasonal PRISM lifted exact-coordinate 12-class dominant-group accuracy from **56.2% → 61.2%**, mean presence PR-AUC from **0.600 → 0.636** (`pinyon_pine` `0.835`, `juniper` `0.708`, `western_oak` `0.638`), and total tree BA $R^2$ from **0.249 → 0.296**.
-2. **Stage 2 conditional BA bias & sample size:** Expected total BA still shows mild downward bias (`-4.7 m²/ha`) from `expm1()` on right-skewed `log1p(BA)` plus limited `2022–2023` positive sample sizes (`52–277` plots/group). Adding a Duan smearing correction and incrementally backfilling `2018–2021` plot-years via `_targets_data.R` are the highest-leverage next steps for BA.
-3. **Next taxonomic layer:** Replicate the same `config/*_species_groups.yml` + hurdle ensemble pipeline for **Western US shrub species groups** (leveraging exact-coordinate BLM AIM foliar cover).
+1. **4-Season Phenology + Seasonal PRISM Impact:** Adding `spring`, `fall`, and `winter` Landsat + seasonal PRISM lifted exact-coordinate 12-class dominant-group accuracy from **56.2% → 61.9%** and mean presence PR-AUC from **0.600 → 0.636** (`pinyon_pine` `0.835`, `juniper` `0.708`, `western_oak` `0.638`).
+2. **Stage 2 BA Tuning Impact:** Regularized `sqrt(BA)` + nested OOF second-order bias correction + direct total-BA compositional reconciliation cut mean conditional BA RMSE (`8.89 → 8.57 m²/ha`), cut Total BA RMSE (`13.6 → 12.4 m²/ha`), raised Total BA $R^2$ (`0.296 → 0.331`), and eliminated the `-4.7 m²/ha` systematic downward bias (`-0.007 m²/ha` ungated / `-0.89 m²/ha` gated).
+3. **Next high-leverage steps:**
+   - Incrementally backfill `2018–2021` plot-years via `_targets_data.R` (2.3× more unique public FIA plots: `1,099 → 2,560`) to strengthen per-species conditional BA sample sizes.
+   - Replicate the same `config/*_species_groups.yml` + hurdle ensemble pipeline for **Western US shrub species groups** (leveraging exact-coordinate BLM AIM foliar cover).
