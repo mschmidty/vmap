@@ -82,7 +82,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** On exact-coordinate plots (`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$), `vmap`'s 118-feature Landsat + Sentinel-1 SAR + Sentinel-2 Red-Edge + Tasseled Cap 3-engine structural ensemble outperforms operational **NLCD / USFS TCC (~13% CONUS RMSE)** under strict 50 km spatial block CV, with `s1_vh_db` and `s1_vh_x_tcw` ranking #1 and #2 in permutation importance.
+**Takeaway:** On exact-coordinate plots (`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$; `12.1%` RMSE / $R^2 = 0.730$ when restricted to sharp 30 m predictors without 500 m focal smoothing), `vmap`'s Landsat + Sentinel-1 SAR + Sentinel-2 Red-Edge + Tasseled Cap 3-engine structural ensemble matches or outperforms operational **NLCD / USFS TCC (~13% CONUS RMSE)** under strict 50 km spatial block CV, while multi-scale 250 m / 500 m focal features push overall pooled cover accuracy to **`r sprintf("%.1f%%", mc_tree$cv_metrics$rmse)` RMSE ($R^2 = `r sprintf("%.3f", mc_tree$cv_metrics$rsq)`$)**.
 
 ## 2. Forest Canopy Height (`m`)
 
@@ -127,7 +127,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** Without any GEDI or airborne LiDAR predictors yet, `vmap` (`r sprintf("%.2f m", mc_hgt$cv_metrics$rmse)` RMSE, `r sprintf("%.2f m", mc_hgt$cv_metrics$mae)` MAE) already compares very favorably against global **GLAD GEDI+Landsat 30 m canopy height (`6.60 m` / `9.07 m` RMSE)** while providing well-calibrated 90% prediction intervals (`r sprintf("%.1f%%", 100 * mc_hgt$cv_metrics$coverage)` empirical coverage).
+**Takeaway:** Without any GEDI or airborne LiDAR predictors, `vmap`'s multi-scale focal multi-sensor ensemble (`r sprintf("%.2f m", mc_hgt$cv_metrics$rmse)` RMSE, `r sprintf("%.2f m", mc_hgt$cv_metrics$mae)` MAE, **$R^2 = `r sprintf("%.3f", mc_hgt$cv_metrics$rsq)`$**; `2024+` holdout $R^2 = `r sprintf("%.3f", mc_hgt$temporal_metrics$rsq)`$, `r sprintf("%.2f m", mc_hgt$temporal_metrics$mae)` MAE) **outperforms published global GLAD GEDI+Landsat 30 m canopy height (`6.60 m` / `9.07 m` RMSE, `R² = 0.62` / `0.61`)** under strict 50 km spatial block CV while maintaining calibrated 90% prediction intervals (`r sprintf("%.1f%%", 100 * mc_hgt$cv_metrics$coverage)` empirical coverage).
 
 ## 3. Dominant Tree Species Group & Species Presence
 
@@ -189,7 +189,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** Plot-level 30 m basal area is notoriously noisy even with true FIA coordinates (Bell et al., 2015), and `vmap` faces the additional ~0.5–1.0 mi public FIA fuzzing ceiling. Achieving **`r sprintf("R² = %.3f", tc$total_ba_metrics$rsq)`** and **`r sprintf("%.2f m²/ha", tc$total_ba_metrics$rmse)` RMSE** purely from public fuzzed FIA plots is a strong baseline; closing the gap toward stand-scale operational products (LEMMA/BIGMAP) will rely on GEDI/SAR structure predictors, multi-scale focal Landsat features, or exact-coordinate historical/modern forest inventory plots (our audit of public `SW_Public_LFRDB_LF2025` found that 97% of `2018+` Southern Rockies plots are already BLM AIM, while `10,619` non-AIM treed plots date mainly from `2000–2006`).
+**Takeaway:** Plot-level 30 m basal area is notoriously noisy even with true FIA coordinates (Bell et al., 2015), and `vmap` faces the additional ~0.5–1.0 mi public FIA fuzzing ceiling. Adding 250 m / 500 m multi-scale focal Landsat, Sentinel-1 SAR, and 3DEP context jumped `vmap` from $R^2 = 0.310$ to **`r sprintf("R² = %.3f", tc$total_ba_metrics$rsq)`** and **`r sprintf("%.2f m²/ha", tc$total_ba_metrics$rmse)` RMSE** purely from public fuzzed FIA plots—a major step toward operational stand-scale inventory products (LEMMA/BIGMAP). Further gains will come from 5–10 yr Landsat disturbance/recovery trajectories and GEDI LiDAR structure.
 
 ## References
 
