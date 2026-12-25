@@ -23,7 +23,8 @@ extract_prism_at_plots <- function(
   vars = c("ppt", "tmean", "tmin", "tmax", "vpdmax"),
   res = "4km",
   api_base = "https://services.nacse.org/prism/data/get/us",
-  max_year = 2025L
+  max_year = 2025L,
+  cache_dir = "data/raw/prism"
 ) {
   if (nrow(plots_sf) == 0L) {
     return(tibble::tibble(
@@ -41,36 +42,14 @@ extract_prism_at_plots <- function(
     sub_plots <- plots_sf[idx, ]
 
     var_cols <- purrr::map(vars, function(v) {
-      tmp_dir <- tempfile(sprintf("prism_%s_%d_", v, yr))
-      dir.create(tmp_dir, recursive = TRUE)
-      on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
-
-      zip_path <- file.path(tmp_dir, sprintf("prism_%s_%d.zip", v, yr))
-      url <- sprintf("%s/%s/%s/%d", api_base, res, v, yr)
-
-      httr2::request(url) |>
-        httr2::req_retry(max_tries = 3) |>
-        httr2::req_timeout(120) |>
-        httr2::req_perform(path = zip_path)
-
-      extracted <- utils::unzip(zip_path, exdir = tmp_dir)
-      rast_file <- grep(
-        "\\.(tif|bil)$",
-        extracted,
-        value = TRUE,
-        ignore.case = TRUE
+      rf <- fetch_prism_raster_file(
+        var = v,
+        date_str = sprintf("%04d", yr),
+        res = res,
+        api_base = api_base,
+        cache_dir = cache_dir
       )
-      if (length(rast_file) == 0L) {
-        stop(
-          "No .tif/.bil raster found in PRISM archive for ",
-          v,
-          " ",
-          yr,
-          call. = FALSE
-        )
-      }
-
-      r <- terra::rast(rast_file[[1]])
+      r <- terra::rast(rf)
       pts_proj <- sub_plots |>
         sf::st_transform(terra::crs(r)) |>
         terra::vect()

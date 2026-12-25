@@ -5,7 +5,7 @@
 seed: 2026
 processed_dir: "data/processed/pilot"
 prediction_year: 2024
-landsat_extract_min_year: 2022
+landsat_extract_min_year: 2018
 
 cv:
   v: 5
