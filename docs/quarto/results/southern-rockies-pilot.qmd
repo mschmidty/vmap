@@ -17,6 +17,7 @@ library(knitr)
 
 store_path <- file.path(proj_root, "_targets")
 tc <- targets::tar_read(tree_community_eval, store = store_path)
+mm <- targets::tar_read(tree_community_meta_model, store = store_path)
 tba <- targets::tar_read(tree_total_ba_model, store = store_path)
 tg <- targets::tar_read(tree_group_targets, store = store_path)
 mc_tree <- targets::tar_read(model_cover_tree, store = store_path)
@@ -41,7 +42,8 @@ This report is rendered directly from the `vmap` `{targets}` store via Quarto (`
 | 1. Summer-only (`2022–2025`, `log1p`) | 0.891 | 0.595 | 8.87 m²/ha | 13.6 m²/ha | 48.6% (56.2%) |
 | 2. + 4-Season Landsat & Seasonal PRISM | 0.893 | 0.625 | 8.89 m²/ha | 13.6 m²/ha | 51.2% (61.2%) |
 | 3. + Stage 2 `sqrt` + Reg. + Total-BA Reconcile | 0.893 | 0.625 | 8.57 m²/ha | 12.4 m²/ha | 51.7% (61.9%) |
-| 4. **+ `2018–2021` Backfill (`5,718` plots)** | **0.915** | **0.676** | **8.27 m²/ha** | **12.5 m²/ha** | **54.6% (64.2%)** |
+| 4. + `2018–2021` Backfill (`5,718` plots) | 0.915 | 0.676 | 8.27 m²/ha | 12.5 m²/ha | 54.6% (64.2%) |
+| 5. **+ 4-Season Structure & Community Meta-Stack** | **0.915** | **0.676** | **8.27 m²/ha** | **12.7 m²/ha** | **56.2% (67.6%)** |
 
 ## 1. Multi-Model Ensemble Comparison (Stage 1 Presence)
 
@@ -130,18 +132,23 @@ pg |>
   kable()
 ```
 
-### Community Dominant Tree Group & Coordinate Precision Diagnostics
+### Community Dominant Tree Group: Meta-Classifier vs. Heuristic `argmax(BA)`
 
-Deriving the 12-class dominant tree group ($\arg\max_g \widehat{\text{BA}}_g$, gated to `non_forest` when $\max_g \hat{p}_g < 0.25$) illustrates the measurable impact of FIA coordinate fuzzing:
+Instead of relying solely on the independent heuristic $\arg\max_g \widehat{\text{BA}}_g$, `vmap` stacks strictly out-of-fold predictions from all 11 hurdle models, the 4-season structural ensembles (`cover_tree_pct`, `canopy_height_m`), direct total BA, and key environmental anchors into a **3-engine (`ranger` + `lightgbm` + `xgboost`) 12-class multiclass meta-classifier** with nested-OOF prior-exponent adjustment ($\alpha = 0.30$):
 
 ```{r community-table}
 bind_rows(
-  tc$dominant_metrics |> mutate(Stratum = "Overall"),
+  tc$dominant_metrics |> mutate(Method = "Meta-classifier (3-engine)", Stratum = "Overall"),
   tc$dominant_metrics_by_precision |>
-    mutate(Stratum = paste("coord_precision =", coord_precision)) |>
+    mutate(Method = "Meta-classifier (3-engine)", Stratum = paste("coord_precision =", coord_precision)) |>
+    select(-coord_precision),
+  tc$dominant_metrics_heuristic |> mutate(Method = "Heuristic argmax(BA)", Stratum = "Overall"),
+  tc$dominant_metrics_heuristic_by_precision |>
+    mutate(Method = "Heuristic argmax(BA)", Stratum = paste("coord_precision =", coord_precision)) |>
     select(-coord_precision)
 ) |>
   transmute(
+    Method,
     Stratum,
     N = n,
     Accuracy = round(accuracy, 3),
@@ -151,7 +158,7 @@ bind_rows(
   kable()
 ```
 
-Exact-coordinate BLM AIM plots achieve **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"])`** 12-class accuracy (`r sprintf("%.3f", tc$dominant_metrics_by_precision$balanced_accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"])` balanced accuracy) compared to **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "fuzzed"])`** on fuzzed public FIA plots.
+Stacking structural context and species co-occurrence boosts overall 12-class spatial CV accuracy from **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_heuristic$accuracy)`** to **`r sprintf("%.1f%%", 100 * tc$dominant_metrics$accuracy)`**—and lifts exact-coordinate BLM AIM accuracy by **`r sprintf("+%.1f%%", 100 * (tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"] - tc$dominant_metrics_heuristic_by_precision$accuracy[tc$dominant_metrics_heuristic_by_precision$coord_precision == "exact"]))`** to **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"])`** (while reaching **`r sprintf("%.1f%%", 100 * mm$temporal_metrics$accuracy)`** accuracy and **`r sprintf("%.3f", mm$temporal_metrics$macro_f1)`** macro-F1 on the `2024+` temporal holdout, `N = `r mm$temporal_metrics$n``). The 3-engine multiclass blend also outperforms every individual learner on both accuracy and multiclass log-loss (`r sprintf("%.2f", mm$engine_comparison$multiclass_log_loss[mm$engine_comparison$model == "ensemble"])`).
 
 ### Stage 2 Basal Area & Total-BA Compositional Reconciliation
 
@@ -174,15 +181,15 @@ bind_rows(
   kable()
 ```
 
-## 3. Structural Baselines & Cross-Protocol Harmonization Fix
+## 3. 4-Season Structural Ensembles & Cross-Protocol Harmonization
 
-Separating harmonized tree canopy cover (`cover_tree_pct`: BLM AIM `FH_TreeCover` + FIA `LIVE_CANOPY_CVR_PCT`) from unharmonized `canopy_cover_pct` (which previously mixed AIM total foliar cover with FIA tree-only cover) eliminated the severe cross-protocol source bias:
+Upgrading `cover_tree_pct` and `canopy_height_m` from summer-only single random forests to **4-season 3-engine (`ranger` + `lightgbm` + `xgboost`) convex-stacking ensembles** on the shared spatial CV folds delivered major gains—lifting exact-coordinate BLM AIM tree cover $R^2$ from `0.642` to **`r sprintf("%.3f", mc_tree$cv_metrics_by_source$rsq[mc_tree$cv_metrics_by_source$source == "blm_aim"])`** (`RMSE = `r sprintf("%.1f%%", mc_tree$cv_metrics_by_source$rmse[mc_tree$cv_metrics_by_source$source == "blm_aim"])``) and overall canopy height $R^2$ from `0.554` to **`r sprintf("%.3f", mc_hgt$cv_metrics$rsq)`** (`RMSE = `r sprintf("%.2f m", mc_hgt$cv_metrics$rmse)``; `2024+` temporal holdout $R^2 = `r sprintf("%.3f", mc_hgt$temporal_metrics$rsq)`$, `RMSE = `r sprintf("%.2f m", mc_hgt$temporal_metrics$rmse)``), while keeping nested-OOF 90% prediction interval coverage right on target (`r sprintf("%.1f%%", 100 * mc_tree$cv_metrics$coverage)` and `r sprintf("%.1f%%", 100 * mc_hgt$cv_metrics$coverage)`):
 
 ```{r structural-table}
 bind_rows(
-  mc_cov$cv_metrics_by_source |> mutate(Target = "canopy_cover_pct (unharmonized)"),
-  mc_tree$cv_metrics_by_source |> mutate(Target = "cover_tree_pct (harmonized)"),
-  mc_hgt$cv_metrics_by_source |> mutate(Target = "canopy_height_m")
+  mc_cov$cv_metrics_by_source |> mutate(Target = "canopy_cover_pct (unharmonized baseline)"),
+  mc_tree$cv_metrics_by_source |> mutate(Target = "cover_tree_pct (4-season 3-engine)"),
+  mc_hgt$cv_metrics_by_source |> mutate(Target = "canopy_height_m (4-season 3-engine)")
 ) |>
   transmute(
     Target,
@@ -228,7 +235,7 @@ ggplot(cov_cmp, aes(x = source, y = bias, fill = Target)) +
 
 ## 4. Wall-to-Wall 30 m Smoke-Tile Prediction (Niwot Ridge, CO)
 
-The 9 km × 9 km smoke tile near Niwot Ridge, CO (`300 × 300 = 90,000` aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted 3-engine hurdle ensembles to produce Cloud-Optimized GeoTIFFs (`tree_presence_prob_2024.tif`, `tree_expected_ba_2024.tif`, `tree_community_2024.tif`).
+The 9 km × 9 km smoke tile near Niwot Ridge, CO (`300 × 300 = 90,000` aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted 3-engine hurdle ensembles, the 4-season structural ensembles, and the 12-class community meta-classifier to produce Cloud-Optimized GeoTIFFs (`tree_presence_prob_2024.tif`, `tree_expected_ba_2024.tif`, `tree_community_2024.tif`, `forest_structure_2024.tif`).
 
 ```{r niwot-smoke-map, fig.width=8.6, fig.height=4.4}
 pred_files <- targets::tar_read(tree_smoke_prediction_2024, store = store_path)
@@ -287,10 +294,28 @@ ggplot(ba_df, aes(x = x / 1000, y = y / 1000, fill = total_ba_m2_ha)) +
   theme(legend.position = "right")
 ```
 
+```{r niwot-structure-map, fig.width=8.6, fig.height=4.4}
+struct_r <- terra::rast(file.path(proj_root, pred_files[["structure"]]))
+cov_df <- as.data.frame(struct_r[["cover_tree_pct"]], xy = TRUE, na.rm = TRUE)
+
+ggplot(cov_df, aes(x = x / 1000, y = y / 1000, fill = cover_tree_pct)) +
+  geom_raster() +
+  coord_equal() +
+  scale_fill_viridis_c(option = "viridis", limits = c(0, 100), name = "Tree Cover\n(%)") +
+  labs(
+    title = "Predicted 30 m Tree Canopy Cover — Niwot Ridge 9×9 km Tile (2024)",
+    subtitle = "4-season 3-engine convex-stacking ensemble (EPSG:5070, 30 m USGS ARD grid)",
+    x = "Easting (km, EPSG:5070)",
+    y = "Northing (km, EPSG:5070)"
+  ) +
+  theme_vmap +
+  theme(legend.position = "right")
+```
+
 ## Key Takeaways & Next Experiments
 
-1. **4-Season Phenology + Seasonal PRISM + `2018–2021` Backfill:** Combining 4-season Landsat, seasonal PRISM, Stage 2 `sqrt` regularization + total-BA reconciliation, and the `2018–2021` incremental backfill (`5,718` total plots) lifted mean presence ROC-AUC to **`r sprintf("%.3f", tc$ensemble_summary$presence$mean_roc_auc[tc$ensemble_summary$presence$model == "convex_stack"])`**, mean PR-AUC to **`r sprintf("%.3f", tc$ensemble_summary$presence$mean_pr_auc[tc$ensemble_summary$presence$model == "convex_stack"])`**, exact-coordinate 12-class dominant accuracy to **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"])`** (overall **`r sprintf("%.1f%%", 100 * tc$dominant_metrics$accuracy)`**, macro-F1 **`r sprintf("%.3f", tc$dominant_metrics$macro_f1)`**), and dropped mean conditional BA RMSE to **`r sprintf("%.2f", tc$ensemble_summary$cond_ba$mean_rmse[tc$ensemble_summary$cond_ba$model == "convex_stack"])` m²/ha** (mean $R^2$ nearly doubled to `0.068–0.074`).
-2. **Structural baselines also strengthened:** `model_cover_tree` reached $R^2 = `r sprintf("%.3f", mc_tree$cv_metrics$rsq)`$ (`blm_aim` $R^2 = `r sprintf("%.3f", mc_tree$cv_metrics_by_source$rsq[mc_tree$cv_metrics_by_source$source == "blm_aim"])`$) and `model_canopy_height` reached $R^2 = `r sprintf("%.3f", mc_hgt$cv_metrics$rsq)`$ (`RMSE = `r sprintf("%.2f", mc_hgt$cv_metrics$rmse)` m`, `90.8%` PI coverage).
+1. **4-Season Structural Ensembles + Community Meta-Stacking:** Upgrading `cover_tree_pct` and `canopy_height_m` to 4-season 3-engine ensembles lifted exact-coordinate BLM AIM tree cover to **$R^2 = `r sprintf("%.3f", mc_tree$cv_metrics_by_source$rsq[mc_tree$cv_metrics_by_source$source == "blm_aim"])`$ (`RMSE = `r sprintf("%.1f%%", mc_tree$cv_metrics_by_source$rmse[mc_tree$cv_metrics_by_source$source == "blm_aim"])``)** and canopy height to **$R^2 = `r sprintf("%.3f", mc_hgt$cv_metrics$rsq)`$ (`RMSE = `r sprintf("%.2f m", mc_hgt$cv_metrics$rmse)``)** with ~90% interval coverage. Feeding those leak-free OOF structural predictions alongside all 11 hurdle outputs into the 3-engine 12-class community meta-classifier lifted exact-coordinate dominant-group accuracy from `64.2%` to **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"])`** (overall **`r sprintf("%.1f%%", 100 * tc$dominant_metrics$accuracy)`**; `2024+` temporal holdout **`r sprintf("%.1f%%", 100 * mm$temporal_metrics$accuracy)`**).
+2. **Public LANDFIRE Reference Database (LFRDB) Audit:** Inspecting `SW_Public_LFRDB_LF2025.accdb` across the Southern Rockies showed that `97%` of `2018+` plots (`3,515 / 3,610`) are already BLM AIM plots ingested live in `vmap`. An additional `10,619` non-AIM treed plots exist in `2000–2017` (mostly `2000–2006` NPS/USFS surveys), which predate the 2008–2015 mountain pine beetle outbreaks and recent megafires and would require historical Landsat 5/7 matching before inclusion.
 3. **Next high-leverage steps:**
-   - Replicate the same `config/*_species_groups.yml` + hurdle ensemble pipeline for **Western US shrub species groups** (leveraging exact-coordinate BLM AIM foliar cover).
-   - Add an ingestion module for public exact-coordinate forest plots (e.g., **LANDFIRE Reference Database / LFRDB**) or test `fuzzed_landsat_buffer_m = 250/500` when scaling across all 11 Western states.
+   - Test **multi-scale focal spectral buffers** (`fuzzed_landsat_buffer_m = 250/500`) to mitigate public FIA coordinate fuzzing and add **GEDI / Sentinel-1 SAR / LandTrendr disturbance trajectory** predictors to push basal area and canopy height further.
+   - Replicate the same `config/*_species_groups.yml` + hurdle + meta-stack pipeline for **Western US shrub species groups** (leveraging exact-coordinate BLM AIM foliar cover).

@@ -82,7 +82,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** On exact-coordinate plots (`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$), `vmap`'s baseline random forest is already in the same accuracy range as operational **NLCD / USFS TCC (~13% RMSE)**—without yet adding multi-season Landsat to the structural cover model.
+**Takeaway:** On exact-coordinate plots (`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$), `vmap`'s 4-season 3-engine structural ensemble now matches or slightly improves on operational **NLCD / USFS TCC (~13% RMSE)** under strict 50 km spatial block CV.
 
 ## 2. Forest Canopy Height (`m`)
 
@@ -158,7 +158,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** On exact-coordinate plots, `vmap`'s **`r sprintf("%.1f%%", 100 * aim_dom$accuracy)`** single-pixel 12-class accuracy (`r sprintf("%.3f", ens_pres$mean_roc_auc)` mean presence ROC-AUC) is right in line with **LANDFIRE EVT** field-reference agreement (~52% detailed / ~55–68% grouped)—while also capturing mixed Western stands with calibrated presence probabilities rather than forcing a single discrete label.
+**Takeaway:** On exact-coordinate plots, `vmap`'s 12-class community meta-classifier reaches **`r sprintf("%.1f%%", 100 * aim_dom$accuracy)`** single-pixel accuracy (`r sprintf("%.3f", ens_pres$mean_roc_auc)` mean presence ROC-AUC)—at the top end of **LANDFIRE EVT** grouped field-reference agreement (~52% detailed / ~55–68% grouped)—while also capturing mixed Western stands with calibrated presence probabilities rather than forcing a single discrete label.
 
 ## 4. Live Tree Basal Area (`m²/ha`)
 
@@ -189,7 +189,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** Plot-level 30 m basal area is notoriously noisy even with true FIA coordinates (Bell et al., 2015), and `vmap` faces the additional ~0.5–1.0 mi public FIA fuzzing ceiling. Achieving **`r sprintf("R² = %.3f", tc$total_ba_metrics$rsq)`** and **`r sprintf("%.2f m²/ha", tc$total_ba_metrics$rmse)` RMSE** with near-zero bias purely from public fuzzed FIA plots is a strong baseline; closing the gap toward stand-scale operational products (LEMMA/BIGMAP) mainly depends on either exact-coordinate forest plots (e.g., LFRDB/USFS CSE) or multi-scale neighborhood spectral features.
+**Takeaway:** Plot-level 30 m basal area is notoriously noisy even with true FIA coordinates (Bell et al., 2015), and `vmap` faces the additional ~0.5–1.0 mi public FIA fuzzing ceiling. Achieving **`r sprintf("R² = %.3f", tc$total_ba_metrics$rsq)`** and **`r sprintf("%.2f m²/ha", tc$total_ba_metrics$rmse)` RMSE** purely from public fuzzed FIA plots is a strong baseline; closing the gap toward stand-scale operational products (LEMMA/BIGMAP) will rely on GEDI/SAR structure predictors, multi-scale focal Landsat features, or exact-coordinate historical/modern forest inventory plots (our audit of public `SW_Public_LFRDB_LF2025` found that 97% of `2018+` Southern Rockies plots are already BLM AIM, while `10,619` non-AIM treed plots date mainly from `2000–2006`).
 
 ## References
 
