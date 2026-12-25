@@ -156,3 +156,79 @@ test_that("compute_phenology_deltas and FIA plot topo override work cleanly", {
     tolerance = 1e-6
   )
 })
+
+test_that("assemble_training_table harmonizes tree_height_m and computes all 15 ecological features", {
+  plots <- sf::st_sf(
+    plot_id = c("fia:1", "fia:2", "aim:1", "aim:2", "neon:1"),
+    source = c("fia", "fia", "blm_aim", "blm_aim", "neon"),
+    source_plot_id = c("F1", "F2", "A1", "A2", "N1"),
+    obs_year = 2023L,
+    cover_tree_pct = c(65, 0, 0, 25, 55),
+    canopy_height_m = c(18.5, NA_real_, 0.8, 4.2, 22.0),
+    total_tree_ba_m2_ha = c(28.0, 0.0, 0.0, 5.0, 30.0),
+    geometry = sf::st_sfc(
+      sf::st_point(c(-814500, 1924500)),
+      sf::st_point(c(-814400, 1924500)),
+      sf::st_point(c(-814300, 1924500)),
+      sf::st_point(c(-814200, 1924500)),
+      sf::st_point(c(-814100, 1924500)),
+      crs = "EPSG:5070"
+    )
+  )
+  covs <- tibble::tibble(
+    source = plots$source,
+    source_plot_id = plots$source_plot_id,
+    obs_year = 2023L,
+    elev_m = 3000,
+    hli = 0.7,
+    prism_ppt = 600,
+    prism_vpdmax_summer = 20,
+    prism_ppt_winter = 150,
+    prism_tmin_jan = -12,
+    prism_tmean = 4,
+    prism_ppt_winter_frac = 0.25,
+    ls_blue = 0.04,
+    ls_green = 0.06,
+    ls_red = 0.05,
+    ls_nir = 0.30,
+    ls_swir1 = 0.16,
+    ls_swir2 = 0.08,
+    ls_ndvi = 0.71,
+    ls_fall_blue = 0.05,
+    ls_fall_green = 0.07,
+    ls_fall_red = 0.08,
+    ls_fall_nir = 0.22,
+    ls_fall_swir1 = 0.20,
+    ls_fall_swir2 = 0.12,
+    s1_vh_db = -14.0,
+    s1_rvi = 0.45,
+    s2_cire = 1.6
+  )
+
+  tbl <- assemble_training_table(plots, list(covs), use_fia_plot_topo = FALSE)
+
+  # Harmonized tree_height_m: treed FIA & NEON preserved, treeless FIA/AIM = 0, treed AIM = NA
+  expect_equal(tbl$tree_height_m, c(18.5, 0.0, 0.0, NA_real_, 22.0))
+
+  # All 15 derived ecological features present and finite
+  expect_true(all(ecological_feature_names() %in% names(tbl)))
+  expect_equal(
+    tbl$elev_lat_adj_m[[1]],
+    3000 + 100 * (tbl$lat_deg[[1]] - 39.0),
+    tolerance = 1e-6
+  )
+  expect_equal(tbl$climate_aridity[[1]], 30.0, tolerance = 1e-6)
+  expect_equal(tbl$climate_hli_vpd[[1]], 14.0, tolerance = 1e-6)
+  expect_equal(tbl$climate_snow_proxy[[1]], 1800.0, tolerance = 1e-6)
+  expect_equal(tbl$climate_gdd_proxy[[1]], 3.0, tolerance = 1e-6)
+  expect_equal(
+    tbl$ls_d_tc_wet_sum_fall[[1]],
+    tbl$ls_tc_wet[[1]] - tbl$ls_fall_tc_wet[[1]],
+    tolerance = 1e-6
+  )
+  expect_equal(
+    tbl$s1_vh_x_tcw[[1]],
+    -14.0 * tbl$ls_tc_wet[[1]],
+    tolerance = 1e-6
+  )
+})

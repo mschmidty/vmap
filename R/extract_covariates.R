@@ -428,5 +428,165 @@ assemble_training_table <- function(
     }
   }
 
-  out
+  # Harmonized tree canopy height (m): eliminates BLM AIM shrub-height clash
+  # (0 m on treeless AIM/FIA, NA on treed AIM where Hgt_Woody_Avg is shrub-biased,
+  # measured 95th-pct tree canopy height on FIA & NEON).
+  if ("canopy_height_m" %in% names(out) && "source" %in% names(out)) {
+    cov_tree <- if ("cover_tree_pct" %in% names(out)) {
+      as.numeric(out$cover_tree_pct)
+    } else {
+      rep(NA_real_, nrow(out))
+    }
+    tot_ba <- if ("total_tree_ba_m2_ha" %in% names(out)) {
+      as.numeric(out$total_tree_ba_m2_ha)
+    } else {
+      rep(NA_real_, nrow(out))
+    }
+    out$tree_height_m <- dplyr::case_when(
+      out$source == "blm_aim" & !is.na(cov_tree) & cov_tree <= 0 ~ 0.0,
+      out$source == "blm_aim" ~ NA_real_,
+      out$source == "fia" &
+        is.na(out$canopy_height_m) &
+        !is.na(tot_ba) &
+        tot_ba <= 0 ~ 0.0,
+      TRUE ~ as.numeric(out$canopy_height_m)
+    )
+  }
+
+  compute_ecological_features(out)
+}
+
+#' Names of derived biogeographic, bioclimatic, Tasseled Cap, and SAR-optical features
+#'
+#' @return Character vector of feature column names computed by
+#'   [compute_ecological_features()].
+ecological_feature_names <- function() {
+  c(
+    "lat_deg",
+    "lon_deg",
+    "elev_lat_adj_m",
+    "climate_aridity",
+    "climate_hli_vpd",
+    "climate_snow_proxy",
+    "climate_gdd_proxy",
+    "ls_tc_bright",
+    "ls_tc_green",
+    "ls_tc_wet",
+    "ls_fall_tc_wet",
+    "ls_d_tc_wet_sum_fall",
+    "s1_vh_x_ndvi",
+    "s1_rvi_x_cire",
+    "s1_vh_x_tcw"
+  )
+}
+
+#' Compute biogeographic, bioclimatic, Tasseled Cap, and SAR-optical interaction features
+#'
+#' Pure deterministic feature generator applied identically during Stage B
+#' training ([assemble_training_table()]) and 30 m tiled prediction
+#' ([predict_tree_species_tile()]). Derives WGS84 coordinates (`lat_deg`,
+#' `lon_deg` from `sf` geometry or pre-attached columns), latitude-adjusted
+#' treeline elevation (`elev_lat_adj_m = elev_m + 100 * (lat_deg - 39)`),
+#' climate moisture/thermal interactions, Baig et al. (2014) Landsat OLI
+#' Tasseled Cap Brightness/Greenness/Wetness, and Sentinel-1 × optical
+#' structural interactions whenever contributing inputs exist.
+#'
+#' @param x An `sf` object or plain data frame containing base covariate columns
+#'   (and `lat_deg`/`lon_deg` if not `sf`).
+#'
+#' @return `x` with computable derived columns from [ecological_feature_names()]
+#'   appended.
+compute_ecological_features <- function(x) {
+  if (inherits(x, "sf") && nrow(x) > 0L) {
+    ll <- sf::st_coordinates(sf::st_transform(x, 4326))
+    x$lon_deg <- as.numeric(ll[, 1])
+    x$lat_deg <- as.numeric(ll[, 2])
+  }
+  nm <- names(x)
+
+  if (all(c("elev_m", "lat_deg") %in% nm)) {
+    x$elev_lat_adj_m <- as.numeric(x$elev_m) +
+      100 * (as.numeric(x$lat_deg) - 39.0)
+  }
+  if (all(c("prism_ppt", "prism_vpdmax_summer") %in% nm)) {
+    x$climate_aridity <- as.numeric(x$prism_ppt) /
+      pmax(as.numeric(x$prism_vpdmax_summer), 1.0)
+  }
+  if (all(c("hli", "prism_vpdmax_summer") %in% nm)) {
+    x$climate_hli_vpd <- as.numeric(x$hli) * as.numeric(x$prism_vpdmax_summer)
+  }
+  if (all(c("prism_ppt_winter", "prism_tmin_jan") %in% nm)) {
+    x$climate_snow_proxy <- as.numeric(x$prism_ppt_winter) *
+      pmax(-as.numeric(x$prism_tmin_jan), 0)
+  }
+  if (all(c("prism_tmean", "prism_ppt_winter_frac") %in% nm)) {
+    x$climate_gdd_proxy <- pmax(as.numeric(x$prism_tmean), 0) *
+      (1 - as.numeric(x$prism_ppt_winter_frac))
+  }
+
+  ls_sum <- c("ls_blue", "ls_green", "ls_red", "ls_nir", "ls_swir1", "ls_swir2")
+  if (all(ls_sum %in% nm)) {
+    b <- as.numeric(x$ls_blue)
+    g <- as.numeric(x$ls_green)
+    r <- as.numeric(x$ls_red)
+    n <- as.numeric(x$ls_nir)
+    s1 <- as.numeric(x$ls_swir1)
+    s2 <- as.numeric(x$ls_swir2)
+    x$ls_tc_bright <- 0.3029 *
+      b +
+      0.2786 * g +
+      0.4733 * r +
+      0.5599 * n +
+      0.5080 * s1 +
+      0.1872 * s2
+    x$ls_tc_green <- -0.2941 *
+      b -
+      0.2430 * g -
+      0.5424 * r +
+      0.7276 * n +
+      0.0713 * s1 -
+      0.1608 * s2
+    x$ls_tc_wet <- 0.1511 *
+      b +
+      0.1973 * g +
+      0.3283 * r +
+      0.3407 * n -
+      0.7117 * s1 -
+      0.4559 * s2
+  }
+
+  ls_fall <- c(
+    "ls_fall_blue",
+    "ls_fall_green",
+    "ls_fall_red",
+    "ls_fall_nir",
+    "ls_fall_swir1",
+    "ls_fall_swir2"
+  )
+  if (all(ls_fall %in% nm)) {
+    x$ls_fall_tc_wet <- 0.1511 *
+      as.numeric(x$ls_fall_blue) +
+      0.1973 * as.numeric(x$ls_fall_green) +
+      0.3283 * as.numeric(x$ls_fall_red) +
+      0.3407 * as.numeric(x$ls_fall_nir) -
+      0.7117 * as.numeric(x$ls_fall_swir1) -
+      0.4559 * as.numeric(x$ls_fall_swir2)
+  }
+
+  nm <- names(x)
+  if (all(c("ls_tc_wet", "ls_fall_tc_wet") %in% nm)) {
+    x$ls_d_tc_wet_sum_fall <- as.numeric(x$ls_tc_wet) -
+      as.numeric(x$ls_fall_tc_wet)
+  }
+  if (all(c("s1_vh_db", "ls_ndvi") %in% nm)) {
+    x$s1_vh_x_ndvi <- as.numeric(x$s1_vh_db) * as.numeric(x$ls_ndvi)
+  }
+  if (all(c("s1_rvi", "s2_cire") %in% nm)) {
+    x$s1_rvi_x_cire <- as.numeric(x$s1_rvi) * as.numeric(x$s2_cire)
+  }
+  if (all(c("s1_vh_db", "ls_tc_wet") %in% nm)) {
+    x$s1_vh_x_tcw <- as.numeric(x$s1_vh_db) * as.numeric(x$ls_tc_wet)
+  }
+
+  x
 }

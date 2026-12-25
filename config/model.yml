@@ -58,7 +58,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "+ Sentinel-1 RTC SAR & Sentinel-2 Red-Edge"
+  run_label: "+ Height Harmonization & Ecological/TCW Features"
   max_versions: 10
 
 terra:

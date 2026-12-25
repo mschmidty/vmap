@@ -2089,10 +2089,13 @@ fit_community_meta_classifier <- function(
   canopy_height_model = NULL,
   anchor_cols = c(
     "elev_m",
+    "elev_lat_adj_m",
     "prism_ppt",
     "prism_vpdmax_summer",
+    "climate_aridity",
     "ls_ndvi",
-    "ls_d_ndvi_sum_fall"
+    "ls_d_ndvi_sum_fall",
+    "ls_tc_wet"
   ),
   engines = c("ranger", "lightgbm", "xgboost"),
   prior_adjust_alpha = 0.30,

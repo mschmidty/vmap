@@ -146,7 +146,22 @@ tree_predictor_cols <- c(
   "s2_fall_cire",
   "s2_fall_ndmi_n",
   "s2_d_ndre1_sum_fall",
-  "s2_d_cire_sum_fall"
+  "s2_d_cire_sum_fall",
+  "lat_deg",
+  "lon_deg",
+  "elev_lat_adj_m",
+  "climate_aridity",
+  "climate_hli_vpd",
+  "climate_snow_proxy",
+  "climate_gdd_proxy",
+  "ls_tc_bright",
+  "ls_tc_green",
+  "ls_tc_wet",
+  "ls_fall_tc_wet",
+  "ls_d_tc_wet_sum_fall",
+  "s1_vh_x_ndvi",
+  "s1_rvi_x_cire",
+  "s1_vh_x_tcw"
 )
 
 proc_dir <- cfg$processed_dir
@@ -374,7 +389,7 @@ list(
     model_canopy_height,
     fit_structural_ensemble(
       splits_obj = tree_shared_splits,
-      target_col = "canopy_height_m",
+      target_col = "tree_height_m",
       predictor_cols = tree_predictor_cols,
       engines = unlist(model_config$tree_species$engines),
       ensemble_method = model_config$tree_species$ensemble_method,

@@ -406,7 +406,10 @@ predict_tree_species_tile <- function(
     if (!is.null(canopy_height_model)) canopy_height_model$predictor_cols,
     if (!is.null(community_meta_model)) community_meta_model$anchor_cols
   ))
-  missing_preds <- setdiff(req_preds, names(r_in))
+  derived_eco <- ecological_feature_names()
+  needs_eco <- any(req_preds %in% derived_eco)
+  raw_req_preds <- setdiff(req_preds, derived_eco)
+  missing_preds <- setdiff(raw_req_preds, names(r_in))
   if (length(missing_preds) > 0L) {
     stop(
       "Covariate raster stack is missing required predictors: ",
@@ -491,9 +494,19 @@ predict_tree_species_tile <- function(
   }
 
   total_rows <- terra::nrow(r_in)
+  total_cols <- terra::ncol(r_in)
   chunk_rows <- max(1L, min(as.integer(block_nrows), total_rows))
   row_starts <- seq(1L, total_rows, by = chunk_rows)
   row_counts <- pmin(chunk_rows, total_rows - row_starts + 1L)
+
+  # Precompute WGS84 pixel-center lon/lat vectors once per tile when derived
+  # ecological features are requested
+  tile_ll <- if (needs_eco) {
+    xy_tile <- terra::xyFromCell(r_tpl, seq_len(terra::ncell(r_tpl)))
+    terra::project(xy_tile, from = terra::crs(r_tpl), to = "EPSG:4326")
+  } else {
+    NULL
+  }
 
   terra::readStart(r_in)
   on.exit(terra::readStop(r_in), add = TRUE)
@@ -548,7 +561,7 @@ predict_tree_species_tile <- function(
     } else {
       rep(TRUE, n_cells)
     }
-    all_na <- rowSums(!is.na(blk_df[, req_preds, drop = FALSE])) == 0L
+    all_na <- rowSums(!is.na(blk_df[, raw_req_preds, drop = FALSE])) == 0L
     valid_idx <- which(in_mask & !all_na)
 
     prob_mat <- matrix(NA_real_, nrow = n_cells, ncol = k)
@@ -562,6 +575,13 @@ predict_tree_species_tile <- function(
 
     if (length(valid_idx) > 0L) {
       valid_df <- blk_df[valid_idx, , drop = FALSE]
+      if (needs_eco) {
+        cell_offset <- (row_i - 1L) * total_cols
+        valid_cells <- cell_offset + valid_idx
+        valid_df$lon_deg <- as.numeric(tile_ll[valid_cells, 1])
+        valid_df$lat_deg <- as.numeric(tile_ll[valid_cells, 2])
+        valid_df <- compute_ecological_features(valid_df)
+      }
       for (g in seq_len(k)) {
         pr_g <- predict_tree_hurdle_group_df(
           group_models[[g]],

@@ -87,7 +87,8 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     px = runif(n, -950000, -850000),
     py = runif(n, 1700000, 1900000)
   ) |>
-    sf::st_as_sf(coords = c("px", "py"), crs = "EPSG:5070")
+    sf::st_as_sf(coords = c("px", "py"), crs = "EPSG:5070") |>
+    compute_ecological_features()
 
   sp <- make_spatial_temporal_splits(
     pts,
@@ -98,7 +99,7 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     seed = 7L
   )
 
-  preds <- c("elev_m", "ls_ndvi")
+  preds <- c("elev_m", "ls_ndvi", "lat_deg", "elev_lat_adj_m")
   m_spruce <- fit_tree_hurdle_group(
     sp,
     group_id = "engelmann_spruce",
