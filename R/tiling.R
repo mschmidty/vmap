@@ -452,6 +452,10 @@ run_regional_prediction <- function(
         cover_tree_model = model_bundle$cover_tree_model,
         canopy_height_model = model_bundle$canopy_height_model,
         community_meta_model = model_bundle$community_meta_model,
+        forest_mask_model = model_bundle$forest_mask_model,
+        smooth_forest_probs = isTRUE(
+          model_bundle$model_config$tree_species$smooth_forest_probs %||% TRUE
+        ),
         aoi_mask = aoi_sf,
         compute_species_intervals = compute_species_intervals,
         num_threads = num_threads,

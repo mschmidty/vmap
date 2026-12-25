@@ -50,6 +50,7 @@ register_model_run <- function(
   cover_tree_model,
   canopy_height_model,
   community_meta_model = NULL,
+  forest_mask_model = NULL,
   community_eval,
   model_config,
   data_files = character(),
@@ -223,6 +224,7 @@ register_model_run <- function(
     cover_tree_model = strip_preds(cover_tree_model),
     canopy_height_model = strip_preds(canopy_height_model),
     community_meta_model = strip_preds(community_meta_model),
+    forest_mask_model = strip_preds(forest_mask_model),
     community_summary = list(
       dominant_method = community_eval$dominant_method,
       dominant_metrics = community_eval$dominant_metrics,

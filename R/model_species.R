@@ -211,7 +211,8 @@ fit_base_engine <- function(
   engine = c("ranger", "lightgbm", "xgboost"),
   num_trees = 300L,
   seed = 2026L,
-  num_threads = 4L
+  num_threads = 4L,
+  case_weights = NULL
 ) {
   task <- match.arg(task)
   engine <- match.arg(engine)
@@ -224,6 +225,7 @@ fit_base_engine <- function(
         x = x_df,
         y = factor(as.integer(y), levels = c(0L, 1L)),
         probability = TRUE,
+        case.weights = case_weights,
         num.trees = as.integer(num_trees),
         importance = "permutation",
         num.threads = as.integer(num_threads),
@@ -234,6 +236,7 @@ fit_base_engine <- function(
         x = x_df,
         y = as.numeric(y),
         quantreg = TRUE,
+        case.weights = case_weights,
         num.trees = as.integer(num_trees),
         min.node.size = 12L,
         importance = "permutation",
@@ -255,7 +258,11 @@ fit_base_engine <- function(
   nrounds <- min(as.integer(num_trees), if (is_reg) 150L else 250L)
 
   if (identical(engine, "lightgbm")) {
-    dtrain <- lightgbm::lgb.Dataset(data = x_mat, label = as.numeric(y))
+    dtrain <- lightgbm::lgb.Dataset(
+      data = x_mat,
+      label = as.numeric(y),
+      weight = case_weights
+    )
     min_leaf <- if (is_reg) {
       max(5L, min(20L, as.integer(floor(n_obs * 0.08))))
     } else {
@@ -295,7 +302,15 @@ fit_base_engine <- function(
   }
 
   # xgboost 3.x
-  dtrain <- xgboost::xgb.DMatrix(data = x_mat, label = as.numeric(y))
+  dtrain <- if (!is.null(case_weights)) {
+    xgboost::xgb.DMatrix(
+      data = x_mat,
+      label = as.numeric(y),
+      weight = as.numeric(case_weights)
+    )
+  } else {
+    xgboost::xgb.DMatrix(data = x_mat, label = as.numeric(y))
+  }
   params <- list(
     objective = if (identical(task, "binary")) {
       "binary:logistic"
@@ -1536,6 +1551,7 @@ fit_structural_ensemble <- function(
   ensemble_method = c("convex_stack", "equal_blend"),
   lower_bound = 0,
   upper_bound = NULL,
+  exact_weight = 1.0,
   num_trees = 300L,
   seed = 2026L,
   num_threads = 4L
@@ -1547,6 +1563,14 @@ fit_structural_ensemble <- function(
     several.ok = TRUE
   ))
   avail_preds <- intersect(predictor_cols, names(splits_obj$train))
+
+  make_weights <- function(df) {
+    if (isTRUE(exact_weight != 1.0) && "coord_precision" %in% names(df)) {
+      ifelse(df$coord_precision == "exact", as.numeric(exact_weight), 1.0)
+    } else {
+      NULL
+    }
+  }
 
   clamp_vals <- function(x) {
     if (!is.null(lower_bound)) {
@@ -1582,6 +1606,7 @@ fit_structural_ensemble <- function(
     xtr <- recipes::bake(rec, new_data = NULL)
     xte <- recipes::bake(rec, new_data = te[, avail_preds, drop = FALSE])
     y_tr <- as.numeric(tr[[target_col]])
+    w_tr <- make_weights(tr)
 
     preds_i <- list()
     q_lo <- rep(NA_real_, nrow(te))
@@ -1595,7 +1620,8 @@ fit_structural_ensemble <- function(
         engine = eng,
         num_trees = num_trees,
         seed = seed + i * 10L,
-        num_threads = num_threads
+        num_threads = num_threads,
+        case_weights = w_tr
       )
       preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_i, xte)
       if (identical(eng, "ranger")) {
@@ -1762,6 +1788,7 @@ fit_structural_ensemble <- function(
     recipes::prep(training = tr_full[, avail_preds, drop = FALSE])
   x_full <- recipes::bake(rec_full, new_data = NULL)
   y_full <- as.numeric(tr_full[[target_col]])
+  w_full <- make_weights(tr_full)
 
   final_fits <- purrr::map(engines, function(eng) {
     fit_base_engine(
@@ -1771,7 +1798,8 @@ fit_structural_ensemble <- function(
       engine = eng,
       num_trees = num_trees,
       seed = seed,
-      num_threads = num_threads
+      num_threads = num_threads,
+      case_weights = w_full
     )
   })
   names(final_fits) <- engines
@@ -1898,6 +1926,241 @@ predict_structural_ensemble_df <- function(
     .pred_upper = p_hi,
     .pred_width = p_w
   )
+}
+
+#' Fit a sharp 30 m binary Forest vs. Non-Forest mask ensemble
+#'
+#' Trains a 3-engine (`ranger`, `lightgbm`, `xgboost`) convex-stacking binary
+#' classifier strictly on 30 m sharp predictors (excluding coarse 500 m focal /
+#' GEDI layers) with optional exact-coordinate sample weighting so wall-to-wall
+#' forest/non-forest edges remain crisp at 30 m without coarse-scale bleed.
+#'
+#' @param splits_obj Shared spatial/temporal splits from
+#'   [make_spatial_temporal_splits()].
+#' @param predictor_cols Character vector of sharp 30 m predictor names.
+#' @param engines Character vector of binary base learners.
+#' @param exact_weight Numeric sample weight multiplier for
+#'   `coord_precision == "exact"` plots (`3.0` default).
+#' @param num_trees Integer trees / boosting rounds. Defaults to `300L`.
+#' @param seed Integer random seed. Defaults to `2026L`.
+#' @param num_threads Integer CPU threads. Defaults to `4L`.
+#'
+#' @return Portable list with `predictor_cols`, `engines`, `weights`,
+#'   `prob_threshold`, `cv_metrics`, `cv_metrics_by_precision`,
+#'   `temporal_metrics`, `final_recipe`, and `final_fits`.
+fit_forest_mask_ensemble <- function(
+  splits_obj,
+  predictor_cols,
+  engines = c("ranger", "lightgbm", "xgboost"),
+  exact_weight = 3.0,
+  num_trees = 300L,
+  seed = 2026L,
+  num_threads = 4L
+) {
+  engines <- unique(match.arg(
+    engines,
+    choices = c("ranger", "lightgbm", "xgboost"),
+    several.ok = TRUE
+  ))
+  avail_preds <- intersect(predictor_cols, names(splits_obj$train))
+
+  make_weights <- function(df) {
+    if (isTRUE(exact_weight != 1.0) && "coord_precision" %in% names(df)) {
+      ifelse(df$coord_precision == "exact", as.numeric(exact_weight), 1.0)
+    } else {
+      NULL
+    }
+  }
+
+  id_cols <- intersect(
+    c("plot_id", "source", "source_plot_id", "obs_year", "coord_precision"),
+    names(splits_obj$train)
+  )
+
+  fold_dfs <- purrr::imap(splits_obj$resamples$splits, function(sp, i) {
+    tr <- rsample::analysis(sp)
+    te <- rsample::assessment(sp)
+    tr <- tr[!is.na(tr$dominant_tree_group), , drop = FALSE]
+    te <- te[!is.na(te$dominant_tree_group), , drop = FALSE]
+    y_tr <- as.integer(tr$dominant_tree_group != "non_forest")
+    y_te <- as.integer(te$dominant_tree_group != "non_forest")
+    w_tr <- make_weights(tr)
+
+    rec <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
+      recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+      recipes::step_zv(recipes::all_predictors()) |>
+      recipes::prep(training = tr[, avail_preds, drop = FALSE])
+    xtr <- recipes::bake(rec, new_data = NULL)
+    xte <- recipes::bake(rec, new_data = te[, avail_preds, drop = FALSE])
+
+    preds_i <- list()
+    for (eng in engines) {
+      fit_i <- fit_base_engine(
+        x_df = xtr,
+        y = y_tr,
+        task = "binary",
+        engine = eng,
+        num_trees = num_trees,
+        seed = seed + i * 10L,
+        num_threads = num_threads,
+        case_weights = w_tr
+      )
+      preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_i, xte)
+    }
+
+    dplyr::bind_cols(
+      tibble::tibble(fold = splits_obj$resamples$id[[i]], is_forest = y_te),
+      te[, id_cols, drop = FALSE],
+      tibble::as_tibble(preds_i)
+    )
+  })
+
+  cv_df <- dplyr::bind_rows(fold_dfs)
+  p_cols <- paste0("pred_", engines)
+  cv_df$.pred_prob <- NA_real_
+
+  for (f in unique(cv_df$fold)) {
+    in_f <- cv_df$fold == f
+    w_f <- fit_convex_ensemble_weights(
+      cv_df[!in_f, p_cols, drop = FALSE],
+      cv_df$is_forest[!in_f],
+      task = "binary"
+    )
+    cv_df$.pred_prob[in_f] <- pmin(
+      pmax(as.numeric(as.matrix(cv_df[in_f, p_cols, drop = FALSE]) %*% w_f), 0),
+      1
+    )
+  }
+
+  weights <- stats::setNames(
+    as.numeric(fit_convex_ensemble_weights(
+      cv_df[, p_cols, drop = FALSE],
+      cv_df$is_forest,
+      task = "binary"
+    )),
+    engines
+  )
+
+  # Choose threshold maximizing exact-coordinate TSS (or overall TSS if no exact plots)
+  th_df <- if (
+    "coord_precision" %in% names(cv_df) && any(cv_df$coord_precision == "exact")
+  ) {
+    cv_df[cv_df$coord_precision == "exact", , drop = FALSE]
+  } else {
+    cv_df
+  }
+  th_eval <- evaluate_presence_predictions(th_df, "is_forest", ".pred_prob")
+  prob_threshold <- if (is.finite(th_eval$threshold[[1]])) {
+    as.numeric(th_eval$threshold[[1]])
+  } else {
+    0.5
+  }
+
+  cv_metrics <- evaluate_presence_predictions(
+    cv_df,
+    "is_forest",
+    ".pred_prob",
+    threshold = prob_threshold
+  )
+  cv_by_prec <- if ("coord_precision" %in% names(cv_df)) {
+    evaluate_presence_predictions(
+      cv_df,
+      "is_forest",
+      ".pred_prob",
+      threshold = prob_threshold,
+      group_cols = "coord_precision"
+    )
+  } else {
+    NULL
+  }
+
+  train_df <- sf::st_drop_geometry(splits_obj$train)
+  tr_full <- train_df[!is.na(train_df$dominant_tree_group), , drop = FALSE]
+  y_full <- as.integer(tr_full$dominant_tree_group != "non_forest")
+  w_full <- make_weights(tr_full)
+
+  rec_full <- recipes::recipe(
+    ~.,
+    data = tr_full[, avail_preds, drop = FALSE]
+  ) |>
+    recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+    recipes::step_zv(recipes::all_predictors()) |>
+    recipes::prep(training = tr_full[, avail_preds, drop = FALSE])
+  x_full <- recipes::bake(rec_full, new_data = NULL)
+
+  final_fits <- purrr::map(engines, function(eng) {
+    fit_base_engine(
+      x_df = x_full,
+      y = y_full,
+      task = "binary",
+      engine = eng,
+      num_trees = num_trees,
+      seed = seed,
+      num_threads = num_threads,
+      case_weights = w_full
+    )
+  })
+  names(final_fits) <- engines
+
+  out <- list(
+    predictor_cols = avail_preds,
+    engines = engines,
+    exact_weight = exact_weight,
+    weights = weights,
+    prob_threshold = prob_threshold,
+    cv_metrics = cv_metrics,
+    cv_metrics_by_precision = cv_by_prec,
+    cv_predictions = cv_df,
+    temporal_metrics = NULL,
+    final_recipe = rec_full,
+    final_fits = final_fits
+  )
+
+  test_df <- sf::st_drop_geometry(splits_obj$temporal_test)
+  t_eval <- test_df[!is.na(test_df$dominant_tree_group), , drop = FALSE]
+  if (nrow(t_eval) > 0L) {
+    t_eval$is_forest <- as.integer(t_eval$dominant_tree_group != "non_forest")
+    t_eval$.pred_prob <- predict_forest_mask_df(out, t_eval)
+    out$temporal_metrics <- evaluate_presence_predictions(
+      t_eval,
+      "is_forest",
+      ".pred_prob",
+      threshold = prob_threshold
+    )
+  }
+
+  out
+}
+
+#' Predict sharp 30 m forest probability from a fitted forest mask ensemble
+#'
+#' @param mask_model Fitted list from [fit_forest_mask_ensemble()].
+#' @param new_df Data frame containing `mask_model$predictor_cols`.
+#' @param hydrated Optional pre-hydrated list of base engine fits.
+#' @param num_threads Optional integer CPU threads for prediction.
+#'
+#' @return Numeric vector of forest probabilities in `[0, 1]`.
+predict_forest_mask_df <- function(
+  mask_model,
+  new_df,
+  hydrated = NULL,
+  num_threads = NULL
+) {
+  x_new <- fast_bake_recipe(
+    mask_model$final_recipe,
+    new_df[, mask_model$predictor_cols, drop = FALSE]
+  )
+  fits <- if (!is.null(hydrated)) hydrated else mask_model$final_fits
+  w <- mask_model$weights
+  p_ens <- numeric(nrow(x_new))
+  for (eng in names(w)) {
+    if (w[[eng]] > 0) {
+      p_ens <- p_ens +
+        w[[eng]] *
+          predict_base_engine(fits[[eng]], x_new, num_threads = num_threads)
+    }
+  }
+  pmin(pmax(p_ens, 0), 1)
 }
 
 #' Fit, hydrate, and predict portable multiclass base learners (`ranger`, `lightgbm`, `xgboost`)

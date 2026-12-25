@@ -152,6 +152,16 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     engines = c("ranger", "lightgbm", "xgboost"),
     lower_bound = 0,
     upper_bound = 100,
+    exact_weight = 3.0,
+    num_trees = 40L,
+    seed = 7L,
+    num_threads = 2L
+  )
+  m_fmask <- fit_forest_mask_ensemble(
+    sp,
+    predictor_cols = c("elev_m", "ls_ndvi"),
+    engines = c("ranger", "lightgbm", "xgboost"),
+    exact_weight = 3.0,
     num_trees = 40L,
     seed = 7L,
     num_threads = 2L
@@ -190,7 +200,9 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     total_ba_model = m_tot,
     cover_tree_model = m_cov,
     canopy_height_model = m_hgt,
-    community_meta_model = m_meta
+    community_meta_model = m_meta,
+    forest_mask_model = m_fmask,
+    smooth_forest_probs = TRUE
   )
 
   expect_true(all(file.exists(out_files)))
@@ -227,9 +239,13 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
   ba_sum <- rowSums(terra::values(r_ba))
   tot_ba <- as.numeric(terra::values(r_comm[["total_ba_m2_ha"]]))
   expect_equal(ba_sum, tot_ba, tolerance = 1e-4)
-  expect_equal(lu$dominant_group_id, c(0L, 1L, 2L))
+  expect_equal(lu$dominant_group_id, c(0L, 1L, 4L))
   expect_equal(
     lu$group_id,
-    c("non_forest", "engelmann_spruce", "ponderosa_jeffrey_pine")
+    c("non_forest", "ponderosa_jeffrey_pine", "engelmann_spruce")
   )
+  expect_true(file.exists(out_files[["community_qml"]]))
+  qml_txt <- paste(readLines(out_files[["community_qml"]]), collapse = "\n")
+  expect_true(grepl('value="4"', qml_txt, fixed = TRUE))
+  expect_true(grepl("Engelmann / blue spruce", qml_txt, fixed = TRUE))
 })

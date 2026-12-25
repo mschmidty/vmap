@@ -402,6 +402,23 @@ list(
       ensemble_method = model_config$tree_species$ensemble_method,
       lower_bound = 0,
       upper_bound = 100,
+      exact_weight = as.numeric(
+        model_config$tree_species$cover_exact_weight %||% 1.0
+      ),
+      num_trees = as.integer(model_config$tree_species$num_trees),
+      seed = model_config$seed,
+      num_threads = 8L
+    )
+  ),
+  tar_target(
+    model_forest_mask,
+    fit_forest_mask_ensemble(
+      splits_obj = tree_shared_splits,
+      predictor_cols = tree_sharp_predictor_cols,
+      engines = unlist(model_config$tree_species$engines),
+      exact_weight = as.numeric(
+        model_config$tree_species$forest_mask_exact_weight %||% 3.0
+      ),
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,
       num_threads = 8L
@@ -546,7 +563,11 @@ list(
           tree_community_meta_model
         } else {
           NULL
-        }
+        },
+        forest_mask_model = model_forest_mask,
+        smooth_forest_probs = isTRUE(
+          model_config$tree_species$smooth_forest_probs %||% TRUE
+        )
       )
     }
   ),
@@ -570,6 +591,7 @@ list(
         } else {
           NULL
         },
+        forest_mask_model = model_forest_mask,
         community_eval = tree_community_eval,
         model_config = model_config,
         data_files = c(

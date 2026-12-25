@@ -14,9 +14,15 @@ load_tree_species_groups <- function(path = "config/tree_species_groups.yml") {
     stop("No `groups` entries found in ", path, call. = FALSE)
   }
 
-  purrr::map(cfg$groups, function(g) {
+  purrr::imap(cfg$groups, function(g, idx) {
     tibble::tibble(
       group_id = as.character(g$id),
+      canonical_id = if (!is.null(g$code)) {
+        as.integer(g$code)
+      } else {
+        as.integer(idx)
+      },
+      color = if (!is.null(g$color)) as.character(g$color) else "#6b7280",
       group_label = as.character(g$label),
       functional_class = as.character(g$functional_class),
       is_rollup = isTRUE(g$rollup),

@@ -373,6 +373,58 @@ build_covariate_stack_tile <- function(
   paths
 }
 
+#' Write a QGIS 3 Paletted/Unique Values `.qml` style file for `tree_community`
+#'
+#' Generates a sidecar `.qml` symbology file from a `tree_group_lookup.csv`
+#' data frame (`dominant_group_id`, `group_label`, optional `color`) so QGIS
+#' automatically renders Band 1 (`dominant_group_id`) with canonical species
+#' labels and colors on open.
+#'
+#' @param lookup_df Data frame with `dominant_group_id`, `group_label`, and
+#'   optional `color` hex column.
+#' @param qml_path Character destination `.qml` path.
+#'
+#' @return Character `qml_path`.
+write_community_qml <- function(lookup_df, qml_path) {
+  dir.create(dirname(qml_path), recursive = TRUE, showWarnings = FALSE)
+  xml_esc <- function(x) {
+    x <- gsub("&", "&amp;", as.character(x), fixed = TRUE)
+    x <- gsub("<", "&lt;", x, fixed = TRUE)
+    x <- gsub(">", "&gt;", x, fixed = TRUE)
+    gsub("\"", "&quot;", x, fixed = TRUE)
+  }
+  cols <- if ("color" %in% names(lookup_df)) {
+    ifelse(
+      is.na(lookup_df$color) | !nzchar(lookup_df$color),
+      "#6b7280",
+      as.character(lookup_df$color)
+    )
+  } else {
+    ifelse(lookup_df$dominant_group_id == 0L, "#e5e7eb", "#2d6a4f")
+  }
+  entries <- sprintf(
+    '        <paletteEntry value="%d" color="%s" alpha="255" label="%d: %s"/>',
+    as.integer(lookup_df$dominant_group_id),
+    cols,
+    as.integer(lookup_df$dominant_group_id),
+    xml_esc(lookup_df$group_label)
+  )
+  lines <- c(
+    "<!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'>",
+    '<qgis version="3.34.0" styleCategories="Symbology">',
+    "  <pipe>",
+    '    <rasterrenderer type="paletted" band="1" opacity="1" alphaBand="-1" nodataColor="">',
+    "      <colorPalette>",
+    entries,
+    "      </colorPalette>",
+    "    </rasterrenderer>",
+    "  </pipe>",
+    "</qgis>"
+  )
+  writeLines(lines, qml_path)
+  qml_path
+}
+
 #' Predict tree species-group presence, basal area, dominant group, and uncertainty COGs
 #'
 #' Streams a multi-band `EPSG:5070` 30 m covariate stack block-by-block through
@@ -416,6 +468,9 @@ predict_tree_species_tile <- function(
   cover_tree_model = NULL,
   canopy_height_model = NULL,
   community_meta_model = NULL,
+  forest_mask_model = NULL,
+  smooth_forest_probs = TRUE,
+  water_barren_gate = TRUE,
   aoi_mask = NULL,
   compute_species_intervals = TRUE,
   num_threads = NULL,
@@ -438,6 +493,7 @@ predict_tree_species_tile <- function(
     if (!is.null(total_ba_model)) total_ba_model$predictor_cols,
     if (!is.null(cover_tree_model)) cover_tree_model$predictor_cols,
     if (!is.null(canopy_height_model)) canopy_height_model$predictor_cols,
+    if (!is.null(forest_mask_model)) forest_mask_model$predictor_cols,
     if (!is.null(community_meta_model)) community_meta_model$anchor_cols
   ))
   derived_eco <- ecological_feature_names()
@@ -475,6 +531,9 @@ predict_tree_species_tile <- function(
     )
   }
 
+  # Ensure S3 predict methods (e.g. ranger) are registered in standalone scripts
+  invisible(loadNamespace("ranger"))
+
   # Hydrate all C++ boosters (lightgbm/xgboost) once per tile
   hydrated_list <- purrr::map(group_models, function(gm) {
     list(
@@ -502,6 +561,11 @@ predict_tree_species_tile <- function(
   } else {
     NULL
   }
+  hydrated_fmask <- if (!is.null(forest_mask_model)) {
+    purrr::map(forest_mask_model$final_fits, hydrate_base_engine)
+  } else {
+    NULL
+  }
 
   r_tpl <- terra::rast(r_in[[1]])
   tmp_dir <- tempfile("vmap_pred_blk_")
@@ -511,8 +575,13 @@ predict_tree_species_tile <- function(
   tmp_prob <- file.path(tmp_dir, "prob.tif")
   tmp_ba <- file.path(tmp_dir, "ba.tif")
   tmp_comm <- file.path(tmp_dir, "comm.tif")
+  tmp_sp_prob <- file.path(tmp_dir, "sp_prob.tif")
+  tmp_fmask <- file.path(tmp_dir, "fmask.tif")
   write_struct <- !is.null(cover_tree_model) || !is.null(canopy_height_model)
   tmp_struct <- file.path(tmp_dir, "struct.tif")
+  do_smooth <- isTRUE(smooth_forest_probs) &&
+    terra::nrow(r_tpl) >= 3L &&
+    terra::ncol(r_tpl) >= 3L
 
   r_prob <- terra::rast(r_tpl, nlyrs = k)
   names(r_prob) <- group_ids
@@ -525,6 +594,12 @@ predict_tree_species_tile <- function(
     "total_ba_m2_ha",
     "ba_uncertainty_width_m2_ha"
   )
+  if (do_smooth) {
+    r_sp_prob <- terra::rast(r_tpl, nlyrs = k)
+    names(r_sp_prob) <- group_ids
+    r_fmask <- terra::rast(r_tpl, nlyrs = 1L)
+    names(r_fmask) <- "is_forest"
+  }
 
   struct_names <- c(
     if (!is.null(cover_tree_model)) {
@@ -598,8 +673,49 @@ predict_tree_species_tile <- function(
       datatype = "FLT4S"
     )
   }
+  if (do_smooth) {
+    terra::writeStart(
+      r_sp_prob,
+      filename = tmp_sp_prob,
+      overwrite = TRUE,
+      datatype = "FLT4S"
+    )
+    terra::writeStart(
+      r_fmask,
+      filename = tmp_fmask,
+      overwrite = TRUE,
+      datatype = "FLT4S"
+    )
+  }
 
-  id_map <- stats::setNames(c(0L, seq_len(k)), c("non_forest", group_ids))
+  # Fixed canonical integer IDs from group_defs (0 = non_forest)
+  canon_ids <- if ("canonical_id" %in% names(group_defs)) {
+    vapply(
+      group_ids,
+      function(g) {
+        idx <- match(g, group_defs$group_id)
+        if (is.na(idx)) {
+          NA_integer_
+        } else {
+          as.integer(group_defs$canonical_id[[idx]])
+        }
+      },
+      integer(1)
+    )
+  } else {
+    seq_len(k)
+  }
+  if (any(is.na(canon_ids))) {
+    canon_ids <- seq_len(k)
+  }
+  id_map <- stats::setNames(c(0L, canon_ids), c("non_forest", group_ids))
+  has_wb_bands <- isTRUE(water_barren_gate) &&
+    all(c("ls_ndvi", "ls_green", "ls_swir1") %in% names(r_in))
+  fmask_thresh <- if (!is.null(forest_mask_model)) {
+    as.numeric(forest_mask_model$prob_threshold %||% 0.5)
+  } else {
+    0.5
+  }
 
   for (i in seq_along(row_starts)) {
     row_i <- row_starts[[i]]
@@ -654,6 +770,13 @@ predict_tree_species_tile <- function(
     }
 
     comm_mat <- matrix(NA_real_, nrow = n_cells, ncol = 4L)
+    sp_prob_mat <- if (do_smooth) {
+      matrix(NA_real_, nrow = n_cells, ncol = k)
+    } else {
+      NULL
+    }
+    fmask_vec <- if (do_smooth) rep(NA_real_, n_cells) else NULL
+
     if (length(valid_idx) > 0L) {
       p_sub <- prob_mat[valid_idx, , drop = FALSE]
       b_sub <- ba_mat[valid_idx, , drop = FALSE]
@@ -682,17 +805,28 @@ predict_tree_species_tile <- function(
       } else {
         NULL
       }
-      if (write_struct) {
-        s_col <- 1L
-        if (!is.null(cov_pred)) {
-          struct_mat[valid_idx, s_col] <- cov_pred$.pred
-          struct_mat[valid_idx, s_col + 1L] <- cov_pred$.pred_width
-          s_col <- s_col + 2L
-        }
-        if (!is.null(hgt_pred)) {
-          struct_mat[valid_idx, s_col] <- hgt_pred$.pred
-          struct_mat[valid_idx, s_col + 1L] <- hgt_pred$.pred_width
-        }
+
+      # Sharp 30 m physical water / bare-rock / snow gate
+      is_wb <- if (has_wb_bands) {
+        nd_v <- as.numeric(valid_df$ls_ndvi)
+        gr_v <- as.numeric(valid_df$ls_green)
+        sw_v <- as.numeric(valid_df$ls_swir1)
+        mndwi <- (gr_v - sw_v) / pmax(gr_v + sw_v, 1e-6)
+        (!is.na(nd_v) & nd_v < 0.14) | (!is.na(mndwi) & mndwi > 0.05)
+      } else {
+        rep(FALSE, length(valid_idx))
+      }
+
+      p_forest <- if (!is.null(forest_mask_model)) {
+        pf <- predict_forest_mask_df(
+          forest_mask_model,
+          valid_df,
+          hydrated = hydrated_fmask,
+          num_threads = num_threads
+        )
+        ifelse(is_wb, 0.0, pf)
+      } else {
+        NULL
       }
 
       tot_ba_direct <- if (!is.null(total_ba_model)) {
@@ -706,6 +840,7 @@ predict_tree_species_tile <- function(
         NULL
       }
 
+      sp_p_sub <- p_sub
       if (!is.null(community_meta_model)) {
         meta_blk <- tibble::tibble(
           meta_max_prob = max_p,
@@ -735,26 +870,85 @@ predict_tree_species_tile <- function(
         )
         dom_id <- unname(id_map[m_pr$pred_dominant_group])
         dom_prob <- m_pr$pred_dominant_prob
+        if (all(group_ids %in% colnames(m_pr$prob_matrix))) {
+          sp_p_sub <- m_pr$prob_matrix[, group_ids, drop = FALSE]
+        }
       } else {
         top_idx <- max.col(b_sub, ties.method = "first")
-        dom_id <- ifelse(max_p < non_forest_prob_thresh, 0, top_idx)
+        dom_id <- ifelse(max_p < non_forest_prob_thresh, 0L, canon_ids[top_idx])
         dom_prob <- ifelse(
-          dom_id == 0,
+          dom_id == 0L,
           1 - max_p,
           p_sub[cbind(seq_along(valid_idx), top_idx)]
         )
       }
 
+      # Apply sharp 30 m forest/non-forest + water/barren gate
+      if (!is.null(p_forest)) {
+        is_for <- !is_wb & (p_forest >= fmask_thresh)
+        # Re-assign forest pixels that meta-model called non_forest to top forest species
+        flip_to_for <- is_for & (dom_id == 0L)
+        if (any(flip_to_for)) {
+          scores_f <- sp_p_sub[flip_to_for, , drop = FALSE]
+          if (
+            !is.null(community_meta_model) &&
+              isTRUE(community_meta_model$prior_adjust_alpha > 0) &&
+              all(group_ids %in% names(community_meta_model$class_priors))
+          ) {
+            pr_v <- community_meta_model$class_priors[
+              group_ids
+            ]^community_meta_model$prior_adjust_alpha
+            scores_f <- sweep(scores_f, 2L, pr_v, "/")
+          }
+          ti <- max.col(scores_f, ties.method = "first")
+          dom_id[flip_to_for] <- canon_ids[ti]
+          dom_prob[flip_to_for] <- sp_p_sub[flip_to_for, , drop = FALSE][cbind(
+            seq_len(sum(flip_to_for)),
+            ti
+          )]
+        }
+        dom_id[!is_for] <- 0L
+        dom_prob[!is_for] <- 1 - p_forest[!is_for]
+      } else {
+        is_for <- !is_wb & (dom_id != 0L)
+        dom_id[!is_for] <- 0L
+        dom_prob[is_wb] <- 1.0
+      }
+
+      if (write_struct) {
+        s_col <- 1L
+        if (!is.null(cov_pred)) {
+          cov_v <- ifelse(is_wb, 0.0, cov_pred$.pred)
+          struct_mat[valid_idx, s_col] <- cov_v
+          struct_mat[valid_idx, s_col + 1L] <- ifelse(
+            is_wb,
+            0.0,
+            cov_pred$.pred_width
+          )
+          s_col <- s_col + 2L
+        }
+        if (!is.null(hgt_pred)) {
+          hgt_v <- ifelse(!is_for, 0.0, hgt_pred$.pred)
+          struct_mat[valid_idx, s_col] <- hgt_v
+          struct_mat[valid_idx, s_col + 1L] <- ifelse(
+            is_wb,
+            0.0,
+            hgt_pred$.pred_width
+          )
+        }
+      }
+
       if (!is.null(tot_ba_direct)) {
-        tot_ba_final <- ifelse(dom_id == 0, 0, tot_ba_direct)
+        tot_ba_final <- ifelse(!is_for, 0, tot_ba_direct)
         scale_vec <- ifelse(
-          dom_id == 0 | tot_ba_sum <= 0,
+          !is_for | tot_ba_sum <= 0,
           0,
           tot_ba_final / tot_ba_sum
         )
         ba_mat[valid_idx, ] <- b_sub * scale_vec
       } else {
-        tot_ba_final <- ifelse(dom_id == 0, 0, tot_ba_sum)
+        tot_ba_final <- ifelse(!is_for, 0, tot_ba_sum)
+        ba_mat[valid_idx, ] <- ifelse(is_for, b_sub, 0)
       }
       mean_w <- if (isTRUE(compute_species_intervals)) {
         rowMeans(w_sub)
@@ -766,6 +960,13 @@ predict_tree_species_tile <- function(
       comm_mat[valid_idx, 2L] <- dom_prob
       comm_mat[valid_idx, 3L] <- tot_ba_final
       comm_mat[valid_idx, 4L] <- mean_w
+
+      if (do_smooth) {
+        fmask_vec[valid_idx] <- as.numeric(is_for)
+        sp_masked <- sp_p_sub
+        sp_masked[!is_for, ] <- NA_real_
+        sp_prob_mat[valid_idx, ] <- sp_masked
+      }
     }
 
     terra::writeValues(r_prob, prob_mat, start = row_i, nrows = nrows_i)
@@ -773,6 +974,10 @@ predict_tree_species_tile <- function(
     terra::writeValues(r_comm, comm_mat, start = row_i, nrows = nrows_i)
     if (write_struct) {
       terra::writeValues(r_struct, struct_mat, start = row_i, nrows = nrows_i)
+    }
+    if (do_smooth) {
+      terra::writeValues(r_sp_prob, sp_prob_mat, start = row_i, nrows = nrows_i)
+      terra::writeValues(r_fmask, fmask_vec, start = row_i, nrows = nrows_i)
     }
   }
 
@@ -782,10 +987,66 @@ predict_tree_species_tile <- function(
   if (write_struct) {
     terra::writeStop(r_struct)
   }
+  if (do_smooth) {
+    terra::writeStop(r_sp_prob)
+    terra::writeStop(r_fmask)
+
+    # 3x3 Gaussian probability smoothing strictly inside the sharp 30 m forest mask
+    r_fm <- terra::rast(tmp_fmask)
+    r_sp <- terra::rast(tmp_sp_prob)
+    r_cm <- terra::rast(tmp_comm)
+    w_g <- matrix(c(1, 2, 1, 2, 4, 2, 1, 2, 1), nrow = 3L, ncol = 3L)
+    r_is_for <- terra::ifel(r_fm == 1, 1, NA)
+    w_denom <- terra::focal(r_is_for, w = w_g, fun = "sum", na.rm = TRUE)
+
+    sm_layers <- lapply(seq_len(k), function(g) {
+      sm <- terra::focal(r_sp[[g]], w = w_g, fun = "sum", na.rm = TRUE) /
+        w_denom
+      terra::ifel(r_fm == 1, sm, NA)
+    })
+    r_sm <- terra::rast(sm_layers)
+    sm_mat <- terra::values(r_sm, mat = TRUE)
+    fm_vals <- terra::values(r_fm, mat = FALSE)
+    for_px <- which(!is.na(fm_vals) & fm_vals == 1)
+
+    if (length(for_px) > 0L) {
+      p_for_m <- sm_mat[for_px, , drop = FALSE]
+      scores_m <- p_for_m
+      if (
+        !is.null(community_meta_model) &&
+          isTRUE(community_meta_model$prior_adjust_alpha > 0) &&
+          all(group_ids %in% names(community_meta_model$class_priors))
+      ) {
+        pr_v <- community_meta_model$class_priors[
+          group_ids
+        ]^community_meta_model$prior_adjust_alpha
+        scores_m <- sweep(scores_m, 2L, pr_v, "/")
+      }
+      scores_m[!is.finite(scores_m)] <- -1
+      top_i <- max.col(scores_m, ties.method = "first")
+      new_id <- terra::values(r_cm[[1]], mat = FALSE)
+      new_pr <- terra::values(r_cm[[2]], mat = FALSE)
+      new_id[for_px] <- canon_ids[top_i]
+      new_pr[for_px] <- p_for_m[cbind(seq_along(for_px), top_i)]
+
+      r_cm_out <- r_cm
+      terra::values(r_cm_out[[1]]) <- new_id
+      terra::values(r_cm_out[[2]]) <- new_pr
+      tmp_comm_sm <- file.path(tmp_dir, "comm_sm.tif")
+      terra::writeRaster(
+        r_cm_out,
+        filename = tmp_comm_sm,
+        datatype = "FLT4S",
+        overwrite = TRUE
+      )
+      tmp_comm <- tmp_comm_sm
+    }
+  }
 
   out_prob <- file.path(out_dir, sprintf("tree_presence_prob_%d.tif", year))
   out_ba <- file.path(out_dir, sprintf("tree_expected_ba_%d.tif", year))
   out_comm <- file.path(out_dir, sprintf("tree_community_%d.tif", year))
+  out_qml <- file.path(out_dir, sprintf("tree_community_%d.qml", year))
   out_struct <- file.path(out_dir, sprintf("forest_structure_%d.tif", year))
   out_lu <- file.path(out_dir, "tree_group_lookup.csv")
 
@@ -801,27 +1062,38 @@ predict_tree_species_tile <- function(
     write_cog(tmp_struct, out_struct)
   }
 
+  def_cols <- intersect(
+    c("group_id", "group_label", "color"),
+    names(group_defs)
+  )
   lu_df <- dplyr::bind_rows(
     tibble::tibble(
       dominant_group_id = 0L,
       group_id = "non_forest",
-      group_label = "Non-forest / no dominant tree group"
+      group_label = "Non-forest / no dominant tree group",
+      color = "#e5e7eb"
     ),
     tibble::tibble(
-      dominant_group_id = seq_len(k),
+      dominant_group_id = canon_ids,
       group_id = group_ids
     ) |>
       dplyr::left_join(
-        group_defs |> dplyr::select("group_id", "group_label"),
+        group_defs[, def_cols, drop = FALSE],
         by = "group_id"
       )
-  )
+  ) |>
+    dplyr::arrange(.data$dominant_group_id)
+  if (!("color" %in% names(lu_df))) {
+    lu_df$color <- ifelse(lu_df$dominant_group_id == 0L, "#e5e7eb", "#2d6a4f")
+  }
   utils::write.csv(lu_df, out_lu, row.names = FALSE)
+  write_community_qml(lu_df, out_qml)
 
   out_paths <- c(
     presence_prob = out_prob,
     expected_ba = out_ba,
     community = out_comm,
+    community_qml = out_qml,
     lookup_csv = out_lu
   )
   if (write_struct) {
