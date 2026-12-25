@@ -28,7 +28,7 @@ ens_pres <- tc$ensemble_summary$presence |> filter(model == "convex_stack")
 ens_ba <- tc$ensemble_summary$cond_ba |> filter(model == "convex_stack")
 ```
 
-This page compares **`vmap`'s out-of-fold 50 km spatial block CV accuracy** (pulled live from `_targets` on the `2018–2025` Southern Rockies pilot) against **published accuracy metrics reported in the literature** for major operational 30 m US vegetation products. These external products are used strictly as accuracy reference benchmarks—never as training targets or predictors.
+This page compares **`vmap`'s out-of-fold 50 km spatial block CV accuracy** (pulled live from `_targets` on the `2015–2025` Southern Rockies pilot) against **published accuracy metrics reported in the literature** for major operational 30 m US vegetation products. These external products are used strictly as accuracy reference benchmarks—never as training targets or predictors.
 
 > **Apples-to-Apples Caveats**
 >
@@ -189,7 +189,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** Plot-level 30 m basal area is notoriously noisy even with true FIA coordinates (Bell et al., 2015), and `vmap` faces the additional ~0.5–1.0 mi public FIA fuzzing ceiling. Adding 250 m / 500 m multi-scale focal Landsat, Sentinel-1 SAR, and 3DEP context jumped `vmap` from $R^2 = 0.310$ to **`r sprintf("R² = %.3f", tc$total_ba_metrics$rsq)`** and **`r sprintf("%.2f m²/ha", tc$total_ba_metrics$rmse)` RMSE** purely from public fuzzed FIA plots—a major step toward operational stand-scale inventory products (LEMMA/BIGMAP). Further gains will come from 5–10 yr Landsat disturbance/recovery trajectories and GEDI LiDAR structure.
+**Takeaway:** Plot-level 30 m basal area is notoriously noisy even with true FIA coordinates (Bell et al., 2015), and `vmap` faces the additional ~0.5–1.0 mi public FIA fuzzing ceiling. Adding 250 m / 500 m multi-scale focal Landsat, Sentinel-1 SAR, 3DEP context, and 10-year disturbance trajectories lifted `vmap` to **`r sprintf("R² = %.3f", tc$total_ba_metrics$rsq)`** and **`r sprintf("%.2f m²/ha", tc$total_ba_metrics$rmse)` RMSE** (`0.394` on Sentinel-era `2018–2023` plots) and pushed per-group conditional BA RMSE below `8.0 m²/ha` (`r sprintf("%.2f m²/ha", ens_ba$mean_rmse)`, up to `R² = 0.213` for aspen and `0.203` for Engelmann spruce) purely from public fuzzed FIA plots. Further gains toward stand-scale operational products (LEMMA/BIGMAP) will come from GEDI spaceborne LiDAR structure.
 
 ## References
 

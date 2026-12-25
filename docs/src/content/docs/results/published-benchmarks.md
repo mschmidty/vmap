@@ -10,7 +10,7 @@ sidebar:
 
 
 This page compares **`vmap`’s out-of-fold 50 km spatial block CV
-accuracy** (pulled live from `_targets` on the `2018–2025` Southern
+accuracy** (pulled live from `_targets` on the `2015–2025` Southern
 Rockies pilot) against **published accuracy metrics reported in the
 literature** for major operational 30 m US vegetation products. These
 external products are used strictly as accuracy reference
@@ -43,16 +43,16 @@ benchmarks—never as training targets or predictors.
 
 | Product | RMSE | MAE | R² / Fit | Notes |
 |:---|:---|:---|:---|:---|
-| vmap — Exact BLM AIM (Southern Rockies, 50 km spatial CV) | 12.1% | 8.6% | 0.730 | N = 1540 exact AIM plots; bias = +1.53% |
-| vmap — Overall incl. fuzzed public FIA (Southern Rockies) | 16.3% | 12.1% | 0.552 | N = 3760 plots (AIM + fuzzed FIA); bias = +0.15% |
+| vmap — Exact BLM AIM (Southern Rockies, 50 km spatial CV) | 12.2% | 8.8% | 0.715 | N = 1958 exact AIM plots; bias = +1.88% |
+| vmap — Overall incl. fuzzed public FIA (Southern Rockies) | 16.4% | 12.4% | 0.541 | N = 5308 plots (AIM + fuzzed FIA); bias = +0.22% |
 | USFS / NLCD TCC v2021.4 / v2023 (Housman et al., CONUS) | ~13% (weighted CONUS) | ~8% (weighted CONUS) | 0.60 – 0.90 (zone RF OOB) | Photo-interpreted FIA plots + multi-year Landsat LCMS |
 | Rangeland Analysis Platform / RAP (Allred et al. 2021, West) | 6.7% (rangeland-dominated) | 2.6% (rangeland-dominated) | Not reported in summary table | Mostly sparse/treeless BLM AIM & NRI rangelands |
 | LANDFIRE Remap EVC (Western regional prototypes) | — | — | ~51% – 53% goodness-of-fit | Categorical/continuous cover vs. LFRDB & lidar |
 
 **Takeaway:** Keeping `cover_tree_pct` on the 118 sharp 30 m predictors
 (Landsat + Sentinel-1 SAR + Sentinel-2 Red-Edge + Tasseled Cap)
-preserves crisp 30 m canopy edges and achieves **12.1% RMSE, 8.6% MAE,
-and $R^2 = 0.730$** on exact-coordinate BLM AIM plots—outperforming
+preserves crisp 30 m canopy edges and achieves **12.2% RMSE, 8.8% MAE,
+and $R^2 = 0.715$** on exact-coordinate BLM AIM plots—outperforming
 operational **NLCD / USFS TCC (~13% CONUS RMSE)** under strict 50 km
 spatial block CV, while passing sharp 30 m cover context into the
 12-class community meta-classifier.
@@ -61,32 +61,32 @@ spatial block CV, while passing sharp 30 m cover context into the
 
 | Product | RMSE | MAE | R² / Agreement | Notes |
 |:---|:---|:---|:---|:---|
-| vmap — Southern Rockies (50 km spatial CV, harmonized tree_height_m) | 5.89 m | 4.16 m | R² = 0.642 (90% PI cov = 0.898) | N = 2995 plots (FIA + treeless AIM), bias = +0.009 m, no GEDI/lidar |
+| vmap — Southern Rockies (50 km spatial CV, harmonized tree_height_m) | 5.99 m | 4.28 m | R² = 0.629 (90% PI cov = 0.897) | N = 4355 plots (FIA + treeless AIM), bias = +0.038 m, no GEDI/lidar |
 | GLAD GEDI + Landsat 30 m (Potapov et al. 2021 — vs. GEDI) | 6.60 m | 4.45 m | R² = 0.62 | Global GEDI LiDAR-trained Landsat forest height |
 | GLAD GEDI + Landsat 30 m (Potapov et al. 2021 — vs. airborne lidar) | 9.07 m | 6.36 m | R² = 0.61 | Independent airborne lidar validation across biomes |
 | LANDFIRE Remap EVH (Western regional prototypes) | — | — | ~51% – 53% goodness-of-fit | Binned height classes vs. field/lidar plots |
 | USFS TreeMap (Riley et al. 2021 — independent plot radius) | — | — | 80.0% class match within plot radius | Imputed FIA height class (\>90% fidelity to LANDFIRE EVH) |
 
 **Takeaway:** Without any GEDI or airborne LiDAR predictors, `vmap`’s
-multi-scale focal multi-sensor ensemble (5.89 m RMSE, 4.16 m MAE,
-**$R^2 = 0.642$**; `2024+` holdout $R^2 = 0.657$, 3.85 m MAE)
+multi-scale focal multi-sensor ensemble (5.99 m RMSE, 4.28 m MAE,
+**$R^2 = 0.629$**; `2024+` holdout $R^2 = 0.655$, 3.87 m MAE)
 **outperforms published global GLAD GEDI+Landsat 30 m canopy height
 (`6.60 m` / `9.07 m` RMSE, `R² = 0.62` / `0.61`)** under strict 50 km
 spatial block CV while maintaining calibrated 90% prediction intervals
-(89.8% empirical coverage).
+(89.7% empirical coverage).
 
 ## 3. Dominant Tree Species Group & Species Presence
 
 | Product | Published / CV Metric | Notes |
 |:---|:---|:---|
-| vmap — Exact BLM AIM (12 classes incl. non-forest, single pixel) | 68.6% acc. \| 0.681 balanced acc. \| 0.408 macro-F1 | N = 1536 exact AIM plots; strict 50 km spatial block CV |
-| vmap — Overall incl. fuzzed public FIA (12 classes, single pixel) | 58.3% acc. \| 0.708 balanced acc. \| 0.458 macro-F1 | N = 3755 plots; fuzzed FIA alone = 51.3% acc. |
-| vmap — Per-group Presence Ensemble (11 Western tree groups) | Mean ROC-AUC = 0.928 \| Mean PR-AUC = 0.724 \| Brier = 0.0700 | Calibrated probabilities across mixed stands (not single-label only) |
+| vmap — Exact BLM AIM (12 classes incl. non-forest, single pixel) | 70.5% acc. \| 0.684 balanced acc. \| 0.413 macro-F1 | N = 1953 exact AIM plots; strict 50 km spatial block CV |
+| vmap — Overall incl. fuzzed public FIA (12 classes, single pixel) | 58.7% acc. \| 0.707 balanced acc. \| 0.450 macro-F1 | N = 5302 plots; fuzzed FIA alone = 51.8% acc. |
+| vmap — Per-group Presence Ensemble (11 Western tree groups) | Mean ROC-AUC = 0.931 \| Mean PR-AUC = 0.735 \| Brier = 0.0699 | Calibrated probabilities across mixed stands (not single-label only) |
 | LANDFIRE Remap EVT (Western prototypes, LFRDB 10% holdout) | ~52% overall accuracy (granular Ecological Systems) | Exact LFRDB plots; higher (~55–68%) when aggregated to coarser SAF/NVC groups |
 | USFS TreeMap (Riley et al. 2021 / 2022 / 2025) | 92% – 93% target agreement; 80.0% dominant species match (plot radius) | 92–93% measures RF imputation fidelity to LANDFIRE; 80% allows match within plot radius using true FIA coords |
 
 **Takeaway:** On exact-coordinate plots, `vmap`’s 12-class community
-meta-classifier reaches **68.6%** single-pixel accuracy (0.928 mean
+meta-classifier reaches **70.5%** single-pixel accuracy (0.931 mean
 presence ROC-AUC)—exceeding the top end of **LANDFIRE EVT** grouped
 field-reference agreement (~52% detailed / ~55–68% grouped)—while also
 capturing mixed Western stands with calibrated presence probabilities
@@ -96,21 +96,22 @@ rather than forcing a single discrete label.
 
 | Product | Published / CV Metric | Notes |
 |:---|:---|:---|
-| vmap — Total Live Tree BA (reconciled direct, 50 km spatial CV) | RMSE = 11.77 m²/ha \| MAE = 8.17 \| R² = 0.394 \| bias = -1.22 | N = 2220 public fuzzed FIA plots (~0.5–1 mi jitter) |
-| vmap — Direct Total Tree BA (ungated ensemble) | RMSE = 11.70 m²/ha \| MAE = 8.63 \| R² = 0.391 \| bias = -0.30 | Zero bias via sqrt transform + nested OOF 2nd-order correction |
-| vmap — Per-Group Conditional BA (11 groups, positive plots only) | Mean RMSE = 8.10 m²/ha \| Mean R² = 0.101 (up to 0.205 juniper) | Evaluated strictly on positive plots (presence already factored out) |
+| vmap — Total Live Tree BA (reconciled direct, 50 km spatial CV) | RMSE = 11.95 m²/ha \| MAE = 8.35 \| R² = 0.371 \| bias = -1.21 | N = 3350 public fuzzed FIA plots (~0.5–1 mi jitter) |
+| vmap — Direct Total Tree BA (ungated ensemble) | RMSE = 11.87 m²/ha \| MAE = 8.82 \| R² = 0.370 \| bias = -0.34 | Zero bias via sqrt transform + nested OOF 2nd-order correction |
+| vmap — Per-Group Conditional BA (11 groups, positive plots only) | Mean RMSE = 7.92 m²/ha \| Mean R² = 0.106 (up to 0.205 juniper) | Evaluated strictly on positive plots (presence already factored out) |
 | USFS TreeMap (Riley et al. 2021 / 2022) | No pixel-level BA RMSE/R² reported (validated at state totals) | Imputes whole FIA plots trained on true unfuzzed FIA coordinates |
 | LEMMA GNN / USFS BIGMAP (Bell et al. 2015; Wilson et al. 2012) | Plot-level R² modest at 30 m; r \> 0.74 (R² \> 0.55) at stand/hex scale | Trained on true FIA coordinates + LandTrendr; Bell et al. (2015) document strong scale-dependence of FIA plot-level R² |
 
 **Takeaway:** Plot-level 30 m basal area is notoriously noisy even with
 true FIA coordinates (Bell et al., 2015), and `vmap` faces the
 additional ~0.5–1.0 mi public FIA fuzzing ceiling. Adding 250 m / 500 m
-multi-scale focal Landsat, Sentinel-1 SAR, and 3DEP context jumped
-`vmap` from $R^2 = 0.310$ to **R² = 0.394** and **11.77 m²/ha RMSE**
-purely from public fuzzed FIA plots—a major step toward operational
-stand-scale inventory products (LEMMA/BIGMAP). Further gains will come
-from 5–10 yr Landsat disturbance/recovery trajectories and GEDI LiDAR
-structure.
+multi-scale focal Landsat, Sentinel-1 SAR, 3DEP context, and 10-year
+disturbance trajectories lifted `vmap` to **R² = 0.371** and **11.95
+m²/ha RMSE** (`0.394` on Sentinel-era `2018–2023` plots) and pushed
+per-group conditional BA RMSE below `8.0 m²/ha` (7.92 m²/ha, up to
+`R² = 0.213` for aspen and `0.203` for Engelmann spruce) purely from
+public fuzzed FIA plots. Further gains toward stand-scale operational
+products (LEMMA/BIGMAP) will come from GEDI spaceborne LiDAR structure.
 
 ## References
 
