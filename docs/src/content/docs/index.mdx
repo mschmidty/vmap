@@ -1,37 +1,103 @@
 ---
-title: vmap Documentation & Results
-description: Western US Vegetation Attribute Mapping — pipeline architecture, validation reports, and technical explainers.
-template: splash
-hero:
-  tagline: Reproducible 30 m vegetation species-group and structural attribute mapping across the 11 Western CONUS states.
-  actions:
-    - text: Southern Rockies Pilot Results
-      link: results/southern-rockies-pilot/
-      icon: right-arrow
-      variant: primary
-    - text: Pipeline Architecture
-      link: architecture/pipeline-overview/
-      variant: secondary
+title: vmap Documentation
+description: Reproducible 30 m vegetation species-group and forest structure mapping across the 11 Western CONUS states.
+template: doc
+tableOfContents: false
 ---
 
-import { Card, CardGrid } from '@astrojs/starlight/components';
+<div class="stripe-hero">
+  <div>
+    <div class="stripe-eyebrow">Southern Rockies Pilot · EPSG:5070 · 30 m</div>
+    <h1>Western US Vegetation Mapping</h1>
+    <p class="stripe-lead">
+      End-to-end geospatial modeling pipeline combining 4-season Landsat, Sentinel-1 SAR, Sentinel-2 Red-Edge, PRISM, 3DEP, SoilGrids, and MTBS to map tree species groups, canopy cover, canopy height, and basal area.
+    </p>
+    <div class="stripe-actions">
+      <a class="stripe-btn stripe-btn-primary" href="results/southern-rockies-pilot/">
+        Explore Pilot Results →
+      </a>
+      <a class="stripe-btn stripe-btn-secondary" href="results/published-benchmarks/">
+        Published Benchmarks
+      </a>
+    </div>
+  </div>
 
-## What Lives Here
+  <div class="stripe-code-card">
+    <div class="stripe-code-bar">
+      <span class="stripe-code-dots"><span></span><span></span><span></span></span>
+      <span>vmap · Stage B Offline Pipeline</span>
+    </div>
+    <pre class="stripe-code-body"><code><span class="c-dim"># Run offline spatial CV, ensembles &amp; 30 m COGs</span>{'\n'}<span class="c-kw">targets::tar_make</span>(){'\n\n'}<span class="c-dim"># Load latest versioned model bundle from pins</span>{'\n'}bundle &lt;- <span class="c-kw">load_model_bundle</span>(<span class="c-str">"vmap_trees_sr"</span>){'\n'}<span class="c-dim"># 103 predictors · 11 tree groups · 50 km block CV</span>{'\n'}<span class="c-dim"># AIM cover R² = <span class="c-num">0.729</span> · Exact 12-class = <span class="c-num">69.0%</span></span></code></pre>
+  </div>
+</div>
 
-<CardGrid>
-  <Card title="Architecture & Workflow" icon="setting">
-    How the decoupled two-stage <code>{'{targets}'}</code> pipeline separates slow cloud/API staging from fast offline modeling, and how to publish Quarto reports here.
-    <br /><a href="architecture/pipeline-overview/">Read the overview →</a>
-  </Card>
-  <Card title="Results & Validation" icon="document">
-    Quarto-rendered reports backed directly by <code>targets::tar_read()</code> metrics and plots from spatial block cross-validation.
-    <br /><a href="results/southern-rockies-pilot/">View Southern Rockies pilot →</a>
-  </Card>
-  <Card title="Technical Explainers" icon="open-book">
-    Plain-language deep dives into modeling methods, remote sensing trade-offs, and statistical design choices as the project evolves.
-    <br /><a href="explainers/two-stage-hurdle-ensemble/">Read the hurdle ensemble explainer →</a>
-  </Card>
-  <Card title="Quarto + Astro Ready" icon="rocket">
-    Author data-backed reports in <code>docs/quarto/</code> and render clean Markdown + figures into Starlight with one command, ready for GitHub Pages.
-  </Card>
-</CardGrid>
+<div class="stripe-kpi-grid">
+  <div class="stripe-kpi">
+    <div class="stripe-kpi-label">Presence ROC-AUC</div>
+    <div class="stripe-kpi-value">0.914</div>
+    <div class="stripe-kpi-sub">Mean across 11 tree groups (50 km CV)</div>
+  </div>
+  <div class="stripe-kpi">
+    <div class="stripe-kpi-label">Tree Cover R² (Exact)</div>
+    <div class="stripe-kpi-value">0.729</div>
+    <div class="stripe-kpi-sub">12.1% RMSE on exact BLM AIM plots</div>
+  </div>
+  <div class="stripe-kpi">
+    <div class="stripe-kpi-label">12-Class Dominant</div>
+    <div class="stripe-kpi-value">69.0%</div>
+    <div class="stripe-kpi-sub">Exact AIM · 60.6% on 2024+ holdout</div>
+  </div>
+  <div class="stripe-kpi">
+    <div class="stripe-kpi-label">Canopy Height RMSE</div>
+    <div class="stripe-kpi-value">5.37 m</div>
+    <div class="stripe-kpi-sub">2024+ holdout (R² = 0.639, 0 LiDAR)</div>
+  </div>
+</div>
+
+<h2 class="stripe-section-title">Explore the Documentation</h2>
+
+<div class="stripe-card-grid">
+  <a class="stripe-card" href="results/southern-rockies-pilot/">
+    <span class="stripe-card-icon" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+    </span>
+    <span class="stripe-card-title">Southern Rockies Pilot Results</span>
+    <p class="stripe-card-desc">
+      Live Quarto validation report rendered directly from <code>_targets</code> and <code>experiments/runs.csv</code>—covering spatial block CV metrics, per-group ROC-AUC, and 30 m Niwot Ridge maps.
+    </p>
+    <span class="stripe-card-link">View pilot report →</span>
+  </a>
+
+  <a class="stripe-card" href="results/published-benchmarks/">
+    <span class="stripe-card-icon" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+    </span>
+    <span class="stripe-card-title">Published Product Benchmarks</span>
+    <p class="stripe-card-desc">
+      Side-by-side accuracy comparison against USFS/NLCD TCC, GLAD GEDI+Landsat canopy height, LANDFIRE Remap EVT, USFS TreeMap, and LEMMA GNN / BIGMAP.
+    </p>
+    <span class="stripe-card-link">Compare benchmarks →</span>
+  </a>
+
+  <a class="stripe-card" href="architecture/pipeline-overview/">
+    <span class="stripe-card-icon" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+    </span>
+    <span class="stripe-card-title">Pipeline Architecture &amp; Versioning</span>
+    <p class="stripe-card-desc">
+      Decoupled Stage A acquisition and Stage B offline modeling in <code>{'{targets}'}</code>, FIA coordinate privacy guardrails, <code>pins</code> model registry, and Quarto-to-Astro publishing.
+    </p>
+    <span class="stripe-card-link">Read architecture guide →</span>
+  </a>
+
+  <a class="stripe-card" href="explainers/two-stage-hurdle-ensemble/">
+    <span class="stripe-card-icon" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+    </span>
+    <span class="stripe-card-title">Two-Stage Hurdle &amp; Meta-Stacking</span>
+    <p class="stripe-card-desc">
+      Why <code>vmap</code> pairs presence probability with regularized <code>sqrt(BA)</code> conditional basal area, nested OOF convex stacking, total-BA reconciliation, and prior-adjusted community classification.
+    </p>
+    <span class="stripe-card-link">Read technical explainer →</span>
+  </a>
+</div>

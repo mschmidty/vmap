@@ -1,25 +1,600 @@
 @import 'https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css';
 
-/* Subtle forest/earth accent palette tailored to vmap */
+/* ==========================================================================
+   Stripe Docs–Inspired Design System for vmap (Light-First + Crisp Dark Mode)
+   ========================================================================== */
+
 :root {
-  --sl-color-accent-low: #132a1d;
-  --sl-color-accent: #2d6a4f;
-  --sl-color-accent-high: #95d5b2;
+  --sl-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Dark mode palette (deep Stripe midnight slate) */
+  --vmap-ink: #f1f5f9;
+  --vmap-ink-muted: #94a3b8;
+  --vmap-surface: #111a2c;
+  --vmap-surface-hover: #17233a;
+  --vmap-border: #1e2d45;
+  --vmap-accent-soft: rgba(122, 115, 255, 0.14);
+  --vmap-accent-border: rgba(122, 115, 255, 0.3);
+  --vmap-shadow-sm: 0 1px 2px rgba(2, 6, 23, 0.35);
+  --vmap-shadow-md: 0 8px 24px -6px rgba(2, 6, 23, 0.45);
+
+  --sl-color-accent-low: #1d1b4b;
+  --sl-color-accent: #7a73ff;
+  --sl-color-accent-high: #c7c4ff;
+  --sl-color-white: #f8fafc;
+  --sl-color-gray-1: #e2e8f0;
+  --sl-color-gray-2: #cbd5e1;
+  --sl-color-gray-3: #94a3b8;
+  --sl-color-gray-4: #475569;
+  --sl-color-gray-5: #1e2d45;
+  --sl-color-gray-6: #111a2c;
+  --sl-color-black: #0a111f;
+
+  --sl-color-bg: #0a111f;
+  --sl-color-bg-nav: rgba(10, 17, 31, 0.86);
+  --sl-color-bg-sidebar: #0d1627;
+  --sl-color-hairline-light: #1a273d;
+  --sl-color-hairline: #1e2d45;
+
+  --sl-nav-height: 3.75rem;
+  --sl-sidebar-width: 16.5rem;
+  --sl-content-width: 52rem;
+  --sl-text-base: 0.9375rem;
+  --sl-line-height: 1.68;
 }
 
 :root[data-theme='light'] {
-  --sl-color-accent-low: #d8f3dc;
-  --sl-color-accent: #2d6a4f;
-  --sl-color-accent-high: #1b4332;
+  /* Signature Stripe Docs light palette */
+  --vmap-ink: #0a2540;
+  --vmap-ink-muted: #425466;
+  --vmap-surface: #f7f9fc;
+  --vmap-surface-hover: #eff3f9;
+  --vmap-border: #e3e8ee;
+  --vmap-accent-soft: #f3f2ff;
+  --vmap-accent-border: #dcd9ff;
+  --vmap-shadow-sm: 0 1px 2px rgba(10, 37, 64, 0.05);
+  --vmap-shadow-md: 0 10px 28px -8px rgba(10, 37, 64, 0.1), 0 2px 6px -2px rgba(10, 37, 64, 0.05);
+
+  --sl-color-accent-low: #f3f2ff;
+  --sl-color-accent: #635bff;
+  --sl-color-accent-high: #3c34b5;
+  --sl-color-white: #0a2540;
+  --sl-color-gray-1: #1a3350;
+  --sl-color-gray-2: #425466;
+  --sl-color-gray-3: #697386;
+  --sl-color-gray-4: #8792a2;
+  --sl-color-gray-5: #e3e8ee;
+  --sl-color-gray-6: #f7f9fc;
+  --sl-color-gray-7: #fbfcfd;
+  --sl-color-black: #ffffff;
+
+  --sl-color-bg: #ffffff;
+  --sl-color-bg-nav: rgba(255, 255, 255, 0.88);
+  --sl-color-bg-sidebar: #f7f9fc;
+  --sl-color-bg-inline-code: #f1f5f9;
+  --sl-color-hairline-light: #edf1f7;
+  --sl-color-hairline: #e3e8ee;
+  --sl-color-text: #425466;
+  --sl-color-text-accent: #635bff;
 }
 
-/* Keep Quarto-generated tables and figures crisp and full-width */
-.sl-markdown-content img {
-  border-radius: 0.5rem;
-  border: 1px solid var(--sl-color-gray-5);
+/* Global typography refinement */
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
+body {
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+}
+
+/* Frosted glass Stripe-style header */
+header.header {
+  backdrop-filter: saturate(180%) blur(12px);
+  -webkit-backdrop-filter: saturate(180%) blur(12px);
+  border-bottom: 1px solid var(--sl-color-hairline);
+  box-shadow: 0 1px 0 rgba(10, 37, 64, 0.02);
+}
+
+/* Crisp rounded search bar pill */
+site-search button[data-open-modal] {
+  border-radius: 8px;
+  border: 1px solid var(--vmap-border);
+  background: var(--vmap-surface);
+  color: var(--vmap-ink-muted);
+  box-shadow: inset 0 1px 2px rgba(10, 37, 64, 0.03);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+site-search button[data-open-modal]:hover {
+  border-color: var(--sl-color-accent);
+  background: var(--sl-color-bg);
+  box-shadow: 0 0 0 3px var(--vmap-accent-soft);
+}
+
+/* Sidebar styling (Stripe Docs left rail) */
+nav.sidebar {
+  border-right: 1px solid var(--sl-color-hairline);
+}
+
+.sidebar-content {
+  padding-top: 1.25rem;
+}
+
+.sidebar-content .top-level > li + li {
+  margin-top: 1.25rem;
+}
+
+.sidebar-content summary .large {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--sl-color-gray-3);
+}
+
+.sidebar-content a {
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 0.36rem 0.65rem;
+  color: var(--vmap-ink-muted);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.sidebar-content a:hover {
+  background: var(--vmap-surface-hover);
+  color: var(--vmap-ink);
+}
+
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover {
+  background: var(--vmap-accent-soft);
+  color: var(--sl-color-accent);
+  font-weight: 600;
+}
+
+/* Right-hand TOC ("On this page") */
+.right-sidebar-panel h2 {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--sl-color-gray-3);
+}
+
+starlight-toc a {
+  font-size: 0.8125rem;
+  color: var(--sl-color-gray-3);
+  border-left: 2px solid transparent;
+  padding-left: 0.75rem;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+starlight-toc a:hover {
+  color: var(--vmap-ink);
+}
+
+starlight-toc a[aria-current='true'] {
+  color: var(--sl-color-accent);
+  border-left-color: var(--sl-color-accent);
+  font-weight: 600;
+}
+
+/* Headings & prose hierarchy */
+.sl-markdown-content h1,
+.content-panel h1 {
+  color: var(--vmap-ink);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.18;
+}
+
+.sl-markdown-content h2 {
+  color: var(--vmap-ink);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-size: 1.4rem;
+  margin-top: 2.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--sl-color-hairline-light);
+}
+
+.sl-markdown-content h3 {
+  color: var(--vmap-ink);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  font-size: 1.1rem;
+  margin-top: 1.75rem;
+}
+
+.sl-markdown-content strong {
+  color: var(--vmap-ink);
+  font-weight: 600;
+}
+
+.sl-markdown-content a:not(.stripe-card):not(.stripe-btn) {
+  color: var(--sl-color-accent);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.sl-markdown-content a:not(.stripe-card):not(.stripe-btn):hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Inline code pills */
+.sl-markdown-content :not(pre) > code {
+  font-size: 0.84em;
+  font-weight: 500;
+  padding: 0.14em 0.42em;
+  border-radius: 5px;
+  border: 1px solid var(--vmap-border);
+  background: var(--vmap-surface);
+  color: var(--vmap-ink);
+}
+
+/* Stripe-style callout blockquotes */
+.sl-markdown-content blockquote {
+  border-inline-start: 3px solid var(--sl-color-accent);
+  background: var(--vmap-surface);
+  border-radius: 0 8px 8px 0;
+  padding: 1rem 1.25rem;
+  margin: 1.5rem 0;
+  font-size: 0.9rem;
+  color: var(--vmap-ink-muted);
+}
+
+.sl-markdown-content blockquote p:first-child {
+  margin-top: 0;
+}
+
+.sl-markdown-content blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+/* Stripe-style data tables (crisp tabular numbers, light header rail) */
 .sl-markdown-content table {
   display: table;
   width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.855rem;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--vmap-border);
+  border-radius: 10px;
+  overflow: hidden;
+  margin: 1.5rem 0;
+  box-shadow: var(--vmap-shadow-sm);
+}
+
+.sl-markdown-content thead th {
+  background: var(--vmap-surface);
+  color: var(--vmap-ink);
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.7rem 0.9rem;
+  border-bottom: 1px solid var(--vmap-border);
+}
+
+.sl-markdown-content tbody td {
+  padding: 0.65rem 0.9rem;
+  border-bottom: 1px solid var(--sl-color-hairline-light);
+  color: var(--vmap-ink-muted);
+  vertical-align: top;
+}
+
+.sl-markdown-content tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.sl-markdown-content tbody tr:hover td {
+  background: var(--vmap-surface);
+}
+
+/* Publication-grade figure framing */
+.sl-markdown-content img {
+  border-radius: 10px;
+  border: 1px solid var(--vmap-border);
+  background: #ffffff;
+  padding: 0.5rem;
+  box-shadow: var(--vmap-shadow-sm);
+}
+
+/* ==========================================================================
+   Stripe Docs Home Page Layout Components (index.mdx)
+   ========================================================================== */
+
+/* Remove redundant Starlight title banner on Stripe-styled home page & widen container */
+main:has(.stripe-hero) > .content-panel:first-child {
+  display: none;
+}
+
+main:has(.stripe-hero) > .content-panel {
+  border-top: none;
+  padding-top: 1rem;
+}
+
+main:has(.stripe-hero) .sl-container {
+  max-width: 68rem;
+}
+
+.stripe-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
+  gap: 2.5rem;
+  align-items: center;
+  padding: 2.5rem 2.25rem;
+  margin: 0.5rem 0 2.5rem;
+  border-radius: 16px;
+  border: 1px solid var(--vmap-border);
+  background:
+    radial-gradient(circle at 12% 15%, rgba(99, 91, 255, 0.11), transparent 46%),
+    radial-gradient(circle at 88% 18%, rgba(0, 212, 255, 0.12), transparent 44%),
+    radial-gradient(circle at 70% 90%, rgba(16, 185, 129, 0.08), transparent 45%),
+    var(--vmap-surface);
+  box-shadow: var(--vmap-shadow-sm);
+  overflow: hidden;
+}
+
+@media (max-width: 56rem) {
+  .stripe-hero {
+    grid-template-columns: 1fr;
+    padding: 1.75rem 1.35rem;
+    gap: 1.75rem;
+  }
+}
+
+.stripe-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--sl-color-accent);
+  background: var(--vmap-accent-soft);
+  border: 1px solid var(--vmap-accent-border);
+  border-radius: 999px;
+  padding: 0.25rem 0.7rem;
+  margin-bottom: 1rem;
+}
+
+.stripe-hero h1 {
+  font-size: clamp(1.95rem, 3.2vw, 2.65rem);
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+  margin: 0 0 0.95rem;
+  color: var(--vmap-ink);
+}
+
+.stripe-lead {
+  font-size: 1.02rem;
+  line-height: 1.62;
+  color: var(--vmap-ink-muted);
+  margin: 0 0 1.5rem;
+  max-width: 44ch;
+}
+
+.stripe-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.stripe-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.62rem 1.15rem;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.stripe-btn-primary {
+  background: var(--sl-color-accent);
+  color: #ffffff !important;
+  box-shadow: 0 4px 14px -3px rgba(99, 91, 255, 0.55);
+}
+
+.stripe-btn-primary:hover {
+  background: #5148e5;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px -3px rgba(99, 91, 255, 0.65);
+}
+
+.stripe-btn-secondary {
+  background: var(--sl-color-bg);
+  color: var(--vmap-ink) !important;
+  border: 1px solid var(--vmap-border);
+  box-shadow: var(--vmap-shadow-sm);
+}
+
+.stripe-btn-secondary:hover {
+  border-color: var(--sl-color-accent);
+  color: var(--sl-color-accent) !important;
+  transform: translateY(-1px);
+}
+
+/* Stripe-style right-hand terminal card inside hero */
+.stripe-code-card {
+  background: #0a2540;
+  color: #e2e8f0;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  box-shadow: 0 18px 40px -16px rgba(10, 37, 64, 0.5);
+  overflow: hidden;
+  font-family: var(--sl-font-mono);
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
+.stripe-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.95rem;
+  background: #102e4d;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+
+.stripe-code-dots {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+
+.stripe-code-dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.35);
+}
+
+.stripe-code-body {
+  padding: 1rem 1.1rem;
+  margin: 0;
+  overflow-x: auto;
+  background: transparent !important;
+  border: none !important;
+}
+
+.stripe-code-body .c-dim { color: #7c95b1; }
+.stripe-code-body .c-kw { color: #7dd3fc; }
+.stripe-code-body .c-str { color: #86efac; }
+.stripe-code-body .c-num { color: #c4b5fd; }
+
+/* Metric KPI strip */
+.stripe-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 0 0 2.5rem;
+}
+
+@media (max-width: 52rem) {
+  .stripe-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.stripe-kpi {
+  padding: 1.1rem 1.2rem;
+  border-radius: 12px;
+  border: 1px solid var(--vmap-border);
+  background: var(--sl-color-bg);
+  box-shadow: var(--vmap-shadow-sm);
+}
+
+.stripe-kpi-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sl-color-gray-3);
+  margin-bottom: 0.35rem;
+}
+
+.stripe-kpi-value {
+  font-size: 1.55rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--vmap-ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.stripe-kpi-sub {
+  font-size: 0.78rem;
+  color: var(--vmap-ink-muted);
+  margin-top: 0.3rem;
+}
+
+/* Stripe-style clickable product / section card grid */
+.stripe-section-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--vmap-ink);
+  margin: 0 0 1rem !important;
+  padding-top: 0 !important;
+  border-top: none !important;
+}
+
+.stripe-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 0 0 2.5rem;
+}
+
+@media (max-width: 46rem) {
+  .stripe-card-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.stripe-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 1.35rem 1.4rem;
+  border-radius: 12px;
+  border: 1px solid var(--vmap-border);
+  background: var(--sl-color-bg);
+  text-decoration: none !important;
+  box-shadow: var(--vmap-shadow-sm);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.stripe-card:hover {
+  border-color: var(--sl-color-accent);
+  box-shadow: var(--vmap-shadow-md);
+  transform: translateY(-2px);
+}
+
+.stripe-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: 8px;
+  background: var(--vmap-accent-soft);
+  color: var(--sl-color-accent);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.stripe-card-title {
+  font-size: 1rem;
+  font-weight: 650;
+  color: var(--vmap-ink);
+  letter-spacing: -0.015em;
+}
+
+.stripe-card-desc {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--vmap-ink-muted);
+  margin: 0;
+}
+
+.stripe-card-link {
+  margin-top: auto;
+  padding-top: 0.35rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--sl-color-accent);
 }
