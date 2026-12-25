@@ -82,7 +82,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** Keeping `cover_tree_pct` on the 118 sharp 30 m predictors (Landsat + Sentinel-1 SAR + Sentinel-2 Red-Edge + Tasseled Cap) preserves crisp 30 m canopy edges and achieves **`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, and $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$** on exact-coordinate BLM AIM plots—outperforming operational **NLCD / USFS TCC (~13% CONUS RMSE)** under strict 50 km spatial block CV, while passing sharp 30 m cover context into the 12-class community meta-classifier.
+**Takeaway:** Keeping `cover_tree_pct` on the 118 sharp 30 m predictors with exact-coordinate weighting (`exact_weight = 4.0`) preserves crisp 30 m canopy edges and achieves **`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, and $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$** on exact-coordinate BLM AIM plots—outperforming operational **NLCD / USFS TCC (~13% CONUS RMSE)** by nearly 2 percentage points under strict 50 km spatial block CV.
 
 ## 2. Forest Canopy Height (`m`)
 

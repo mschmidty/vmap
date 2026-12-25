@@ -50,6 +50,7 @@ Auto-rendered from the git-tracked experiment ledger
 | 9 | \+ Sharp 30m Cover + Focal Species/BA/Height | 151 | 0.928 / 0.724 | 8.10 m²/ha | 11.8 m²/ha | 58.4% (68.5%) | 0.730 | `20261225T165420Z` |
 | 10 | \+ 10yr Disturbance Trajectory & 2015-2017 Backfill | 162 | 0.931 / 0.736 | 7.92 m²/ha | 12.0 m²/ha | 58.7% (70.5%) | 0.716 | `20261225T191823Z` |
 | 11 | \+ NASA GEDI L2A/L2B/L4B 500m LiDAR | 175 | 0.932 / 0.741 | 7.91 m²/ha | 11.8 m²/ha | 59.8% (70.4%) | 0.716 | `20261225T213641Z` |
+| 12 | \+ 30m Forest/Water Gate, Exact-Wt Cover & 3x3 Stand Smooth | 175 | 0.932 / 0.741 | 7.91 m²/ha | 11.8 m²/ha | 59.6% (70.5%) | 0.761 | `20261225T220541Z` |
 
 ## 1. Multi-Model Ensemble Comparison (Stage 1 Presence)
 
@@ -107,17 +108,17 @@ multiclass meta-classifier** with nested-OOF prior-exponent adjustment
 
 | Method | Stratum | N | Accuracy | Macro-F1 | Balanced Accuracy |
 |:---|:---|---:|---:|---:|---:|
-| Meta-classifier (3-engine) | Overall | 5302 | 0.598 | 0.468 | 0.717 |
-| Meta-classifier (3-engine) | coord_precision = exact | 1953 | 0.704 | 0.425 | 0.690 |
-| Meta-classifier (3-engine) | coord_precision = fuzzed | 3349 | 0.535 | 0.451 | 0.710 |
+| Meta-classifier (3-engine) | Overall | 5302 | 0.596 | 0.468 | 0.717 |
+| Meta-classifier (3-engine) | coord_precision = exact | 1953 | 0.705 | 0.423 | 0.689 |
+| Meta-classifier (3-engine) | coord_precision = fuzzed | 3349 | 0.533 | 0.451 | 0.709 |
 | Heuristic argmax(BA) | Overall | 5302 | 0.579 | 0.449 | 0.706 |
 | Heuristic argmax(BA) | coord_precision = exact | 1953 | 0.664 | 0.419 | 0.692 |
 | Heuristic argmax(BA) | coord_precision = fuzzed | 3349 | 0.529 | 0.434 | 0.698 |
 
 Stacking structural context and species co-occurrence boosts overall
-12-class spatial CV accuracy from **57.9%** to **59.8%**—and lifts
-exact-coordinate BLM AIM accuracy by **+4.0%** to **70.4%** (while
-reaching **65.7%** accuracy and **0.527** macro-F1 on the `2024+`
+12-class spatial CV accuracy from **57.9%** to **59.6%**—and lifts
+exact-coordinate BLM AIM accuracy by **+4.0%** to **70.5%** (while
+reaching **65.6%** accuracy and **0.523** macro-F1 on the `2024+`
 temporal holdout, `N = 782`). The 3-engine multiclass blend also
 outperforms every individual learner on both accuracy and multiclass
 log-loss (1.14).
@@ -130,12 +131,12 @@ OOF second-order bias correction
 conditional BA RMSE across all 11 groups from `8.89` to **7.91 m²/ha**,
 and reconciling species BAs against the direct total-BA ensemble
 (`tree_total_ba_model`) cut Total Tree BA RMSE from `13.6` to **11.82
-m²/ha** ($R^2 = 0.385$):
+m²/ha** ($R^2 = 0.384$):
 
 | Method | N | RMSE (m²/ha) | MAE (m²/ha) | R² | Bias (m²/ha) |
 |:---|---:|---:|---:|---:|---:|
 | Hurdle sum (sqrt, unreconciled) | 3350 | 11.96 | 8.79 | 0.362 | 0.128 |
-| Reconciled direct total BA (non-forest gated) | 3350 | 11.82 | 8.25 | 0.385 | -1.177 |
+| Reconciled direct total BA (non-forest gated) | 3350 | 11.82 | 8.26 | 0.384 | -1.171 |
 | Direct total BA ensemble (ungated) | 3350 | 11.74 | 8.69 | 0.384 | -0.338 |
 
 ## 3. 4-Season Structural Ensembles & Cross-Protocol Harmonization
@@ -146,19 +147,19 @@ treeless AIM/FIA plots to `0 m` while dropping shrub-contaminated
 FIA/NEON 95th-percentile tree canopies) with **4-season multi-sensor
 3-engine (`ranger` + `lightgbm` + `xgboost`) convex-stacking ensembles**
 delivered major cross-protocol gains—lifting exact-coordinate BLM AIM
-tree cover $R^2$ from `0.642` to **0.715** (`RMSE = 12.2%`), boosting
+tree cover $R^2$ from `0.642` to **0.762** (`RMSE = 11.1%`), boosting
 FIA tree height $R^2$ from `0.306` to **0.541** (cutting FIA height bias
 from `-2.91 m` to **-0.46 m** and overall height bias to **+0.016 m**,
 overall $R^2 = 0.657$; `2024+` temporal holdout $R^2 = 0.681$,
 `MAE = 3.68 m`), while keeping nested-OOF 90% prediction interval
-coverage right on target (90.1% and 89.9%):
+coverage right on target (90.0% and 89.9%):
 
 | Target | Source | N | RMSE | R² | Bias | 90% Coverage |
 |:---|:---|---:|---:|---:|---:|---:|
 | canopy_cover_pct (unharmonized baseline) | blm_aim | 1958 | 28.64 | 0.097 | -23.01 | 0.866 |
 | canopy_cover_pct (unharmonized baseline) | fia | 4994 | 22.28 | 0.263 | 8.71 | 0.978 |
-| cover_tree_pct (harmonized 3-engine) | blm_aim | 1958 | 12.22 | 0.715 | 1.88 | 0.944 |
-| cover_tree_pct (harmonized 3-engine) | fia | 3350 | 18.42 | 0.379 | -0.75 | 0.875 |
+| cover_tree_pct (harmonized 3-engine) | blm_aim | 1958 | 11.15 | 0.762 | 1.26 | 0.962 |
+| cover_tree_pct (harmonized 3-engine) | fia | 3350 | 19.05 | 0.343 | -0.88 | 0.864 |
 | tree_height_m (harmonized 3-engine) | blm_aim | 1005 | 2.85 | NA | 1.59 | 0.793 |
 | tree_height_m (harmonized 3-engine) | fia | 3350 | 6.38 | 0.541 | -0.46 | 0.931 |
 
@@ -177,14 +178,14 @@ aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted
 
 | Predicted Group                     | Pixels (30 m) | Area (%) |
 |:------------------------------------|--------------:|---------:|
-| Engelmann / blue spruce             |         25144 |     27.9 |
-| Lodgepole pine                      |         25109 |     27.9 |
-| Non-forest / no dominant tree group |         22047 |     24.5 |
-| Subalpine fir                       |         15831 |     17.6 |
-| Quaking aspen                       |          1429 |      1.6 |
-| Douglas-fir                         |           383 |      0.4 |
-| High-elevation five-needle pines    |            30 |      0.0 |
-| Ponderosa / Jeffrey pine            |            27 |      0.0 |
+| Engelmann / blue spruce             |         25102 |     27.9 |
+| Lodgepole pine                      |         24850 |     27.6 |
+| Non-forest / no dominant tree group |         21824 |     24.2 |
+| Subalpine fir                       |         16542 |     18.4 |
+| Quaking aspen                       |          1270 |      1.4 |
+| Douglas-fir                         |           382 |      0.4 |
+| High-elevation five-needle pines    |            24 |      0.0 |
+| Ponderosa / Jeffrey pine            |             6 |      0.0 |
 
 ![](southern-rockies-pilot_files/figure-commonmark/niwot-ba-map-1.png)
 
@@ -192,29 +193,34 @@ aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted
 
 ## Key Takeaways & Next Experiments
 
-1.  **NASA GEDI L2A/L2B/L4B 500 m Spaceborne LiDAR Sweep (Iteration
-    11):** Integrating 13 pure NASA GEDI vertical waveform & biomass
-    features (`162 → 175` predictors, exported via Google Earth Engine
-    at 500 m `EPSG:5070`) drove new all-time highs across **every single
-    structural and species metric**:
-    - **Canopy Height (`tree_height_m`):** `gedi_fhd_mean`,
-      `gedi_rh98_mean`, and `gedi_rh98_x_cover` jumped straight to
-      **\#1, \#2, and \#3 in variable importance**, lifting overall 50
-      km spatial CV to **R² = 0.657 (`RMSE = 5.76 m`, `MAE = 4.03 m`)**,
-      FIA height $R^2$ to **0.541**, and `2024+` temporal holdout to
-      **R² = 0.681 (`RMSE = 5.52 m`, `MAE = 3.68 m`, PI width
-      `16.5 m`)**!
-    - **12-Class Dominant Community Meta-Classifier:** Overall spatial
-      CV jumped `+1.1%` to **59.8%** (**Macro-F1 0.468**, **balanced
-      accuracy 0.717**), fuzzed FIA jumped `+1.7%` to **53.5%** (70.4%
-      exact AIM), and `2024+` temporal holdout climbed `+1.8%` to
-      **65.7% accuracy, 0.527 macro-F1, and 0.744 balanced accuracy**!
-    - **Species Presence & Basal Area:** Mean presence **ROC-AUC =
-      0.932** and **PR-AUC = 0.741** (`pinyon_pine 0.974`,
-      `white_grand_fir 0.954`, `lodgepole_pine 0.953`,
-      `ponderosa_jeffrey_pine 0.945`), Total Live Tree BA climbed to
-      **R² = 0.385 (`RMSE = 11.82 m²/ha`)**, and conditional BA hit 7.91
-      m²/ha (`aspen R² = 0.217`, `engelmann_spruce R² = 0.216`).
+1.  **Visual Quality, Sharp 30 m Forest/Water Gate & Exact-Plot
+    Weighting (Iteration 12):** Building on Iteration 11’s NASA GEDI
+    L2A/L2B/L4B 500 m LiDAR sweep (`175` predictors, **`0.933`** ROC-AUC
+    / **`0.741`** PR-AUC, **`0.681`** `2024+` height $R^2$ / `3.68 m`
+    MAE, **`65.7%`** `2024+` 12-class accuracy / `0.527` Macro-F1),
+    Iteration 12 resolved the major 30 m map artifacts discovered in
+    QGIS visual review:
+    - **Exact-Weighted `cover_tree_pct` (`exact_weight = 4.0`):**
+      Up-weighting exact 30 m BLM AIM plots relative to fuzzed FIA
+      lifted exact-coordinate tree canopy cover from
+      $R^2 = 0.716 \rightarrow$ **R² = 0.762 (`RMSE = 11.1%`,
+      `MAE = 7.9%`)**—nearly 2 percentage points better than NLCD TCC
+      (~13% CONUS RMSE) under strict 50 km spatial block CV.
+    - **Sharp 30 m Forest Mask (`model_forest_mask`) + Spectral
+      Water/Barren Gate:** A dedicated 30 m-only 3-engine binary forest
+      classifier (`0.956` ROC-AUC / `0.967` PR-AUC on exact plots)
+      paired with physical Landsat `NDVI < 0.14 | MNDWI > 0.05` masking
+      eliminated 500 m GEDI/focal bleed—dropping barren/water/granite
+      forest hallucinations from **`15.3% → 0.0%`** (`0.0%` median
+      cover, `0.0 m` height).
+    - **Forest-Masked `3×3` Gaussian Stand Smoothing & Canonical QGIS
+      `.qml`:** Applying weight-normalized `3×3` Gaussian smoothing to
+      species probabilities strictly inside the 30 m forest mask cut
+      adjacent-pixel salt-and-pepper class flips on the `45×45 km` Front
+      Range tile (`r12_c09`) from **`18.6% → 5.1%`** while keeping 30 m
+      forest boundaries razor-sharp, with fixed canonical species IDs
+      (`config/tree_species_groups.yml`) and auto-generated `.qml`
+      symbology.
 2.  **Public LANDFIRE Reference Database (LFRDB) Audit:** Inspecting
     `SW_Public_LFRDB_LF2025.accdb` across the Southern Rockies showed
     that `97%` of `2018+` plots (`3,515 / 3,610`) are already BLM AIM
@@ -226,8 +232,8 @@ aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted
 3.  **Next high-leverage steps:**
     - **Phase 2 Regional Mapping:** Launch resumable 30 m tiled
       prediction across the full Southern Rockies ecoregion (`129` 45×45
-      km tiles, `145,702 km²`) using the Iteration 11 GEDI-powered
-      `vmap_trees_sr` bundle (`20261225T213641Z-be9ec`).
+      km tiles, `145,702 km²`) using the Iteration 12 `vmap_trees_sr`
+      bundle (`20261225T220541Z-e2acc`).
     - **Shrub & Functional Group Expansion:** Replicate the same
       `config/*_species_groups.yml` + hurdle + meta-stack pipeline for
       **Western US shrub species groups** and overlapping functional
