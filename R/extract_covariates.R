@@ -381,6 +381,7 @@ assemble_training_table <- function(
   }
 
   out <- compute_phenology_deltas(out)
+  out <- compute_sentinel_deltas(out)
 
   if (isTRUE(use_fia_plot_topo) && "source" %in% names(out)) {
     is_fia <- out$source == "fia"

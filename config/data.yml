@@ -63,6 +63,33 @@ temporal:
       max_cloud_cover: 60
       max_scenes_per_tile: 1
       mask_snow: false
+  sentinel_workers: 24
+  sentinel1_seasons:
+    summer:
+      start_mmdd: "06-15"
+      end_mmdd: "09-15"
+      max_scenes_per_track: 2
+      buffer_m: 15
+    winter:
+      start_mmdd: "11-16"
+      end_mmdd: "03-31"
+      max_scenes_per_track: 2
+      buffer_m: 15
+  sentinel2_seasons:
+    summer:
+      start_mmdd: "06-15"
+      end_mmdd: "09-15"
+      max_cloud_cover: 35
+      max_scenes_per_tile: 2
+      mask_snow: true
+      buffer_m: 15
+    fall:
+      start_mmdd: "09-16"
+      end_mmdd: "11-15"
+      max_cloud_cover: 45
+      max_scenes_per_tile: 2
+      mask_snow: true
+      buffer_m: 15
 
 data_sources:
   blm_aim:
@@ -80,6 +107,12 @@ data_sources:
   landsat:
     stac_url: "https://planetarycomputer.microsoft.com/api/stac/v1"
     collection: "landsat-c2-l2"
+  sentinel1:
+    stac_url: "https://planetarycomputer.microsoft.com/api/stac/v1"
+    collection: "sentinel-1-rtc"
+  sentinel2:
+    stac_url: "https://earth-search.aws.element84.com/v1"
+    collection: "sentinel-2-l2a"
   dem_3dep:
     stac_url: "https://planetarycomputer.microsoft.com/api/stac/v1"
     collection: "3dep-seamless"

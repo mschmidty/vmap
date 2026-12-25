@@ -334,6 +334,82 @@ list(
     format = "file"
   ),
 
+  # Sentinel-1 RTC (summer + winter SAR) & Sentinel-2 L2A (summer + fall Red-Edge)
+  tar_target(
+    staged_cov_s1_summer,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_s1_summer.qs2"),
+      extract_fn = extract_s1_points_stac,
+      start_mmdd = data_config$temporal$sentinel1_seasons$summer$start_mmdd,
+      end_mmdd = data_config$temporal$sentinel1_seasons$summer$end_mmdd,
+      max_scenes_per_track = data_config$temporal$sentinel1_seasons$summer$max_scenes_per_track,
+      buffer_m = data_config$temporal$sentinel1_seasons$summer$buffer_m,
+      prefix = "s1_",
+      workers = as.integer(data_config$temporal$sentinel_workers),
+      stac_url = data_config$data_sources$sentinel1$stac_url,
+      collection = data_config$data_sources$sentinel1$collection
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_s1_winter,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_s1_winter.qs2"),
+      extract_fn = extract_s1_points_stac,
+      start_mmdd = data_config$temporal$sentinel1_seasons$winter$start_mmdd,
+      end_mmdd = data_config$temporal$sentinel1_seasons$winter$end_mmdd,
+      max_scenes_per_track = data_config$temporal$sentinel1_seasons$winter$max_scenes_per_track,
+      buffer_m = data_config$temporal$sentinel1_seasons$winter$buffer_m,
+      prefix = "s1_winter_",
+      workers = as.integer(data_config$temporal$sentinel_workers),
+      stac_url = data_config$data_sources$sentinel1$stac_url,
+      collection = data_config$data_sources$sentinel1$collection
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_s2_summer,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_s2_summer.qs2"),
+      extract_fn = extract_s2_points_stac,
+      start_mmdd = data_config$temporal$sentinel2_seasons$summer$start_mmdd,
+      end_mmdd = data_config$temporal$sentinel2_seasons$summer$end_mmdd,
+      max_cloud_cover = data_config$temporal$sentinel2_seasons$summer$max_cloud_cover,
+      max_scenes_per_tile = data_config$temporal$sentinel2_seasons$summer$max_scenes_per_tile,
+      mask_snow = isTRUE(
+        data_config$temporal$sentinel2_seasons$summer$mask_snow
+      ),
+      buffer_m = data_config$temporal$sentinel2_seasons$summer$buffer_m,
+      prefix = "s2_",
+      workers = as.integer(data_config$temporal$sentinel_workers),
+      stac_url = data_config$data_sources$sentinel2$stac_url,
+      collection = data_config$data_sources$sentinel2$collection
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_s2_fall,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_s2_fall.qs2"),
+      extract_fn = extract_s2_points_stac,
+      start_mmdd = data_config$temporal$sentinel2_seasons$fall$start_mmdd,
+      end_mmdd = data_config$temporal$sentinel2_seasons$fall$end_mmdd,
+      max_cloud_cover = data_config$temporal$sentinel2_seasons$fall$max_cloud_cover,
+      max_scenes_per_tile = data_config$temporal$sentinel2_seasons$fall$max_scenes_per_tile,
+      mask_snow = isTRUE(data_config$temporal$sentinel2_seasons$fall$mask_snow),
+      buffer_m = data_config$temporal$sentinel2_seasons$fall$buffer_m,
+      prefix = "s2_fall_",
+      workers = as.integer(data_config$temporal$sentinel_workers),
+      stac_url = data_config$data_sources$sentinel2$stac_url,
+      collection = data_config$data_sources$sentinel2$collection
+    ),
+    format = "file"
+  ),
+
   # 9x9 km aligned 30m smoke-tile covariate COG stack for prediction verification
   tar_target(
     smoke_cov_stack_2024,

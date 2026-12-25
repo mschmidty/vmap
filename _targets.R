@@ -115,7 +115,37 @@ tree_predictor_cols <- c(
   "prism_tmin_jan",
   "prism_tmax_jul",
   "prism_temp_range",
-  "prism_vpdmax_summer"
+  "prism_vpdmax_summer",
+  "s1_vv_db",
+  "s1_vh_db",
+  "s1_vh_vv_db",
+  "s1_rvi",
+  "s1_winter_vv_db",
+  "s1_winter_vh_db",
+  "s1_winter_vh_vv_db",
+  "s1_winter_rvi",
+  "s1_d_vh_sum_win",
+  "s1_d_vh_vv_sum_win",
+  "s2_re1",
+  "s2_re2",
+  "s2_re3",
+  "s2_nir_n",
+  "s2_swir1",
+  "s2_ndre1",
+  "s2_ndre2",
+  "s2_cire",
+  "s2_ndmi_n",
+  "s2_fall_re1",
+  "s2_fall_re2",
+  "s2_fall_re3",
+  "s2_fall_nir_n",
+  "s2_fall_swir1",
+  "s2_fall_ndre1",
+  "s2_fall_ndre2",
+  "s2_fall_cire",
+  "s2_fall_ndmi_n",
+  "s2_d_ndre1_sum_fall",
+  "s2_d_cire_sum_fall"
 )
 
 proc_dir <- cfg$processed_dir
@@ -166,7 +196,11 @@ list(
           "cov_landsat_spring.qs2",
           "cov_landsat_fall.qs2",
           "cov_landsat_winter.qs2",
-          "cov_prism_seasonal.qs2"
+          "cov_prism_seasonal.qs2",
+          "cov_s1_summer.qs2",
+          "cov_s1_winter.qs2",
+          "cov_s2_summer.qs2",
+          "cov_s2_fall.qs2"
         )
       )
       present <- paths[file.exists(paths)]

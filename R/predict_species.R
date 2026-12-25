@@ -240,30 +240,45 @@ build_covariate_stack_tile <- function(
     )
   }
 
-  prism_path <- build_prism_raster_stack(
-    template_grid = template_grid,
-    year = year,
-    out_path = file.path(out_dir, sprintf("prism_%d.tif", year)),
-    vars = unlist(config$data_sources$prism$vars),
-    seasonal = isTRUE(config$data_sources$prism$seasonal),
-    res = config$data_sources$prism$resolution,
-    api_base = config$data_sources$prism$api_base
-  )
+  prism_target <- file.path(out_dir, sprintf("prism_%d.tif", year))
+  prism_path <- if (file.exists(prism_target)) {
+    prism_target
+  } else {
+    build_prism_raster_stack(
+      template_grid = template_grid,
+      year = year,
+      out_path = prism_target,
+      vars = unlist(config$data_sources$prism$vars),
+      seasonal = isTRUE(config$data_sources$prism$seasonal),
+      res = config$data_sources$prism$resolution,
+      api_base = config$data_sources$prism$api_base
+    )
+  }
 
-  soil_path <- build_soilgrids_raster_stack(
-    template_grid = template_grid,
-    out_path = file.path(out_dir, "soilgrids.tif"),
-    props = unlist(config$data_sources$soilgrids$props),
-    depth = config$data_sources$soilgrids$depth,
-    wcs_url = config$data_sources$soilgrids$wcs_url
-  )
+  soil_target <- file.path(out_dir, "soilgrids.tif")
+  soil_path <- if (file.exists(soil_target)) {
+    soil_target
+  } else {
+    build_soilgrids_raster_stack(
+      template_grid = template_grid,
+      out_path = soil_target,
+      props = unlist(config$data_sources$soilgrids$props),
+      depth = config$data_sources$soilgrids$depth,
+      wcs_url = config$data_sources$soilgrids$wcs_url
+    )
+  }
 
-  mtbs_path <- build_mtbs_raster_stack(
-    template_grid = template_grid,
-    mtbs_perims = mtbs_perims,
-    year = year,
-    out_path = file.path(out_dir, sprintf("mtbs_%d.tif", year))
-  )
+  mtbs_target <- file.path(out_dir, sprintf("mtbs_%d.tif", year))
+  mtbs_path <- if (file.exists(mtbs_target)) {
+    mtbs_target
+  } else {
+    build_mtbs_raster_stack(
+      template_grid = template_grid,
+      mtbs_perims = mtbs_perims,
+      year = year,
+      out_path = mtbs_target
+    )
+  }
 
   paths <- c(
     landsat = ls_path,
@@ -272,6 +287,50 @@ build_covariate_stack_tile <- function(
     soilgrids = soil_path,
     mtbs = mtbs_path
   )
+
+  if (
+    !is.null(config$data_sources$sentinel1) &&
+      !is.null(config$temporal$sentinel1_seasons)
+  ) {
+    s1_target <- file.path(out_dir, sprintf("s1_%d.tif", year))
+    s1_ok <- file.exists(s1_target) &&
+      "s1_d_vh_sum_win" %in% names(terra::rast(s1_target))
+    s1_path <- if (s1_ok) {
+      s1_target
+    } else {
+      build_s1_seasonal_composite(
+        template_grid = template_grid,
+        year = year,
+        seasons_cfg = config$temporal$sentinel1_seasons,
+        out_path = s1_target,
+        stac_url = config$data_sources$sentinel1$stac_url,
+        collection = config$data_sources$sentinel1$collection
+      )
+    }
+    paths <- c(paths, sentinel1 = s1_path)
+  }
+
+  if (
+    !is.null(config$data_sources$sentinel2) &&
+      !is.null(config$temporal$sentinel2_seasons)
+  ) {
+    s2_target <- file.path(out_dir, sprintf("s2_%d.tif", year))
+    s2_ok <- file.exists(s2_target) &&
+      "s2_d_ndre1_sum_fall" %in% names(terra::rast(s2_target))
+    s2_path <- if (s2_ok) {
+      s2_target
+    } else {
+      build_s2_seasonal_composite(
+        template_grid = template_grid,
+        year = year,
+        seasons_cfg = config$temporal$sentinel2_seasons,
+        out_path = s2_target,
+        stac_url = config$data_sources$sentinel2$stac_url,
+        collection = config$data_sources$sentinel2$collection
+      )
+    }
+    paths <- c(paths, sentinel2 = s2_path)
+  }
 
   purrr::walk(paths, function(p) {
     assert_grid_aligned(terra::rast(p), template_grid, check_extent = TRUE)
