@@ -89,7 +89,7 @@ tibble::tibble(
 ```{r bench-height-table}
 tibble::tibble(
   Product = c(
-    "vmap — Southern Rockies (50 km spatial CV, harmonized tree_height_m)",
+    "vmap — Southern Rockies (50 km spatial CV, harmonized tree_height_m + GEDI)",
     "GLAD GEDI + Landsat 30 m (Potapov et al. 2021 — vs. GEDI)",
     "GLAD GEDI + Landsat 30 m (Potapov et al. 2021 — vs. airborne lidar)",
     "LANDFIRE Remap EVH (Western regional prototypes)",
@@ -117,7 +117,7 @@ tibble::tibble(
     "80.0% class match within plot radius"
   ),
   Notes = c(
-    sprintf("N = %d plots (FIA + treeless AIM), bias = %+.3f m, no GEDI/lidar", mc_hgt$cv_metrics$n, mc_hgt$cv_metrics$bias),
+    sprintf("N = %d plots (FIA + treeless AIM), bias = %+.3f m, NASA GEDI L2A/L2B/L4B 500 m", mc_hgt$cv_metrics$n, mc_hgt$cv_metrics$bias),
     "Global GEDI LiDAR-trained Landsat forest height",
     "Independent airborne lidar validation across biomes",
     "Binned height classes vs. field/lidar plots",
@@ -127,7 +127,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** Without any GEDI or airborne LiDAR predictors, `vmap`'s multi-scale focal multi-sensor ensemble (`r sprintf("%.2f m", mc_hgt$cv_metrics$rmse)` RMSE, `r sprintf("%.2f m", mc_hgt$cv_metrics$mae)` MAE, **$R^2 = `r sprintf("%.3f", mc_hgt$cv_metrics$rsq)`$**; `2024+` holdout $R^2 = `r sprintf("%.3f", mc_hgt$temporal_metrics$rsq)`$, `r sprintf("%.2f m", mc_hgt$temporal_metrics$mae)` MAE) **outperforms published global GLAD GEDI+Landsat 30 m canopy height (`6.60 m` / `9.07 m` RMSE, `R² = 0.62` / `0.61`)** under strict 50 km spatial block CV while maintaining calibrated 90% prediction intervals (`r sprintf("%.1f%%", 100 * mc_hgt$cv_metrics$coverage)` empirical coverage).
+**Takeaway:** Integrating official NASA GEDI L2A/L2B/L4B 500 m LiDAR structure (`gedi_fhd_mean`, `gedi_rh98_mean`, `gedi_rh98_x_cover` ranking #1–#3) lifts `vmap` to **`r sprintf("%.2f m", mc_hgt$cv_metrics$rmse)` RMSE, `r sprintf("%.2f m", mc_hgt$cv_metrics$mae)` MAE, and $R^2 = `r sprintf("%.3f", mc_hgt$cv_metrics$rsq)`$** (`2024+` holdout **$R^2 = `r sprintf("%.3f", mc_hgt$temporal_metrics$rsq)`$**, `r sprintf("%.2f m", mc_hgt$temporal_metrics$rmse)` RMSE, `r sprintf("%.2f m", mc_hgt$temporal_metrics$mae)` MAE)—decisively outperforming published global **GLAD GEDI+Landsat 30 m canopy height (`6.60 m` / `9.07 m` RMSE, `R² = 0.62` / `0.61`)** under strict 50 km spatial block CV while maintaining calibrated 90% prediction intervals (`r sprintf("%.1f%%", 100 * mc_hgt$cv_metrics$coverage)` empirical coverage).
 
 ## 3. Dominant Tree Species Group & Species Presence
 
@@ -189,7 +189,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** Plot-level 30 m basal area is notoriously noisy even with true FIA coordinates (Bell et al., 2015), and `vmap` faces the additional ~0.5–1.0 mi public FIA fuzzing ceiling. Adding 250 m / 500 m multi-scale focal Landsat, Sentinel-1 SAR, 3DEP context, and 10-year disturbance trajectories lifted `vmap` to **`r sprintf("R² = %.3f", tc$total_ba_metrics$rsq)`** and **`r sprintf("%.2f m²/ha", tc$total_ba_metrics$rmse)` RMSE** (`0.394` on Sentinel-era `2018–2023` plots) and pushed per-group conditional BA RMSE below `8.0 m²/ha` (`r sprintf("%.2f m²/ha", ens_ba$mean_rmse)`, up to `R² = 0.213` for aspen and `0.203` for Engelmann spruce) purely from public fuzzed FIA plots. Further gains toward stand-scale operational products (LEMMA/BIGMAP) will come from GEDI spaceborne LiDAR structure.
+**Takeaway:** Plot-level 30 m basal area is notoriously noisy even with true FIA coordinates (Bell et al., 2015), and `vmap` faces the additional ~0.5–1.0 mi public FIA fuzzing ceiling. Combining 250 m / 500 m multi-scale focal context, 10-year disturbance trajectories, and official NASA GEDI L2A/L2B/L4B 500 m LiDAR lifted `vmap` to **`r sprintf("R² = %.3f", tc$total_ba_metrics$rsq)`** and **`r sprintf("%.2f m²/ha", tc$total_ba_metrics$rmse)` RMSE** (`11.74` direct) and pushed per-group conditional BA RMSE to **`r sprintf("%.2f m²/ha", ens_ba$mean_rmse)`** (`aspen R² = 0.217`, `engelmann_spruce R² = 0.216`) purely from public fuzzed FIA plots.
 
 ## References
 
