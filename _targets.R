@@ -10,6 +10,7 @@ tar_option_set(
   packages = c(
     "dplyr",
     "lightgbm",
+    "pins",
     "purrr",
     "qs2",
     "ranger",
@@ -153,7 +154,12 @@ pred_yr <- as.integer(cfg$prediction_year)
 
 list(
   tar_target(model_config_file, "config/model.yml", format = "file"),
-  tar_target(model_config, yaml::read_yaml(model_config_file)),
+  tar_target(raw_model_config, yaml::read_yaml(model_config_file)),
+  tar_target(
+    model_config,
+    raw_model_config[setdiff(names(raw_model_config), "registry")]
+  ),
+  tar_target(registry_config, raw_model_config$registry),
 
   # Tracked staged inputs from Stage A (_targets_data.R)
   tar_target(
@@ -504,6 +510,45 @@ list(
         } else {
           NULL
         }
+      )
+    }
+  ),
+
+  # Versioned pins model bundle + append-only experiment ledger (experiments/runs.csv)
+  tar_target(
+    tree_model_registry,
+    {
+      if (!isTRUE(registry_config$enabled)) {
+        return(NULL)
+      }
+      register_model_run(
+        group_models = tree_hurdle_models,
+        total_ba_model = tree_total_ba_model,
+        cover_tree_model = model_cover_tree,
+        canopy_height_model = model_canopy_height,
+        community_meta_model = if (
+          isTRUE(model_config$tree_species$community_meta_enabled)
+        ) {
+          tree_community_meta_model
+        } else {
+          NULL
+        },
+        community_eval = tree_community_eval,
+        model_config = model_config,
+        data_files = c(
+          harmonized_plots_file,
+          cov_landsat_summer_file,
+          cov_3dep_file,
+          cov_prism_file,
+          cov_soilgrids_file,
+          cov_mtbs_file,
+          optional_seasonal_cov_manifest$path
+        ),
+        board_path = registry_config$board_path,
+        pin_name = registry_config$pin_name,
+        ledger_path = registry_config$ledger_path,
+        run_label = registry_config$run_label,
+        max_versions = registry_config$max_versions
       )
     }
   )

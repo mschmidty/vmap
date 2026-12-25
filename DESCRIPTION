@@ -16,6 +16,7 @@ Imports:
     jsonlite,
     lightgbm,
     parsnip,
+    pins,
     purrr,
     qs2,
     ranger,
