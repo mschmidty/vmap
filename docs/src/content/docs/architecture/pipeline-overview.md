@@ -13,7 +13,7 @@ Slow cloud/API extractions are separated from rapid modeling iteration at `data/
 
 | Stage | Entry Point | Config | Store | Responsibility |
 | :--- | :--- | :--- | :--- | :--- |
-| **Stage A (Acquisition & Staging)** | `_targets_data.R` | `config/data.yml` | `_targets_data/` | EPA AOI, BLM AIM, NEON, FIA SQLite extraction, MTBS, SoilGrids, 3DEP + HLI, PRISM (annual & seasonal), per-season Landsat C2 L2, and smoke-tile covariate COGs. Writes compact `.qs2` tables to `data/processed/`. |
+| **Stage A (Acquisition & Staging)** | `_targets_data.R` | `config/data.yml` | `_targets_data/` | EPA AOI, BLM AIM, NEON, FIA SQLite extraction, MTBS, SoilGrids, 3DEP + HLI, PRISM (annual & seasonal), 4-season Landsat C2 L2, 2-season Sentinel-1 RTC SAR, 2-season Sentinel-2 L2A Red-Edge, and smoke-tile covariate COGs. Writes compact `.qs2` tables to `data/processed/`. |
 | **Stage B (Offline Modeling & Prediction)** | `_targets.R` | `config/model.yml` + `config/tree_species_groups.yml` | `_targets/` | Reads staged `data/processed/*.qs2` via `format = "file"` hash tracking. Runs taxonomy rollup, `plot_id`-grouped spatial block CV, 3-engine hurdle ensembles (`ranger` + `lightgbm` + `xgboost`), community evaluation, and block-streamed 30 m COG prediction in **~34 seconds** offline. |
 
 ### Incremental Extraction

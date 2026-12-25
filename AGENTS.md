@@ -47,8 +47,8 @@ Instructions and project context for AI coding agents working in `vmap`.
   - **Location:** local path for now during experimentation
   - **Sensitivity / Privacy:** True FIA coordinates are restricted — NEVER commit, log, print, or upload raw coordinates or plot-level data
 - **Predictors / Covariates:**
-  - **Remote Sensing:** Landsat Collection 2
-  - **Climate & Weather:** PRISM
+  - **Remote Sensing:** Landsat Collection 2 (4-season), Sentinel-1 RTC SAR (summer + winter), Sentinel-2 L2A Red-Edge (summer + fall)
+  - **Climate & Weather:** PRISM (annual + seasonal)
   - **Topography & Soils:** 3DEP DEM derivatives, SoilGrids
   - **Disturbance & Ancillary:** MTBS
 - **Storage Policy:**

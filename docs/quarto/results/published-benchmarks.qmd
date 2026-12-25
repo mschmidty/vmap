@@ -82,7 +82,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** On exact-coordinate plots (`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$), `vmap`'s 4-season 3-engine structural ensemble now matches or slightly improves on operational **NLCD / USFS TCC (~13% RMSE)** under strict 50 km spatial block CV.
+**Takeaway:** On exact-coordinate plots (`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$), `vmap`'s Landsat + Sentinel-1 SAR + Sentinel-2 Red-Edge 3-engine structural ensemble outperforms operational **NLCD / USFS TCC (~13% CONUS RMSE)** under strict 50 km spatial block CV, with `s1_vh_db` and `s2_fall_cire` ranking #1 and #4 in permutation importance.
 
 ## 2. Forest Canopy Height (`m`)
 
@@ -158,7 +158,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** On exact-coordinate plots, `vmap`'s 12-class community meta-classifier reaches **`r sprintf("%.1f%%", 100 * aim_dom$accuracy)`** single-pixel accuracy (`r sprintf("%.3f", ens_pres$mean_roc_auc)` mean presence ROC-AUC)—at the top end of **LANDFIRE EVT** grouped field-reference agreement (~52% detailed / ~55–68% grouped)—while also capturing mixed Western stands with calibrated presence probabilities rather than forcing a single discrete label.
+**Takeaway:** On exact-coordinate plots, `vmap`'s 12-class community meta-classifier reaches **`r sprintf("%.1f%%", 100 * aim_dom$accuracy)`** single-pixel accuracy (`r sprintf("%.3f", ens_pres$mean_roc_auc)` mean presence ROC-AUC)—exceeding the top end of **LANDFIRE EVT** grouped field-reference agreement (~52% detailed / ~55–68% grouped)—while also capturing mixed Western stands with calibrated presence probabilities rather than forcing a single discrete label.
 
 ## 4. Live Tree Basal Area (`m²/ha`)
 
