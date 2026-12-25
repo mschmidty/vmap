@@ -40,6 +40,8 @@ outputs/
 *.qs2
 *.rds
 *.Rds
+*.db
+*.sqlite
 
 # Allow small non-sensitive test fixtures
 !tests/fixtures/**
@@ -47,12 +49,15 @@ outputs/
 # Secrets & environment
 .env
 .env.*
+.Renviron
+.Renviron.*
 *.pem
 *.key
 
 # OS / editor
 .DS_Store
 Thumbs.db
+.antigravity/
 
 # Astro docs build & Quarto scratch caches
 docs/node_modules/
