@@ -215,7 +215,7 @@ list(
     )
   ),
 
-  # Structural baseline models (canopy cover, canopy height, harmonized tree cover)
+  # Structural baseline model for pooled canopy cover (kept for historical comparison)
   tar_target(
     splits_canopy_cover,
     make_spatial_temporal_splits(
@@ -234,58 +234,6 @@ list(
     fit_baseline_rf(
       splits_canopy_cover,
       target_col = "canopy_cover_pct",
-      predictor_cols = base_predictor_cols,
-      lower_bound = 0,
-      upper_bound = 100,
-      num_trees = 300L,
-      seed = model_config$seed,
-      num_threads = 8L
-    )
-  ),
-  tar_target(
-    splits_canopy_height,
-    make_spatial_temporal_splits(
-      training_table,
-      target_col = "canopy_height_m",
-      v = model_config$cv$v,
-      default_block_size_m = model_config$cv$default_block_size_m,
-      temporal_holdout_year = model_config$cv$temporal_holdout_year,
-      grouping_col = model_config$cv$grouping_col,
-      strata_col = model_config$cv$strata_col,
-      seed = model_config$seed
-    )
-  ),
-  tar_target(
-    model_canopy_height,
-    fit_baseline_rf(
-      splits_canopy_height,
-      target_col = "canopy_height_m",
-      predictor_cols = base_predictor_cols,
-      lower_bound = 0,
-      upper_bound = NULL,
-      num_trees = 300L,
-      seed = model_config$seed,
-      num_threads = 8L
-    )
-  ),
-  tar_target(
-    splits_cover_tree,
-    make_spatial_temporal_splits(
-      training_table,
-      target_col = "cover_tree_pct",
-      v = model_config$cv$v,
-      default_block_size_m = model_config$cv$default_block_size_m,
-      temporal_holdout_year = model_config$cv$temporal_holdout_year,
-      grouping_col = model_config$cv$grouping_col,
-      strata_col = model_config$cv$strata_col,
-      seed = model_config$seed
-    )
-  ),
-  tar_target(
-    model_cover_tree,
-    fit_baseline_rf(
-      splits_cover_tree,
-      target_col = "cover_tree_pct",
       predictor_cols = base_predictor_cols,
       lower_bound = 0,
       upper_bound = 100,
@@ -366,6 +314,38 @@ list(
     )
   ),
 
+  # 4-season 3-engine structural ensembles on shared spatial CV folds
+  tar_target(
+    model_cover_tree,
+    fit_structural_ensemble(
+      splits_obj = tree_shared_splits,
+      target_col = "cover_tree_pct",
+      predictor_cols = tree_predictor_cols,
+      engines = unlist(model_config$tree_species$engines),
+      ensemble_method = model_config$tree_species$ensemble_method,
+      lower_bound = 0,
+      upper_bound = 100,
+      num_trees = as.integer(model_config$tree_species$num_trees),
+      seed = model_config$seed,
+      num_threads = 8L
+    )
+  ),
+  tar_target(
+    model_canopy_height,
+    fit_structural_ensemble(
+      splits_obj = tree_shared_splits,
+      target_col = "canopy_height_m",
+      predictor_cols = tree_predictor_cols,
+      engines = unlist(model_config$tree_species$engines),
+      ensemble_method = model_config$tree_species$ensemble_method,
+      lower_bound = 0,
+      upper_bound = NULL,
+      num_trees = as.integer(model_config$tree_species$num_trees),
+      seed = model_config$seed,
+      num_threads = 8L
+    )
+  ),
+
   # Dynamically branched two-stage hurdle multi-model ensembles per tree group
   tar_target(
     tree_hurdle_models,
@@ -397,6 +377,21 @@ list(
     )
   ),
   tar_target(
+    tree_community_meta_model,
+    fit_community_meta_classifier(
+      splits_obj = tree_shared_splits,
+      group_models = tree_hurdle_models,
+      total_ba_model = tree_total_ba_model,
+      cover_tree_model = model_cover_tree,
+      canopy_height_model = model_canopy_height,
+      engines = unlist(model_config$tree_species$engines),
+      prior_adjust_alpha = model_config$tree_species$community_prior_adjust_alpha,
+      num_trees = as.integer(model_config$tree_species$num_trees),
+      seed = model_config$seed,
+      num_threads = 8L
+    )
+  ),
+  tar_target(
     tree_community_eval,
     derive_community_predictions(
       group_models = tree_hurdle_models,
@@ -405,6 +400,13 @@ list(
         isTRUE(model_config$tree_species$reconcile_total_ba)
       ) {
         tree_total_ba_model
+      } else {
+        NULL
+      },
+      community_meta_model = if (
+        isTRUE(model_config$tree_species$community_meta_enabled)
+      ) {
+        tree_community_meta_model
       } else {
         NULL
       }
@@ -456,6 +458,15 @@ list(
           isTRUE(model_config$tree_species$reconcile_total_ba)
         ) {
           tree_total_ba_model
+        } else {
+          NULL
+        },
+        cover_tree_model = model_cover_tree,
+        canopy_height_model = model_canopy_height,
+        community_meta_model = if (
+          isTRUE(model_config$tree_species$community_meta_enabled)
+        ) {
+          tree_community_meta_model
         } else {
           NULL
         }

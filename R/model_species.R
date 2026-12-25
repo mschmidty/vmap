@@ -1417,6 +1417,916 @@ predict_total_tree_ba_df <- function(total_ba_model, new_df, hydrated = NULL) {
   )
 }
 
+#' Fit a multi-model structural regression ensemble on shared spatial folds
+#'
+#' Trains a leak-free 3-engine (`ranger`, `lightgbm`, `xgboost`) nested OOF
+#' convex-stacking ensemble for continuous forest structure targets (such as
+#' `cover_tree_pct` and `canopy_height_m`) on `splits_obj`, with OOF-calibrated
+#' 90% prediction intervals and source/precision stratified evaluation.
+#'
+#' @param splits_obj Shared spatial/temporal splits from
+#'   [make_spatial_temporal_splits()].
+#' @param target_col Character continuous target column name.
+#' @param predictor_cols Character vector of numeric predictor column names.
+#' @param engines Character vector of base learners.
+#' @param ensemble_method Character `"convex_stack"` or `"equal_blend"`.
+#' @param lower_bound Optional numeric lower clamp (e.g. `0`).
+#' @param upper_bound Optional numeric upper clamp (e.g. `100`).
+#' @param num_trees Integer trees / boosting rounds. Defaults to `300L`.
+#' @param seed Integer random seed. Defaults to `2026L`.
+#' @param num_threads Integer CPU threads. Defaults to `4L`.
+#'
+#' @return A list with `target`, `predictor_cols`, `engines`, `weights`,
+#'   `interval_cal`, `cv_metrics`, `cv_metrics_by_source`,
+#'   `cv_metrics_by_precision`, `engine_comparison`, `temporal_metrics`,
+#'   `cv_predictions`, `temporal_predictions`, `final_recipe`, `final_fits`,
+#'   and `variable_importance`.
+fit_structural_ensemble <- function(
+  splits_obj,
+  target_col,
+  predictor_cols,
+  engines = c("ranger", "lightgbm", "xgboost"),
+  ensemble_method = c("convex_stack", "equal_blend"),
+  lower_bound = 0,
+  upper_bound = NULL,
+  num_trees = 300L,
+  seed = 2026L,
+  num_threads = 4L
+) {
+  ensemble_method <- match.arg(ensemble_method)
+  engines <- unique(match.arg(
+    engines,
+    choices = c("ranger", "lightgbm", "xgboost"),
+    several.ok = TRUE
+  ))
+  avail_preds <- intersect(predictor_cols, names(splits_obj$train))
+
+  clamp_vals <- function(x) {
+    if (!is.null(lower_bound)) {
+      x <- pmax(x, lower_bound)
+    }
+    if (!is.null(upper_bound)) {
+      x <- pmin(x, upper_bound)
+    }
+    x
+  }
+
+  id_cols <- intersect(
+    c(
+      "plot_id",
+      "source",
+      "source_plot_id",
+      "obs_year",
+      "coord_precision",
+      "ecoregion_l3",
+      target_col
+    ),
+    names(splits_obj$train)
+  )
+
+  fold_dfs <- purrr::imap(splits_obj$resamples$splits, function(sp, i) {
+    tr <- rsample::analysis(sp)
+    te <- rsample::assessment(sp)
+    tr <- tr[!is.na(tr[[target_col]]), , drop = FALSE]
+    rec <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
+      recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+      recipes::step_zv(recipes::all_predictors()) |>
+      recipes::prep(training = tr[, avail_preds, drop = FALSE])
+    xtr <- recipes::bake(rec, new_data = NULL)
+    xte <- recipes::bake(rec, new_data = te[, avail_preds, drop = FALSE])
+    y_tr <- as.numeric(tr[[target_col]])
+
+    preds_i <- list()
+    q_lo <- rep(NA_real_, nrow(te))
+    q_hi <- rep(NA_real_, nrow(te))
+
+    for (eng in engines) {
+      fit_i <- fit_base_engine(
+        x_df = xtr,
+        y = y_tr,
+        task = "regression",
+        engine = eng,
+        num_trees = num_trees,
+        seed = seed + i * 10L,
+        num_threads = num_threads
+      )
+      preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_i, xte)
+      if (identical(eng, "ranger")) {
+        qm <- predict_base_engine(fit_i, xte, quantiles = c(0.05, 0.95))
+        q_lo <- as.numeric(qm[, 1])
+        q_hi <- as.numeric(qm[, 2])
+      }
+    }
+
+    dplyr::bind_cols(
+      tibble::tibble(fold = splits_obj$resamples$id[[i]]),
+      te[, id_cols, drop = FALSE],
+      tibble::as_tibble(preds_i),
+      tibble::tibble(.rf_q05 = q_lo, .rf_q95 = q_hi)
+    )
+  })
+
+  cv_df <- dplyr::bind_rows(fold_dfs)
+  p_cols <- paste0("pred_", engines)
+  cv_df$.pred_equal <- clamp_vals(rowMeans(as.matrix(cv_df[,
+    p_cols,
+    drop = FALSE
+  ])))
+  cv_df$.pred_stack <- NA_real_
+  cv_df$.pred <- NA_real_
+  cv_df$.pred_lower <- NA_real_
+  cv_df$.pred_upper <- NA_real_
+
+  for (f in unique(cv_df$fold)) {
+    in_f <- cv_df$fold == f
+    ok_out <- !in_f & !is.na(cv_df[[target_col]])
+    w_f <- fit_convex_ensemble_weights(
+      cv_df[ok_out, p_cols, drop = FALSE],
+      cv_df[[target_col]][ok_out],
+      task = "regression"
+    )
+    p_stack_f <- clamp_vals(as.numeric(
+      as.matrix(cv_df[in_f, p_cols, drop = FALSE]) %*% w_f
+    ))
+    cv_df$.pred_stack[in_f] <- p_stack_f
+
+    p_out <- if (identical(ensemble_method, "convex_stack")) {
+      clamp_vals(as.numeric(
+        as.matrix(cv_df[ok_out, p_cols, drop = FALSE]) %*% w_f
+      ))
+    } else {
+      cv_df$.pred_equal[ok_out]
+    }
+    p_in <- if (identical(ensemble_method, "convex_stack")) {
+      p_stack_f
+    } else {
+      cv_df$.pred_equal[in_f]
+    }
+    cv_df$.pred[in_f] <- p_in
+
+    resid_abs <- abs(cv_df[[target_col]][ok_out] - p_out)
+    has_rf_q <- all(
+      !is.na(cv_df$.rf_q05[ok_out]) & !is.na(cv_df$.rf_q95[ok_out])
+    )
+    if (has_rf_q) {
+      hw_out <- pmax((cv_df$.rf_q95[ok_out] - cv_df$.rf_q05[ok_out]) / 2, 0.25)
+      sc_90 <- as.numeric(stats::quantile(
+        resid_abs / hw_out,
+        probs = 0.90,
+        na.rm = TRUE
+      ))
+      hw_f <- pmax((cv_df$.rf_q95[in_f] - cv_df$.rf_q05[in_f]) / 2, 0.25) *
+        sc_90
+    } else {
+      hw_f <- rep(
+        as.numeric(stats::quantile(resid_abs, probs = 0.90, na.rm = TRUE)),
+        sum(in_f)
+      )
+    }
+    cv_df$.pred_lower[in_f] <- clamp_vals(p_in - hw_f)
+    cv_df$.pred_upper[in_f] <- clamp_vals(p_in + hw_f)
+  }
+  cv_df$.pred_width <- cv_df$.pred_upper - cv_df$.pred_lower
+
+  eval_df <- cv_df[!is.na(cv_df[[target_col]]), , drop = FALSE]
+  cv_metrics <- evaluate_predictions(
+    eval_df,
+    truth_col = target_col,
+    pred_col = ".pred",
+    lower_col = ".pred_lower",
+    upper_col = ".pred_upper"
+  )
+  cv_metrics_by_source <- if ("source" %in% names(eval_df)) {
+    evaluate_predictions(
+      eval_df,
+      truth_col = target_col,
+      pred_col = ".pred",
+      lower_col = ".pred_lower",
+      upper_col = ".pred_upper",
+      group_cols = "source"
+    )
+  } else {
+    NULL
+  }
+  cv_metrics_by_precision <- if ("coord_precision" %in% names(eval_df)) {
+    evaluate_predictions(
+      eval_df,
+      truth_col = target_col,
+      pred_col = ".pred",
+      lower_col = ".pred_lower",
+      upper_col = ".pred_upper",
+      group_cols = "coord_precision"
+    )
+  } else {
+    NULL
+  }
+
+  methods <- c(
+    stats::setNames(p_cols, engines),
+    equal_blend = ".pred_equal",
+    convex_stack = ".pred_stack"
+  )
+  engine_comparison <- purrr::imap(methods, function(col_nm, m_nm) {
+    tmp <- eval_df
+    tmp$.tmp <- clamp_vals(tmp[[col_nm]])
+    evaluate_predictions(tmp, target_col, ".tmp") |>
+      dplyr::mutate(model = m_nm, .before = 1L)
+  }) |>
+    dplyr::bind_rows()
+
+  weights <- if (identical(ensemble_method, "convex_stack")) {
+    w <- fit_convex_ensemble_weights(
+      eval_df[, p_cols, drop = FALSE],
+      eval_df[[target_col]],
+      task = "regression"
+    )
+    stats::setNames(as.numeric(w), engines)
+  } else {
+    stats::setNames(rep(1 / length(engines), length(engines)), engines)
+  }
+
+  resid_all <- abs(eval_df[[target_col]] - eval_df$.pred)
+  has_rf_all <- all(!is.na(eval_df$.rf_q05) & !is.na(eval_df$.rf_q95))
+  interval_cal <- if (has_rf_all && nrow(eval_df) > 0L) {
+    hw_all <- pmax((eval_df$.rf_q95 - eval_df$.rf_q05) / 2, 0.25)
+    list(
+      mode = "rf_scaled",
+      value = as.numeric(stats::quantile(
+        resid_all / hw_all,
+        probs = 0.90,
+        na.rm = TRUE
+      ))
+    )
+  } else {
+    list(
+      mode = "const",
+      value = as.numeric(stats::quantile(resid_all, probs = 0.90, na.rm = TRUE))
+    )
+  }
+
+  train_df <- sf::st_drop_geometry(splits_obj$train)
+  tr_full <- train_df[!is.na(train_df[[target_col]]), , drop = FALSE]
+  rec_full <- recipes::recipe(
+    ~.,
+    data = tr_full[, avail_preds, drop = FALSE]
+  ) |>
+    recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+    recipes::step_zv(recipes::all_predictors()) |>
+    recipes::prep(training = tr_full[, avail_preds, drop = FALSE])
+  x_full <- recipes::bake(rec_full, new_data = NULL)
+  y_full <- as.numeric(tr_full[[target_col]])
+
+  final_fits <- purrr::map(engines, function(eng) {
+    fit_base_engine(
+      x_df = x_full,
+      y = y_full,
+      task = "regression",
+      engine = eng,
+      num_trees = num_trees,
+      seed = seed,
+      num_threads = num_threads
+    )
+  })
+  names(final_fits) <- engines
+
+  vi <- if ("ranger" %in% engines) {
+    tibble::tibble(
+      variable = names(final_fits$ranger$fit$variable.importance),
+      importance = unname(as.numeric(
+        final_fits$ranger$fit$variable.importance
+      ))
+    ) |>
+      dplyr::arrange(dplyr::desc(.data$importance))
+  } else {
+    NULL
+  }
+
+  out <- list(
+    target = target_col,
+    predictor_cols = avail_preds,
+    engines = engines,
+    ensemble_method = ensemble_method,
+    lower_bound = lower_bound,
+    upper_bound = upper_bound,
+    block_size_m = splits_obj$block_size_m,
+    weights = weights,
+    interval_cal = interval_cal,
+    cv_metrics = cv_metrics,
+    cv_metrics_by_source = cv_metrics_by_source,
+    cv_metrics_by_precision = cv_metrics_by_precision,
+    engine_comparison = engine_comparison,
+    cv_predictions = cv_df,
+    temporal_predictions = tibble::tibble(),
+    temporal_metrics = NULL,
+    final_recipe = rec_full,
+    final_fits = final_fits,
+    variable_importance = vi
+  )
+
+  test_df <- sf::st_drop_geometry(splits_obj$temporal_test)
+  t_eval <- test_df[!is.na(test_df[[target_col]]), , drop = FALSE]
+  if (nrow(t_eval) > 0L) {
+    t_preds <- predict_structural_ensemble_df(out, t_eval)
+    temp_cols <- intersect(c(id_cols, "unseen_plot"), names(t_eval))
+    temp_df <- dplyr::bind_cols(t_eval[, temp_cols, drop = FALSE], t_preds)
+    out$temporal_predictions <- temp_df
+    out$temporal_metrics <- evaluate_predictions(
+      temp_df,
+      truth_col = target_col,
+      pred_col = ".pred",
+      lower_col = ".pred_lower",
+      upper_col = ".pred_upper"
+    )
+  }
+
+  out
+}
+
+#' Predict structural target and calibrated 90% PI from a fitted structural ensemble
+#'
+#' @param struct_model Fitted list returned by [fit_structural_ensemble()].
+#' @param new_df Data frame containing `struct_model$predictor_cols`.
+#' @param hydrated Optional pre-hydrated list of engine fits.
+#'
+#' @return Tibble with `.pred`, `.pred_lower`, `.pred_upper`, and `.pred_width`.
+predict_structural_ensemble_df <- function(
+  struct_model,
+  new_df,
+  hydrated = NULL
+) {
+  x_new <- recipes::bake(
+    struct_model$final_recipe,
+    new_data = new_df[, struct_model$predictor_cols, drop = FALSE]
+  )
+  fits <- if (!is.null(hydrated)) hydrated else struct_model$final_fits
+  w <- struct_model$weights
+
+  p_ens <- numeric(nrow(x_new))
+  for (eng in names(w)) {
+    if (w[[eng]] > 0) {
+      p_ens <- p_ens + w[[eng]] * predict_base_engine(fits[[eng]], x_new)
+    }
+  }
+
+  clamp_vals <- function(x) {
+    if (!is.null(struct_model$lower_bound)) {
+      x <- pmax(x, struct_model$lower_bound)
+    }
+    if (!is.null(struct_model$upper_bound)) {
+      x <- pmin(x, struct_model$upper_bound)
+    }
+    x
+  }
+
+  p_ens <- clamp_vals(p_ens)
+  cal <- struct_model$interval_cal
+  hw <- if (identical(cal$mode, "rf_scaled") && "ranger" %in% names(fits)) {
+    qm <- predict_base_engine(fits$ranger, x_new, quantiles = c(0.05, 0.95))
+    pmax((as.numeric(qm[, 2]) - as.numeric(qm[, 1])) / 2, 0.25) * cal$value
+  } else {
+    rep(cal$value, nrow(x_new))
+  }
+
+  p_lo <- clamp_vals(p_ens - hw)
+  p_hi <- clamp_vals(p_ens + hw)
+  tibble::tibble(
+    .pred = p_ens,
+    .pred_lower = p_lo,
+    .pred_upper = p_hi,
+    .pred_width = p_hi - p_lo
+  )
+}
+
+#' Fit, hydrate, and predict portable multiclass base learners (`ranger`, `lightgbm`, `xgboost`)
+#'
+#' @keywords internal
+fit_multiclass_engine <- function(
+  x_df,
+  y_fct,
+  engine = c("ranger", "lightgbm", "xgboost"),
+  num_trees = 300L,
+  seed = 2026L,
+  num_threads = 4L
+) {
+  engine <- match.arg(engine)
+  feat_names <- names(x_df)
+  lvls <- levels(y_fct)
+  k <- length(lvls)
+  n_obs <- nrow(x_df)
+
+  if (identical(engine, "ranger")) {
+    fit <- ranger::ranger(
+      x = x_df,
+      y = y_fct,
+      probability = TRUE,
+      num.trees = as.integer(num_trees),
+      min.node.size = 10L,
+      num.threads = as.integer(num_threads),
+      seed = as.integer(seed)
+    )
+    return(list(
+      engine = "ranger",
+      feature_names = feat_names,
+      class_levels = lvls,
+      fit = fit
+    ))
+  }
+
+  x_mat <- as.matrix(x_df)
+  storage.mode(x_mat) <- "double"
+  y_int <- as.integer(y_fct) - 1L
+  nrounds <- min(as.integer(num_trees), 180L)
+
+  if (identical(engine, "lightgbm")) {
+    dtrain <- lightgbm::lgb.Dataset(data = x_mat, label = y_int)
+    params <- list(
+      objective = "multiclass",
+      num_class = k,
+      learning_rate = 0.03,
+      num_leaves = min(15L, max(7L, as.integer(floor(n_obs / 10)))),
+      max_depth = 4L,
+      min_data_in_leaf = max(5L, min(15L, as.integer(floor(n_obs * 0.03)))),
+      lambda_l2 = 5.0,
+      feature_fraction = 0.7,
+      bagging_fraction = 0.8,
+      bagging_freq = 1L,
+      num_threads = as.integer(num_threads),
+      seed = as.integer(seed),
+      verbose = -1L
+    )
+    bst <- lightgbm::lgb.train(
+      params = params,
+      data = dtrain,
+      nrounds = nrounds,
+      verbose = -1L
+    )
+    return(list(
+      engine = "lightgbm",
+      feature_names = feat_names,
+      class_levels = lvls,
+      model_str = bst$save_model_to_string()
+    ))
+  }
+
+  dtrain <- xgboost::xgb.DMatrix(data = x_mat, label = y_int)
+  params <- list(
+    objective = "multi:softprob",
+    num_class = k,
+    eta = 0.03,
+    max_depth = 3L,
+    subsample = 0.8,
+    colsample_bytree = 0.7,
+    reg_lambda = 5.0,
+    nthread = as.integer(num_threads),
+    seed = as.integer(seed)
+  )
+  bst <- xgboost::xgb.train(
+    params = params,
+    data = dtrain,
+    nrounds = nrounds,
+    verbose = 0L
+  )
+  list(
+    engine = "xgboost",
+    feature_names = feat_names,
+    class_levels = lvls,
+    raw_model = xgboost::xgb.save.raw(bst, raw_format = "ubj")
+  )
+}
+
+predict_multiclass_engine <- function(fit_obj, x_df) {
+  x_sub <- x_df[, fit_obj$feature_names, drop = FALSE]
+  lvls <- fit_obj$class_levels
+  k <- length(lvls)
+  n <- nrow(x_sub)
+
+  if (identical(fit_obj$engine, "ranger")) {
+    pr <- stats::predict(fit_obj$fit, data = x_sub)$predictions
+    out <- matrix(0.0, nrow = n, ncol = k, dimnames = list(NULL, lvls))
+    common <- intersect(colnames(pr), lvls)
+    out[, common] <- pr[, common, drop = FALSE]
+    return(out)
+  }
+
+  x_mat <- as.matrix(x_sub)
+  storage.mode(x_mat) <- "double"
+
+  bst <- if (identical(fit_obj$engine, "lightgbm")) {
+    if (!is.null(fit_obj$.booster)) {
+      fit_obj$.booster
+    } else {
+      lightgbm::lgb.load(model_str = fit_obj$model_str)
+    }
+  } else {
+    if (!is.null(fit_obj$.booster)) {
+      fit_obj$.booster
+    } else {
+      xgboost::xgb.load.raw(fit_obj$raw_model)
+    }
+  }
+
+  pr <- stats::predict(bst, x_mat)
+  if (!is.matrix(pr)) {
+    pr <- matrix(pr, nrow = n, ncol = k, byrow = TRUE)
+  }
+  colnames(pr) <- lvls
+  pr
+}
+
+#' Fit a leak-free community dominant-tree-group multiclass meta-classifier
+#'
+#' Stacks strictly out-of-fold predictions from all active tree hurdle models
+#' (11 presence probabilities & expected BAs), direct total BA, 4-season
+#' structural ensembles (`cover_tree_pct`, `canopy_height_m`), and key
+#' environmental anchors into a 3-engine (`ranger`, `lightgbm`, `xgboost`)
+#' multiclass ensemble across the shared spatial block CV folds. Applies
+#' nested-OOF prior-exponent logit adjustment (`p_c / pi_c^prior_adjust_alpha`)
+#' to preserve rare-species recall while keeping calibrated posterior class
+#' probabilities.
+#'
+#' @param splits_obj Shared spatial/temporal splits from
+#'   [make_spatial_temporal_splits()].
+#' @param group_models List of fitted models from [fit_tree_hurdle_group()].
+#' @param total_ba_model Optional fitted model from [fit_total_tree_ba()].
+#' @param cover_tree_model Optional fitted model from [fit_structural_ensemble()].
+#' @param canopy_height_model Optional fitted model from
+#'   [fit_structural_ensemble()].
+#' @param anchor_cols Character vector of environmental anchor columns to
+#'   include alongside OOF meta-predictions.
+#' @param engines Character vector of multiclass base learners.
+#' @param prior_adjust_alpha Numeric prior adjustment exponent in `[0, 1]`
+#'   (`0` = pure Bayes argmax for overall accuracy; `0.25–0.35` balances overall
+#'   accuracy and macro-F1). Defaults to `0.30`.
+#' @param num_trees Integer trees / boosting rounds. Defaults to `300L`.
+#' @param seed Integer random seed. Defaults to `2026L`.
+#' @param num_threads Integer CPU threads. Defaults to `4L`.
+#'
+#' @return Portable list with `class_levels`, `class_priors`,
+#'   `prior_adjust_alpha`, `meta_cols`, `anchor_cols`, `group_ids`, `engines`,
+#'   `cv_metrics`, `cv_metrics_by_precision`, `engine_comparison`,
+#'   `cv_predictions`, `temporal_metrics`, `final_recipe`, and `final_fits`.
+fit_community_meta_classifier <- function(
+  splits_obj,
+  group_models,
+  total_ba_model = NULL,
+  cover_tree_model = NULL,
+  canopy_height_model = NULL,
+  anchor_cols = c(
+    "elev_m",
+    "prism_ppt",
+    "prism_vpdmax_summer",
+    "ls_ndvi",
+    "ls_d_ndvi_sum_fall"
+  ),
+  engines = c("ranger", "lightgbm", "xgboost"),
+  prior_adjust_alpha = 0.30,
+  num_trees = 300L,
+  seed = 2026L,
+  num_threads = 4L
+) {
+  engines <- unique(match.arg(
+    engines,
+    choices = c("ranger", "lightgbm", "xgboost"),
+    several.ok = TRUE
+  ))
+  keys <- c("fold", "plot_id", "source", "source_plot_id", "obs_year")
+  group_ids <- vapply(group_models, `[[`, character(1), "group_id")
+
+  # Assemble strictly out-of-fold meta-features on shared spatial folds
+  base_keep <- intersect(
+    c(keys, "coord_precision", "ecoregion_l3", "dominant_tree_group"),
+    names(group_models[[1]]$cv_predictions)
+  )
+  meta_df <- group_models[[1]]$cv_predictions[, base_keep, drop = FALSE]
+
+  for (gm in group_models) {
+    gid <- gm$group_id
+    sub <- gm$cv_predictions[,
+      c(keys, ".pred_prob", ".pred_ba_expected"),
+      drop = FALSE
+    ]
+    names(sub)[(length(keys) + 1L):ncol(sub)] <- c(
+      paste0("meta_prob_", gid),
+      paste0("meta_ba_", gid)
+    )
+    meta_df <- dplyr::left_join(meta_df, sub, by = keys)
+  }
+
+  pr_cols <- paste0("meta_prob_", group_ids)
+  ba_cols <- paste0("meta_ba_", group_ids)
+  meta_df$meta_max_prob <- apply(
+    as.matrix(meta_df[, pr_cols, drop = FALSE]),
+    1L,
+    max
+  )
+  meta_df$meta_sum_ba <- rowSums(as.matrix(meta_df[, ba_cols, drop = FALSE]))
+
+  if (!is.null(total_ba_model)) {
+    tba_sub <- total_ba_model$cv_predictions |>
+      dplyr::select(dplyr::all_of(keys), meta_total_ba = ".pred_total_ba") |>
+      dplyr::distinct(dplyr::across(dplyr::all_of(keys)), .keep_all = TRUE)
+    meta_df <- dplyr::left_join(meta_df, tba_sub, by = keys)
+  }
+  if (!is.null(cover_tree_model)) {
+    cov_sub <- cover_tree_model$cv_predictions |>
+      dplyr::select(dplyr::all_of(keys), meta_cover_tree = ".pred") |>
+      dplyr::distinct(dplyr::across(dplyr::all_of(keys)), .keep_all = TRUE)
+    meta_df <- dplyr::left_join(meta_df, cov_sub, by = keys)
+  }
+  if (!is.null(canopy_height_model)) {
+    hgt_sub <- canopy_height_model$cv_predictions |>
+      dplyr::select(dplyr::all_of(keys), meta_canopy_height = ".pred") |>
+      dplyr::distinct(dplyr::across(dplyr::all_of(keys)), .keep_all = TRUE)
+    meta_df <- dplyr::left_join(meta_df, hgt_sub, by = keys)
+  }
+
+  train_tbl <- sf::st_drop_geometry(splits_obj$train)
+  avail_anchors <- intersect(anchor_cols, names(train_tbl))
+  if (length(avail_anchors) > 0L) {
+    env_keys <- c("plot_id", "source", "source_plot_id", "obs_year")
+    env_sub <- train_tbl[, c(env_keys, avail_anchors), drop = FALSE] |>
+      dplyr::distinct(dplyr::across(dplyr::all_of(env_keys)), .keep_all = TRUE)
+    meta_df <- dplyr::left_join(meta_df, env_sub, by = env_keys)
+  }
+
+  meta_cols <- intersect(
+    c(
+      "meta_cover_tree",
+      "meta_canopy_height",
+      "meta_total_ba",
+      "meta_max_prob",
+      "meta_sum_ba",
+      pr_cols,
+      ba_cols,
+      avail_anchors
+    ),
+    names(meta_df)
+  )
+
+  dom_df <- meta_df[!is.na(meta_df$dominant_tree_group), , drop = FALSE]
+  lvls <- sort(unique(dom_df$dominant_tree_group))
+  k <- length(lvls)
+
+  eng_probs <- stats::setNames(
+    lapply(engines, function(e) {
+      matrix(0.0, nrow = nrow(dom_df), ncol = k, dimnames = list(NULL, lvls))
+    }),
+    engines
+  )
+
+  for (f in unique(dom_df$fold)) {
+    in_f <- dom_df$fold == f
+    tr <- dom_df[!in_f, , drop = FALSE]
+    te <- dom_df[in_f, , drop = FALSE]
+
+    rec <- recipes::recipe(~., data = tr[, meta_cols, drop = FALSE]) |>
+      recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+      recipes::step_zv(recipes::all_predictors()) |>
+      recipes::prep(training = tr[, meta_cols, drop = FALSE])
+    xtr <- recipes::bake(rec, new_data = NULL)
+    xte <- recipes::bake(rec, new_data = te[, meta_cols, drop = FALSE])
+    y_fct <- factor(tr$dominant_tree_group, levels = lvls)
+
+    for (eng in engines) {
+      fit_i <- fit_multiclass_engine(
+        x_df = xtr,
+        y_fct = y_fct,
+        engine = eng,
+        num_trees = num_trees,
+        seed = seed + match(f, unique(dom_df$fold)) * 10L,
+        num_threads = num_threads
+      )
+      eng_probs[[eng]][in_f, ] <- predict_multiclass_engine(fit_i, xte)
+    }
+  }
+
+  prob_ens <- Reduce(`+`, eng_probs) / length(engines)
+
+  apply_prior_rule <- function(pmat, fold_vec, truth_vec, alpha) {
+    pred_cls <- character(nrow(pmat))
+    for (f in unique(fold_vec)) {
+      in_f <- fold_vec == f
+      pi_f <- as.numeric(table(factor(truth_vec[!in_f], levels = lvls)))
+      pi_f <- pmax(pi_f / sum(pi_f), 1e-4)
+      scores <- if (alpha > 0) {
+        sweep(pmat[in_f, , drop = FALSE], 2L, pi_f^alpha, "/")
+      } else {
+        pmat[in_f, , drop = FALSE]
+      }
+      pred_cls[in_f] <- lvls[max.col(scores, ties.method = "first")]
+    }
+    pred_cls
+  }
+
+  eval_mc <- function(truth_vec, pred_vec, pmat = NULL) {
+    obs_lvls <- unique(truth_vec)
+    per_cls <- purrr::map_dfr(obs_lvls, function(cl) {
+      tp <- sum(truth_vec == cl & pred_vec == cl)
+      fp <- sum(truth_vec != cl & pred_vec == cl)
+      fn <- sum(truth_vec == cl & pred_vec != cl)
+      tn <- sum(truth_vec != cl & pred_vec != cl)
+      prec <- if ((tp + fp) > 0L) tp / (tp + fp) else 0
+      rec <- if ((tp + fn) > 0L) tp / (tp + fn) else 0
+      spec <- if ((tn + fp) > 0L) tn / (tn + fp) else NA_real_
+      f1 <- if ((prec + rec) > 0) 2 * prec * rec / (prec + rec) else 0
+      tibble::tibble(f1 = f1, bal_acc = mean(c(rec, spec), na.rm = TRUE))
+    })
+    ll <- if (!is.null(pmat)) {
+      idx <- cbind(seq_along(truth_vec), match(truth_vec, colnames(pmat)))
+      -mean(log(pmin(pmax(pmat[idx], 1e-6), 1 - 1e-6)))
+    } else {
+      NA_real_
+    }
+    tibble::tibble(
+      n = length(truth_vec),
+      accuracy = mean(truth_vec == pred_vec),
+      macro_f1 = mean(per_cls$f1, na.rm = TRUE),
+      balanced_accuracy = mean(per_cls$bal_acc, na.rm = TRUE),
+      multiclass_log_loss = ll
+    )
+  }
+
+  pred_ens_cls <- apply_prior_rule(
+    prob_ens,
+    dom_df$fold,
+    dom_df$dominant_tree_group,
+    prior_adjust_alpha
+  )
+  dom_df$.pred_dom_meta <- pred_ens_cls
+  dom_df$.pred_dom_prob <- prob_ens[cbind(
+    seq_len(nrow(dom_df)),
+    match(pred_ens_cls, lvls)
+  )]
+
+  cv_metrics <- eval_mc(dom_df$dominant_tree_group, pred_ens_cls, prob_ens)
+  cv_by_prec <- if ("coord_precision" %in% names(dom_df)) {
+    purrr::map_dfr(unique(dom_df$coord_precision), function(pr) {
+      idx <- dom_df$coord_precision == pr
+      eval_mc(
+        dom_df$dominant_tree_group[idx],
+        pred_ens_cls[idx],
+        prob_ens[idx, , drop = FALSE]
+      ) |>
+        dplyr::mutate(coord_precision = pr, .before = 1L)
+    })
+  } else {
+    NULL
+  }
+
+  eng_comp_list <- c(eng_probs, list(ensemble = prob_ens))
+  engine_comparison <- purrr::imap(eng_comp_list, function(pmat, nm) {
+    pr_c <- apply_prior_rule(
+      pmat,
+      dom_df$fold,
+      dom_df$dominant_tree_group,
+      prior_adjust_alpha
+    )
+    eval_mc(dom_df$dominant_tree_group, pr_c, pmat) |>
+      dplyr::mutate(model = nm, .before = 1L)
+  }) |>
+    dplyr::bind_rows()
+
+  # Fit final portable meta-classifier on all OOF meta-features
+  rec_full <- recipes::recipe(~., data = dom_df[, meta_cols, drop = FALSE]) |>
+    recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+    recipes::step_zv(recipes::all_predictors()) |>
+    recipes::prep(training = dom_df[, meta_cols, drop = FALSE])
+  x_full <- recipes::bake(rec_full, new_data = NULL)
+  y_full <- factor(dom_df$dominant_tree_group, levels = lvls)
+  class_priors <- stats::setNames(
+    pmax(as.numeric(table(y_full)) / length(y_full), 1e-4),
+    lvls
+  )
+
+  final_fits <- purrr::map(engines, function(eng) {
+    fit_multiclass_engine(
+      x_df = x_full,
+      y_fct = y_full,
+      engine = eng,
+      num_trees = num_trees,
+      seed = seed,
+      num_threads = num_threads
+    )
+  })
+  names(final_fits) <- engines
+
+  out <- list(
+    class_levels = lvls,
+    class_priors = class_priors,
+    prior_adjust_alpha = prior_adjust_alpha,
+    meta_cols = meta_cols,
+    anchor_cols = avail_anchors,
+    group_ids = group_ids,
+    engines = engines,
+    cv_metrics = cv_metrics,
+    cv_metrics_by_precision = cv_by_prec,
+    engine_comparison = engine_comparison,
+    cv_predictions = dom_df[,
+      intersect(
+        c(
+          keys,
+          "coord_precision",
+          "dominant_tree_group",
+          ".pred_dom_meta",
+          ".pred_dom_prob"
+        ),
+        names(dom_df)
+      ),
+      drop = FALSE
+    ],
+    temporal_metrics = NULL,
+    final_recipe = rec_full,
+    final_fits = final_fits
+  )
+
+  # Evaluate temporal holdout when available
+  test_tbl <- sf::st_drop_geometry(splits_obj$temporal_test)
+  t_sub <- test_tbl[!is.na(test_tbl$dominant_tree_group), , drop = FALSE]
+  if (nrow(t_sub) > 0L) {
+    t_meta <- tibble::tibble(.row_id = seq_len(nrow(t_sub)))
+    for (gm in group_models) {
+      pr_g <- predict_tree_hurdle_group_df(gm, t_sub)
+      t_meta[[paste0("meta_prob_", gm$group_id)]] <- pr_g$.pred_prob
+      t_meta[[paste0("meta_ba_", gm$group_id)]] <- pr_g$.pred_ba_expected
+    }
+    t_meta$meta_max_prob <- apply(
+      as.matrix(t_meta[, pr_cols, drop = FALSE]),
+      1L,
+      max
+    )
+    t_meta$meta_sum_ba <- rowSums(as.matrix(t_meta[, ba_cols, drop = FALSE]))
+    if (!is.null(total_ba_model)) {
+      t_meta$meta_total_ba <- predict_total_tree_ba_df(total_ba_model, t_sub)
+    }
+    if (!is.null(cover_tree_model)) {
+      t_meta$meta_cover_tree <- predict_structural_ensemble_df(
+        cover_tree_model,
+        t_sub
+      )$.pred
+    }
+    if (!is.null(canopy_height_model)) {
+      t_meta$meta_canopy_height <- predict_structural_ensemble_df(
+        canopy_height_model,
+        t_sub
+      )$.pred
+    }
+    for (ac in avail_anchors) {
+      t_meta[[ac]] <- t_sub[[ac]]
+    }
+    t_pred <- predict_community_meta_df(out, t_meta)
+    in_lvls <- t_sub$dominant_tree_group %in% lvls
+    if (any(in_lvls)) {
+      out$temporal_metrics <- eval_mc(
+        t_sub$dominant_tree_group[in_lvls],
+        t_pred$pred_dominant_group[in_lvls],
+        t_pred$prob_matrix[in_lvls, , drop = FALSE]
+      )
+    }
+  }
+
+  out
+}
+
+#' Predict dominant tree group and calibrated probabilities from a community meta-classifier
+#'
+#' @param meta_model Fitted list returned by [fit_community_meta_classifier()].
+#' @param meta_df Data frame containing `meta_model$meta_cols`.
+#' @param hydrated Optional pre-hydrated list of multiclass engine fits.
+#'
+#' @return List with `pred_dominant_group` (character), `pred_dominant_prob`
+#'   (calibrated posterior probability of the assigned class), and `prob_matrix`
+#'   (`N x K` posterior class probability matrix).
+predict_community_meta_df <- function(meta_model, meta_df, hydrated = NULL) {
+  x_new <- recipes::bake(
+    meta_model$final_recipe,
+    new_data = meta_df[, meta_model$meta_cols, drop = FALSE]
+  )
+  fits <- if (!is.null(hydrated)) hydrated else meta_model$final_fits
+  prob_list <- purrr::map(fits, predict_multiclass_engine, x_df = x_new)
+  prob_ens <- Reduce(`+`, prob_list) / length(prob_list)
+
+  lvls <- meta_model$class_levels
+  alpha <- if (!is.null(meta_model$prior_adjust_alpha)) {
+    meta_model$prior_adjust_alpha
+  } else {
+    0.0
+  }
+  scores <- if (alpha > 0 && !is.null(meta_model$class_priors)) {
+    sweep(prob_ens, 2L, meta_model$class_priors[lvls]^alpha, "/")
+  } else {
+    prob_ens
+  }
+  top_idx <- max.col(scores, ties.method = "first")
+  pred_cls <- lvls[top_idx]
+  pred_prob <- prob_ens[cbind(seq_len(nrow(prob_ens)), top_idx)]
+
+  list(
+    pred_dominant_group = pred_cls,
+    pred_dominant_prob = as.numeric(pred_prob),
+    prob_matrix = prob_ens
+  )
+}
+
 #' Derive community-level dominant tree group and total BA evaluation from hurdle models
 #'
 #' Combines out-of-fold spatial CV predictions across all active tree species
@@ -1430,16 +2340,24 @@ predict_total_tree_ba_df <- function(total_ba_model, new_df, hydrated = NULL) {
 #'
 #' @param group_models List of fitted models from [fit_tree_hurdle_group()].
 #' @param non_forest_prob_thresh Numeric probability gate below which a plot is
-#'   classified as `"non_forest"`. Defaults to `0.25`.
+#'   classified as `"non_forest"` under the heuristic `argmax(BA)` rule.
+#'   Defaults to `0.25`.
 #' @param total_ba_model Optional fitted object from [fit_total_tree_ba()].
+#' @param community_meta_model Optional fitted object from
+#'   [fit_community_meta_classifier()]; when supplied, replaces the heuristic
+#'   `argmax(BA)` dominant-group rule with the learned multiclass meta-ensemble
+#'   while retaining heuristic metrics for side-by-side comparison.
 #'
 #' @return A list with `plot_community_preds`, `dominant_metrics`,
-#'   `dominant_metrics_by_precision`, `confusion_matrix`, `total_ba_metrics`,
-#'   `total_ba_sum_metrics`, `per_group_summary`, and `ensemble_summary`.
+#'   `dominant_metrics_by_precision`, `dominant_metrics_heuristic`,
+#'   `dominant_metrics_heuristic_by_precision`, `dominant_method`,
+#'   `confusion_matrix`, `total_ba_metrics`, `total_ba_sum_metrics`,
+#'   `per_group_summary`, and `ensemble_summary`.
 derive_community_predictions <- function(
   group_models,
   non_forest_prob_thresh = 0.25,
-  total_ba_model = NULL
+  total_ba_model = NULL,
+  community_meta_model = NULL
 ) {
   if (length(group_models) == 0L) {
     stop(
@@ -1494,13 +2412,37 @@ derive_community_predictions <- function(
       .groups = "drop"
     ) |>
     dplyr::mutate(
-      pred_dominant_group = dplyr::if_else(
+      pred_dominant_group_heuristic = dplyr::if_else(
         .data$max_pres_prob < non_forest_prob_thresh,
         "non_forest",
         .data$top_group
       )
     ) |>
     dplyr::select(-"top_group")
+
+  dom_method <- if (!is.null(community_meta_model)) {
+    meta_sub <- community_meta_model$cv_predictions |>
+      dplyr::select(
+        dplyr::all_of(c(keys, ".pred_dom_meta", ".pred_dom_prob"))
+      ) |>
+      dplyr::distinct(dplyr::across(dplyr::all_of(keys)), .keep_all = TRUE)
+    comm_df <- dplyr::left_join(comm_df, meta_sub, by = keys) |>
+      dplyr::mutate(
+        pred_dominant_group = dplyr::coalesce(
+          .data$.pred_dom_meta,
+          .data$pred_dominant_group_heuristic
+        ),
+        pred_dominant_prob = .data$.pred_dom_prob
+      ) |>
+      dplyr::select(-".pred_dom_meta", -".pred_dom_prob")
+    "meta_classifier"
+  } else {
+    comm_df <- comm_df |>
+      dplyr::mutate(
+        pred_dominant_group = .data$pred_dominant_group_heuristic
+      )
+    "heuristic_argmax_ba"
+  }
 
   if (!is.null(total_ba_model)) {
     direct_df <- total_ba_model$cv_predictions |>
@@ -1554,8 +2496,8 @@ derive_community_predictions <- function(
 
   comm_df <- dplyr::left_join(comm_df, rel_wide, by = keys)
 
-  calc_dom <- function(df) {
-    ok <- !is.na(df$dominant_tree_group) & !is.na(df$pred_dominant_group)
+  calc_dom <- function(df, pred_col = "pred_dominant_group") {
+    ok <- !is.na(df$dominant_tree_group) & !is.na(df[[pred_col]])
     sub <- df[ok, , drop = FALSE]
     if (nrow(sub) == 0L) {
       return(tibble::tibble(
@@ -1565,9 +2507,9 @@ derive_community_predictions <- function(
         balanced_accuracy = NA_real_
       ))
     }
-    lvls <- sort(unique(c(sub$dominant_tree_group, sub$pred_dominant_group)))
+    lvls <- sort(unique(c(sub$dominant_tree_group, sub[[pred_col]])))
     tr <- factor(sub$dominant_tree_group, levels = lvls)
-    pr <- factor(sub$pred_dominant_group, levels = lvls)
+    pr <- factor(sub[[pred_col]], levels = lvls)
 
     # Macro-F1 & balanced accuracy across observed classes
     obs_lvls <- unique(sub$dominant_tree_group)
@@ -1591,11 +2533,21 @@ derive_community_predictions <- function(
     )
   }
 
-  dom_metrics <- calc_dom(comm_df)
+  dom_metrics <- calc_dom(comm_df, "pred_dominant_group")
   dom_by_prec <- if ("coord_precision" %in% names(comm_df)) {
     comm_df |>
       dplyr::group_by(.data$coord_precision) |>
-      dplyr::group_modify(~ calc_dom(.x)) |>
+      dplyr::group_modify(~ calc_dom(.x, "pred_dominant_group")) |>
+      dplyr::ungroup()
+  } else {
+    NULL
+  }
+
+  dom_metrics_heur <- calc_dom(comm_df, "pred_dominant_group_heuristic")
+  dom_heur_by_prec <- if ("coord_precision" %in% names(comm_df)) {
+    comm_df |>
+      dplyr::group_by(.data$coord_precision) |>
+      dplyr::group_modify(~ calc_dom(.x, "pred_dominant_group_heuristic")) |>
       dplyr::ungroup()
   } else {
     NULL
@@ -1673,8 +2625,11 @@ derive_community_predictions <- function(
 
   list(
     plot_community_preds = comm_df,
+    dominant_method = dom_method,
     dominant_metrics = dom_metrics,
     dominant_metrics_by_precision = dom_by_prec,
+    dominant_metrics_heuristic = dom_metrics_heur,
+    dominant_metrics_heuristic_by_precision = dom_heur_by_prec,
     confusion_matrix = conf_mat,
     total_ba_metrics = total_ba_metrics,
     total_ba_sum_metrics = total_ba_sum_metrics,

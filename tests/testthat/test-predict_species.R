@@ -77,6 +77,8 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     pres_ponderosa_jeffrey_pine = pres_b,
     ba_ponderosa_jeffrey_pine = ba_b,
     total_tree_ba_m2_ha = ba_a + ba_b,
+    cover_tree_pct = pmin(pmax(10 + 80 * ndvi, 0), 100),
+    canopy_height_m = pmax(2 + 20 * ndvi, 0),
     dominant_tree_group = ifelse(
       ba_a + ba_b == 0,
       "non_forest",
@@ -141,6 +143,40 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     seed = 7L,
     num_threads = 2L
   )
+  m_cov <- fit_structural_ensemble(
+    sp,
+    target_col = "cover_tree_pct",
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    lower_bound = 0,
+    upper_bound = 100,
+    num_trees = 40L,
+    seed = 7L,
+    num_threads = 2L
+  )
+  m_hgt <- fit_structural_ensemble(
+    sp,
+    target_col = "canopy_height_m",
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    lower_bound = 0,
+    upper_bound = NULL,
+    num_trees = 40L,
+    seed = 7L,
+    num_threads = 2L
+  )
+  m_meta <- fit_community_meta_classifier(
+    splits_obj = sp,
+    group_models = list(m_spruce, m_pine),
+    total_ba_model = m_tot,
+    cover_tree_model = m_cov,
+    canopy_height_model = m_hgt,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    prior_adjust_alpha = 0.25,
+    num_trees = 40L,
+    seed = 7L,
+    num_threads = 2L
+  )
 
   out_files <- predict_tree_species_tile(
     cov_stack = c(r_elev, r_ndvi),
@@ -149,7 +185,10 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     year = 2024L,
     out_dir = file.path(tmp_dir, "pred_out"),
     non_forest_prob_thresh = 0.25,
-    total_ba_model = m_tot
+    total_ba_model = m_tot,
+    cover_tree_model = m_cov,
+    canopy_height_model = m_hgt,
+    community_meta_model = m_meta
   )
 
   expect_true(all(file.exists(out_files)))
@@ -157,11 +196,27 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
   r_prob <- terra::rast(out_files[["presence_prob"]])
   r_ba <- terra::rast(out_files[["expected_ba"]])
   r_comm <- terra::rast(out_files[["community"]])
+  r_struct <- terra::rast(out_files[["structure"]])
   lu <- utils::read.csv(out_files[["lookup_csv"]], stringsAsFactors = FALSE)
 
   expect_true(assert_grid_aligned(r_prob, tpl, check_extent = TRUE))
   expect_true(assert_grid_aligned(r_ba, tpl, check_extent = TRUE))
   expect_true(assert_grid_aligned(r_comm, tpl, check_extent = TRUE))
+  expect_true(assert_grid_aligned(r_struct, tpl, check_extent = TRUE))
+  expect_equal(
+    names(r_struct),
+    c(
+      "cover_tree_pct",
+      "cover_tree_width_pct",
+      "canopy_height_m",
+      "canopy_height_width_m"
+    )
+  )
+  expect_true(all(
+    terra::values(r_struct[["cover_tree_pct"]]) >= 0 &
+      terra::values(r_struct[["cover_tree_pct"]]) <= 100
+  ))
+  expect_true(all(terra::values(r_struct[["canopy_height_m"]]) >= 0))
 
   expect_equal(names(r_prob), c("engelmann_spruce", "ponderosa_jeffrey_pine"))
   expect_true(all(terra::values(r_prob) >= 0 & terra::values(r_prob) <= 1))

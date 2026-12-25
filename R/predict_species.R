@@ -301,9 +301,17 @@ build_covariate_stack_tile <- function(
 #' @param total_ba_model Optional fitted object from [fit_total_tree_ba()];
 #'   when supplied, proportionally reconciles per-group expected BAs to sum
 #'   identically to the unbiased direct total tree BA prediction.
+#' @param cover_tree_model Optional fitted object from
+#'   [fit_structural_ensemble()] for `cover_tree_pct`.
+#' @param canopy_height_model Optional fitted object from
+#'   [fit_structural_ensemble()] for `canopy_height_m`.
+#' @param community_meta_model Optional fitted object from
+#'   [fit_community_meta_classifier()]; when supplied, drives
+#'   `dominant_group_id` and calibrated `dominant_group_prob` instead of the
+#'   heuristic `argmax(BA)` rule.
 #'
 #' @return Named character vector of written output file paths (`presence_prob`,
-#'   `expected_ba`, `community`, `lookup_csv`).
+#'   `expected_ba`, `community`, optional `structure`, and `lookup_csv`).
 predict_tree_species_tile <- function(
   cov_stack,
   group_models,
@@ -311,7 +319,10 @@ predict_tree_species_tile <- function(
   year,
   out_dir,
   non_forest_prob_thresh = 0.25,
-  total_ba_model = NULL
+  total_ba_model = NULL,
+  cover_tree_model = NULL,
+  canopy_height_model = NULL,
+  community_meta_model = NULL
 ) {
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   r_in <- if (inherits(cov_stack, "SpatRaster")) {
@@ -325,7 +336,13 @@ predict_tree_species_tile <- function(
   }
 
   group_ids <- vapply(group_models, `[[`, character(1), "group_id")
-  req_preds <- unique(unlist(lapply(group_models, `[[`, "predictor_cols")))
+  req_preds <- unique(c(
+    unlist(lapply(group_models, `[[`, "predictor_cols")),
+    if (!is.null(total_ba_model)) total_ba_model$predictor_cols,
+    if (!is.null(cover_tree_model)) cover_tree_model$predictor_cols,
+    if (!is.null(canopy_height_model)) canopy_height_model$predictor_cols,
+    if (!is.null(community_meta_model)) community_meta_model$anchor_cols
+  ))
   missing_preds <- setdiff(req_preds, names(r_in))
   if (length(missing_preds) > 0L) {
     stop(
@@ -347,6 +364,21 @@ predict_tree_species_tile <- function(
   } else {
     NULL
   }
+  hydrated_cov <- if (!is.null(cover_tree_model)) {
+    purrr::map(cover_tree_model$final_fits, hydrate_base_engine)
+  } else {
+    NULL
+  }
+  hydrated_hgt <- if (!is.null(canopy_height_model)) {
+    purrr::map(canopy_height_model$final_fits, hydrate_base_engine)
+  } else {
+    NULL
+  }
+  hydrated_meta <- if (!is.null(community_meta_model)) {
+    purrr::map(community_meta_model$final_fits, hydrate_base_engine)
+  } else {
+    NULL
+  }
 
   r_tpl <- terra::rast(r_in[[1]])
   tmp_dir <- tempfile("vmap_pred_blk_")
@@ -356,6 +388,8 @@ predict_tree_species_tile <- function(
   tmp_prob <- file.path(tmp_dir, "prob.tif")
   tmp_ba <- file.path(tmp_dir, "ba.tif")
   tmp_comm <- file.path(tmp_dir, "comm.tif")
+  write_struct <- !is.null(cover_tree_model) || !is.null(canopy_height_model)
+  tmp_struct <- file.path(tmp_dir, "struct.tif")
 
   r_prob <- terra::rast(r_tpl, nlyrs = k)
   names(r_prob) <- group_ids
@@ -368,6 +402,19 @@ predict_tree_species_tile <- function(
     "total_ba_m2_ha",
     "ba_uncertainty_width_m2_ha"
   )
+
+  struct_names <- c(
+    if (!is.null(cover_tree_model)) {
+      c("cover_tree_pct", "cover_tree_width_pct")
+    },
+    if (!is.null(canopy_height_model)) {
+      c("canopy_height_m", "canopy_height_width_m")
+    }
+  )
+  if (write_struct) {
+    r_struct <- terra::rast(r_tpl, nlyrs = length(struct_names))
+    names(r_struct) <- struct_names
+  }
 
   b_in <- terra::blocks(r_in)
   terra::readStart(r_in)
@@ -391,6 +438,16 @@ predict_tree_species_tile <- function(
     overwrite = TRUE,
     datatype = "FLT4S"
   )
+  if (write_struct) {
+    terra::writeStart(
+      r_struct,
+      filename = tmp_struct,
+      overwrite = TRUE,
+      datatype = "FLT4S"
+    )
+  }
+
+  id_map <- stats::setNames(c(0L, seq_len(k)), c("non_forest", group_ids))
 
   for (i in seq_len(b_in$n)) {
     row_i <- b_in$row[[i]]
@@ -410,6 +467,11 @@ predict_tree_species_tile <- function(
     prob_mat <- matrix(NA_real_, nrow = n_cells, ncol = k)
     ba_mat <- matrix(NA_real_, nrow = n_cells, ncol = k)
     width_mat <- matrix(NA_real_, nrow = n_cells, ncol = k)
+    struct_mat <- if (write_struct) {
+      matrix(NA_real_, nrow = n_cells, ncol = length(struct_names))
+    } else {
+      NULL
+    }
 
     if (length(valid_idx) > 0L) {
       valid_df <- blk_df[valid_idx, , drop = FALSE]
@@ -433,20 +495,87 @@ predict_tree_species_tile <- function(
 
       max_p <- apply(p_sub, 1L, max)
       tot_ba_sum <- rowSums(b_sub)
-      top_idx <- max.col(b_sub, ties.method = "first")
-      dom_id <- ifelse(max_p < non_forest_prob_thresh, 0, top_idx)
-      dom_prob <- ifelse(
-        dom_id == 0,
-        1 - max_p,
-        p_sub[cbind(seq_along(valid_idx), top_idx)]
-      )
 
-      if (!is.null(total_ba_model)) {
-        tot_ba_direct <- predict_total_tree_ba_df(
+      cov_pred <- if (!is.null(cover_tree_model)) {
+        predict_structural_ensemble_df(
+          cover_tree_model,
+          valid_df,
+          hydrated = hydrated_cov
+        )
+      } else {
+        NULL
+      }
+      hgt_pred <- if (!is.null(canopy_height_model)) {
+        predict_structural_ensemble_df(
+          canopy_height_model,
+          valid_df,
+          hydrated = hydrated_hgt
+        )
+      } else {
+        NULL
+      }
+      if (write_struct) {
+        s_col <- 1L
+        if (!is.null(cov_pred)) {
+          struct_mat[valid_idx, s_col] <- cov_pred$.pred
+          struct_mat[valid_idx, s_col + 1L] <- cov_pred$.pred_width
+          s_col <- s_col + 2L
+        }
+        if (!is.null(hgt_pred)) {
+          struct_mat[valid_idx, s_col] <- hgt_pred$.pred
+          struct_mat[valid_idx, s_col + 1L] <- hgt_pred$.pred_width
+        }
+      }
+
+      tot_ba_direct <- if (!is.null(total_ba_model)) {
+        predict_total_tree_ba_df(
           total_ba_model,
           valid_df,
           hydrated = hydrated_tot_ba
         )
+      } else {
+        NULL
+      }
+
+      if (!is.null(community_meta_model)) {
+        meta_blk <- tibble::tibble(
+          meta_max_prob = max_p,
+          meta_sum_ba = tot_ba_sum
+        )
+        for (g in seq_len(k)) {
+          meta_blk[[paste0("meta_prob_", group_ids[[g]])]] <- p_sub[, g]
+          meta_blk[[paste0("meta_ba_", group_ids[[g]])]] <- b_sub[, g]
+        }
+        if (!is.null(tot_ba_direct)) {
+          meta_blk$meta_total_ba <- tot_ba_direct
+        }
+        if (!is.null(cov_pred)) {
+          meta_blk$meta_cover_tree <- cov_pred$.pred
+        }
+        if (!is.null(hgt_pred)) {
+          meta_blk$meta_canopy_height <- hgt_pred$.pred
+        }
+        for (ac in community_meta_model$anchor_cols) {
+          meta_blk[[ac]] <- valid_df[[ac]]
+        }
+        m_pr <- predict_community_meta_df(
+          community_meta_model,
+          meta_blk,
+          hydrated = hydrated_meta
+        )
+        dom_id <- unname(id_map[m_pr$pred_dominant_group])
+        dom_prob <- m_pr$pred_dominant_prob
+      } else {
+        top_idx <- max.col(b_sub, ties.method = "first")
+        dom_id <- ifelse(max_p < non_forest_prob_thresh, 0, top_idx)
+        dom_prob <- ifelse(
+          dom_id == 0,
+          1 - max_p,
+          p_sub[cbind(seq_along(valid_idx), top_idx)]
+        )
+      }
+
+      if (!is.null(tot_ba_direct)) {
         tot_ba_final <- ifelse(dom_id == 0, 0, tot_ba_direct)
         scale_vec <- ifelse(
           dom_id == 0 | tot_ba_sum <= 0,
@@ -468,15 +597,22 @@ predict_tree_species_tile <- function(
     terra::writeValues(r_prob, prob_mat, start = row_i, nrows = nrows_i)
     terra::writeValues(r_ba, ba_mat, start = row_i, nrows = nrows_i)
     terra::writeValues(r_comm, comm_mat, start = row_i, nrows = nrows_i)
+    if (write_struct) {
+      terra::writeValues(r_struct, struct_mat, start = row_i, nrows = nrows_i)
+    }
   }
 
   terra::writeStop(r_prob)
   terra::writeStop(r_ba)
   terra::writeStop(r_comm)
+  if (write_struct) {
+    terra::writeStop(r_struct)
+  }
 
   out_prob <- file.path(out_dir, sprintf("tree_presence_prob_%d.tif", year))
   out_ba <- file.path(out_dir, sprintf("tree_expected_ba_%d.tif", year))
   out_comm <- file.path(out_dir, sprintf("tree_community_%d.tif", year))
+  out_struct <- file.path(out_dir, sprintf("forest_structure_%d.tif", year))
   out_lu <- file.path(out_dir, "tree_group_lookup.csv")
 
   write_cog <- function(src, dst) {
@@ -487,6 +623,9 @@ predict_tree_species_tile <- function(
   write_cog(tmp_prob, out_prob)
   write_cog(tmp_ba, out_ba)
   write_cog(tmp_comm, out_comm)
+  if (write_struct) {
+    write_cog(tmp_struct, out_struct)
+  }
 
   lu_df <- dplyr::bind_rows(
     tibble::tibble(
@@ -505,10 +644,14 @@ predict_tree_species_tile <- function(
   )
   utils::write.csv(lu_df, out_lu, row.names = FALSE)
 
-  c(
+  out_paths <- c(
     presence_prob = out_prob,
     expected_ba = out_ba,
     community = out_comm,
     lookup_csv = out_lu
   )
+  if (write_struct) {
+    out_paths <- c(out_paths, structure = out_struct)
+  }
+  out_paths
 }

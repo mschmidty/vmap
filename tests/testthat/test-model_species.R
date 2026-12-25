@@ -92,6 +92,11 @@ test_that("fit_tree_hurdle_group trains 3-engine ensemble and derive_community_p
     ba_aspen = ba_b,
     total_tree_ba_m2_ha = tot_ba,
     dominant_tree_group = dom_grp,
+    cover_tree_pct = pmin(pmax(15 + 65 * ndvi + rnorm(n, 0, 5), 0), 100),
+    canopy_height_m = pmax(
+      4 + 18 * ndvi + (elev - 2200) / 200 + rnorm(n, 0, 1.5),
+      0
+    ),
     px = runif(n, -950000, -850000),
     py = runif(n, 1700000, 1900000)
   ) |>
@@ -161,13 +166,59 @@ test_that("fit_tree_hurdle_group trains 3-engine ensemble and derive_community_p
   expect_gt(m_tot$cv_metrics$rsq, 0.20)
   expect_equal(sum(m_tot$weights), 1.0, tolerance = 1e-8)
 
-  # Community derivation with proportional total-BA reconciliation
+  # Structural 3-engine ensemble + community multiclass meta-classifier
+  m_cov <- fit_structural_ensemble(
+    sp,
+    target_col = "cover_tree_pct",
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    lower_bound = 0,
+    upper_bound = 100,
+    num_trees = 60L,
+    seed = 2026L,
+    num_threads = 2L
+  )
+  m_hgt <- fit_structural_ensemble(
+    sp,
+    target_col = "canopy_height_m",
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    lower_bound = 0,
+    upper_bound = NULL,
+    num_trees = 60L,
+    seed = 2026L,
+    num_threads = 2L
+  )
+  expect_gt(m_cov$cv_metrics$rsq, 0.50)
+  expect_gt(m_hgt$cv_metrics$rsq, 0.40)
+  expect_equal(sum(m_cov$weights), 1.0, tolerance = 1e-8)
+
+  m_meta <- fit_community_meta_classifier(
+    splits_obj = sp,
+    group_models = list(m_spruce, m_aspen),
+    total_ba_model = m_tot,
+    cover_tree_model = m_cov,
+    canopy_height_model = m_hgt,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    prior_adjust_alpha = 0.25,
+    num_trees = 60L,
+    seed = 2026L,
+    num_threads = 2L
+  )
+  expect_gt(m_meta$cv_metrics$accuracy, 0.55)
+  expect_equal(nrow(m_meta$engine_comparison), 4L) # 3 engines + ensemble
+  expect_false(is.null(m_meta$temporal_metrics))
+
+  # Community derivation with proportional total-BA reconciliation + meta-classifier
   comm <- derive_community_predictions(
     list(m_spruce, m_aspen),
     non_forest_prob_thresh = 0.25,
-    total_ba_model = m_tot
+    total_ba_model = m_tot,
+    community_meta_model = m_meta
   )
+  expect_identical(comm$dominant_method, "meta_classifier")
   expect_gt(comm$dominant_metrics$accuracy, 0.55)
+  expect_false(is.null(comm$dominant_metrics_heuristic))
   expect_true(nrow(comm$confusion_matrix) >= 2L)
   expect_equal(nrow(comm$per_group_summary), 2L)
   expect_equal(nrow(comm$ensemble_summary$presence), 5L)
