@@ -12,13 +12,23 @@ This report is rendered directly from the `vmap` `{targets}` store via
 Quarto (`docs/quarto/results/southern-rockies-pilot.qmd`) into Astro
 Markdown. All validation metrics use **50 km `plot_id`-grouped spatial
 block cross-validation** (zero remeasurement leakage) on the **Southern
-Rockies EPA Level III ecoregion (`US_L3CODE = 21`)** using `2022–2025`
-public-land FIA (`OWNGRPCD` 10/20/30) and exact-coordinate BLM AIM plots
-(`N = 2,092` visits for tree species; `2,571` visits for structural
-baselines) with **4-season Landsat C2 L2 phenology** (`spring`,
-`summer`, `fall`, `winter` + 4 seasonal delta indices), 3DEP + HLI (with
-FIA published topography override on FIA training rows), **annual &
-seasonal PRISM bioclimatics**, SoilGrids, and MTBS fire history.
+Rockies EPA Level III ecoregion (`US_L3CODE = 21`)** using
+**`2018–2025`** public-land FIA (`OWNGRPCD` 10/20/30) and
+exact-coordinate BLM AIM plots (`N = 5,718` total plot visits; `3,755`
+training visits with `2024+` temporal holdout) with **4-season Landsat
+C2 L2 phenology** (`spring`, `summer`, `fall`, `winter` + 4 seasonal
+delta indices), 3DEP + HLI (with FIA published topography override on
+FIA training rows), **annual & seasonal PRISM bioclimatics**, SoilGrids,
+and MTBS fire history.
+
+### Pilot Iteration Progression (Spatial Block CV)
+
+| Iteration | Presence ROC-AUC | Presence PR-AUC | Cond. BA RMSE | Total BA RMSE | 12-Class Dominant Acc. (Exact AIM) |
+|:---|:--:|:--:|:--:|:--:|:--:|
+| 1\. Summer-only (`2022–2025`, `log1p`) | 0.891 | 0.595 | 8.87 m²/ha | 13.6 m²/ha | 48.6% (56.2%) |
+| 2\. + 4-Season Landsat & Seasonal PRISM | 0.893 | 0.625 | 8.89 m²/ha | 13.6 m²/ha | 51.2% (61.2%) |
+| 3\. + Stage 2 `sqrt` + Reg. + Total-BA Reconcile | 0.893 | 0.625 | 8.57 m²/ha | 12.4 m²/ha | 51.7% (61.9%) |
+| 4\. **+ `2018–2021` Backfill (`5,718` plots)** | **0.915** | **0.676** | **8.27 m²/ha** | **12.5 m²/ha** | **54.6% (64.2%)** |
 
 ## 1. Multi-Model Ensemble Comparison (Stage 1 Presence)
 
@@ -30,16 +40,16 @@ strictly on training folds to minimize binary log-loss).
 
 | Model        | Mean ROC-AUC | Mean PR-AUC | Mean Brier | Mean Log-Loss |
 |:-------------|-------------:|------------:|-----------:|--------------:|
-| equal_blend  |        0.896 |       0.636 |     0.0791 |         0.259 |
-| convex_stack |        0.893 |       0.625 |     0.0794 |         0.260 |
-| xgboost      |        0.897 |       0.623 |     0.0821 |         0.272 |
-| ranger       |        0.882 |       0.604 |     0.0834 |         0.273 |
-| lightgbm     |        0.902 |       0.634 |     0.0870 |         0.377 |
+| convex_stack |        0.915 |       0.676 |     0.0752 |         0.244 |
+| equal_blend  |        0.915 |       0.680 |     0.0754 |         0.245 |
+| xgboost      |        0.916 |       0.674 |     0.0762 |         0.249 |
+| ranger       |        0.902 |       0.651 |     0.0807 |         0.263 |
+| lightgbm     |        0.918 |       0.679 |     0.0823 |         0.318 |
 
 ![](southern-rockies-pilot_files/figure-commonmark/ensemble-comparison-1.png)
 
-Both `convex_stack` (`log-loss = 0.260`, `Brier = 0.0794`) and
-`equal_blend` (`log-loss = 0.259`, `PR-AUC = 0.636`) beat every
+Both `convex_stack` (`log-loss = 0.244`, `Brier = 0.0752`) and
+`equal_blend` (`log-loss = 0.245`, `PR-AUC = 0.680`) beat every
 individual learner on probability calibration—correcting `lightgbm`’s
 overconfident tail probabilities while preserving top ranking
 performance.
@@ -50,17 +60,17 @@ performance.
 
 | Species Group | Pos. Train Plots | ROC-AUC | PR-AUC | Brier | TSS | Cond. BA RMSE (m²/ha) | 90% BA Coverage |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| Pinyon pine | 175 | 0.963 | 0.835 | 0.0521 | 0.813 | 6.43 | 0.883 |
-| Western oak | 148 | 0.928 | 0.638 | 0.0700 | 0.692 | 7.46 | 0.881 |
-| Ponderosa / Jeffrey pine | 141 | 0.918 | 0.610 | 0.0724 | 0.695 | 8.95 | 0.898 |
-| Engelmann / blue spruce | 277 | 0.918 | 0.749 | 0.1011 | 0.693 | 11.55 | 0.902 |
-| Subalpine fir | 223 | 0.913 | 0.740 | 0.0930 | 0.659 | 7.69 | 0.894 |
-| Lodgepole pine | 146 | 0.891 | 0.606 | 0.0791 | 0.620 | 10.48 | 0.897 |
-| Douglas-fir | 180 | 0.882 | 0.608 | 0.0937 | 0.620 | 6.90 | 0.874 |
-| Quaking aspen | 270 | 0.878 | 0.692 | 0.1149 | 0.622 | 10.50 | 0.880 |
-| Western juniper | 264 | 0.867 | 0.708 | 0.1054 | 0.590 | 8.87 | 0.886 |
-| White / grand fir | 52 | 0.841 | 0.370 | 0.0386 | 0.567 | 8.16 | 0.891 |
-| High-elevation five-needle pines | 70 | 0.821 | 0.320 | 0.0529 | 0.491 | 7.28 | 0.889 |
+| Pinyon pine | 530 | 0.964 | 0.849 | 0.0508 | 0.802 | 6.83 | 0.886 |
+| Western oak | 434 | 0.941 | 0.719 | 0.0631 | 0.737 | 5.55 | 0.894 |
+| Subalpine fir | 683 | 0.931 | 0.772 | 0.0874 | 0.718 | 7.45 | 0.899 |
+| Ponderosa / Jeffrey pine | 435 | 0.930 | 0.681 | 0.0683 | 0.734 | 7.65 | 0.898 |
+| Engelmann / blue spruce | 845 | 0.929 | 0.799 | 0.0958 | 0.727 | 11.06 | 0.894 |
+| Lodgepole pine | 445 | 0.924 | 0.667 | 0.0739 | 0.700 | 10.65 | 0.889 |
+| Western juniper | 728 | 0.897 | 0.756 | 0.0927 | 0.638 | 9.46 | 0.882 |
+| Quaking aspen | 827 | 0.897 | 0.721 | 0.1121 | 0.647 | 9.86 | 0.892 |
+| Douglas-fir | 561 | 0.897 | 0.679 | 0.0908 | 0.653 | 7.61 | 0.892 |
+| White / grand fir | 148 | 0.895 | 0.387 | 0.0364 | 0.671 | 8.14 | 0.876 |
+| High-elevation five-needle pines | 232 | 0.860 | 0.404 | 0.0562 | 0.580 | 6.73 | 0.877 |
 
 ### Community Dominant Tree Group & Coordinate Precision Diagnostics
 
@@ -71,12 +81,12 @@ coordinate fuzzing:
 
 | Stratum                  |    N | Accuracy | Macro-F1 | Balanced Accuracy |
 |:-------------------------|-----:|---------:|---------:|------------------:|
-| Overall                  | 1304 |    0.517 |     0.36 |             0.665 |
-| coord_precision = exact  |  546 |    0.619 |     0.40 |             0.687 |
-| coord_precision = fuzzed |  758 |    0.443 |     0.32 |             0.644 |
+| Overall                  | 3755 |    0.546 |    0.406 |             0.686 |
+| coord_precision = exact  | 1536 |    0.642 |    0.395 |             0.685 |
+| coord_precision = fuzzed | 2219 |    0.479 |    0.389 |             0.675 |
 
-Exact-coordinate BLM AIM plots achieve **61.9%** 12-class accuracy
-(0.687 balanced accuracy) compared to **44.3%** on fuzzed public FIA
+Exact-coordinate BLM AIM plots achieve **64.2%** 12-class accuracy
+(0.685 balanced accuracy) compared to **47.9%** on fuzzed public FIA
 plots.
 
 ### Stage 2 Basal Area & Total-BA Compositional Reconciliation
@@ -84,16 +94,16 @@ plots.
 Switching Stage 2 from `log1p(BA)` to regularized `sqrt(BA)` with nested
 OOF second-order bias correction
 ($E[Y] = \hat{z}^2 + \hat{\sigma}^2_{\text{OOF}}$) reduced mean
-conditional BA RMSE across all 11 groups from `8.89` to **8.57 m²/ha**,
+conditional BA RMSE across all 11 groups from `8.89` to **8.27 m²/ha**,
 and reconciling species BAs against the direct total-BA ensemble
-(`tree_total_ba_model`) cut Total Tree BA RMSE from `13.6` to **12.39
-m²/ha** ($R^2 = 0.331$):
+(`tree_total_ba_model`) cut Total Tree BA RMSE from `13.6` to **12.51
+m²/ha** ($R^2 = 0.311$):
 
 | Method | N | RMSE (m²/ha) | MAE (m²/ha) | R² | Bias (m²/ha) |
 |:---|---:|---:|---:|---:|---:|
-| Hurdle sum (sqrt, unreconciled) | 759 | 12.63 | 9.87 | 0.308 | 1.213 |
-| Reconciled direct total BA (non-forest gated) | 759 | 12.39 | 9.08 | 0.331 | -0.885 |
-| Direct total BA ensemble (ungated) | 759 | 12.34 | 9.51 | 0.327 | -0.007 |
+| Hurdle sum (sqrt, unreconciled) | 2220 | 12.56 | 9.54 | 0.304 | 0.754 |
+| Reconciled direct total BA (non-forest gated) | 2220 | 12.51 | 9.05 | 0.311 | -0.991 |
+| Direct total BA ensemble (ungated) | 2220 | 12.49 | 9.49 | 0.306 | -0.252 |
 
 ## 3. Structural Baselines & Cross-Protocol Harmonization Fix
 
@@ -104,12 +114,12 @@ FIA tree-only cover) eliminated the severe cross-protocol source bias:
 
 | Target                          | Source  |    N |  RMSE |    R² |   Bias | 90% Coverage |
 |:--------------------------------|:--------|-----:|------:|------:|-------:|-------------:|
-| canopy_cover_pct (unharmonized) | blm_aim |  548 | 29.07 | 0.124 | -23.79 |        0.858 |
-| canopy_cover_pct (unharmonized) | fia     | 1123 | 23.75 | 0.239 |  10.90 |        0.981 |
-| cover_tree_pct (harmonized)     | blm_aim |  548 | 13.69 | 0.607 |   0.97 |        0.982 |
-| cover_tree_pct (harmonized)     | fia     | 1123 | 19.48 | 0.351 |   0.09 |        0.938 |
-| canopy_height_m                 | blm_aim |  529 |  5.83 | 0.431 |   4.30 |        0.900 |
-| canopy_height_m                 | fia     |  721 |  6.27 | 0.347 |  -2.61 |        0.921 |
+| canopy_cover_pct (unharmonized) | blm_aim | 1540 | 27.54 | 0.132 | -22.10 |        0.878 |
+| canopy_cover_pct (unharmonized) | fia     | 3278 | 23.08 | 0.247 |  10.07 |        0.979 |
+| cover_tree_pct (harmonized)     | blm_aim | 1540 | 13.75 | 0.642 |   1.25 |        0.973 |
+| cover_tree_pct (harmonized)     | fia     | 3278 | 18.77 | 0.385 |  -0.08 |        0.945 |
+| canopy_height_m                 | blm_aim | 1521 |  5.72 | 0.478 |   4.25 |        0.891 |
+| canopy_height_m                 | fia     | 2173 |  6.06 | 0.356 |  -2.31 |        0.920 |
 
 ![](southern-rockies-pilot_files/figure-commonmark/cover-harmonization-1.png)
 
@@ -125,35 +135,36 @@ aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted
 
 | Predicted Group                     | Pixels (30 m) | Area (%) |
 |:------------------------------------|--------------:|---------:|
-| Engelmann / blue spruce             |         68565 |     76.2 |
-| Non-forest / no dominant tree group |         15520 |     17.2 |
-| Quaking aspen                       |          2452 |      2.7 |
-| Lodgepole pine                      |          1511 |      1.7 |
-| Subalpine fir                       |          1460 |      1.6 |
-| Douglas-fir                         |           367 |      0.4 |
-| Ponderosa / Jeffrey pine            |           122 |      0.1 |
-| High-elevation five-needle pines    |             3 |      0.0 |
+| Engelmann / blue spruce             |         62438 |     69.4 |
+| Non-forest / no dominant tree group |         13696 |     15.2 |
+| Lodgepole pine                      |          7903 |      8.8 |
+| Subalpine fir                       |          3370 |      3.7 |
+| Quaking aspen                       |          2442 |      2.7 |
+| Douglas-fir                         |           148 |      0.2 |
+| High-elevation five-needle pines    |             2 |      0.0 |
+| Ponderosa / Jeffrey pine            |             1 |      0.0 |
 
 ![](southern-rockies-pilot_files/figure-commonmark/niwot-ba-map-1.png)
 
 ## Key Takeaways & Next Experiments
 
-1.  **4-Season Phenology + Seasonal PRISM Impact:** Adding `spring`,
-    `fall`, and `winter` Landsat + seasonal PRISM lifted
-    exact-coordinate 12-class dominant-group accuracy from **56.2% →
-    61.9%** and mean presence PR-AUC from **0.600 → 0.636**
-    (`pinyon_pine` `0.835`, `juniper` `0.708`, `western_oak` `0.638`).
-2.  **Stage 2 BA Tuning Impact:** Regularized `sqrt(BA)` + nested OOF
-    second-order bias correction + direct total-BA compositional
-    reconciliation cut mean conditional BA RMSE (`8.89 → 8.57 m²/ha`),
-    cut Total BA RMSE (`13.6 → 12.4 m²/ha`), raised Total BA $R^2$
-    (`0.296 → 0.331`), and eliminated the `-4.7 m²/ha` systematic
-    downward bias (`-0.007 m²/ha` ungated / `-0.89 m²/ha` gated).
+1.  **4-Season Phenology + Seasonal PRISM + `2018–2021` Backfill:**
+    Combining 4-season Landsat, seasonal PRISM, Stage 2 `sqrt`
+    regularization + total-BA reconciliation, and the `2018–2021`
+    incremental backfill (`5,718` total plots) lifted mean presence
+    ROC-AUC to **0.915**, mean PR-AUC to **0.676**, exact-coordinate
+    12-class dominant accuracy to **64.2%** (overall **54.6%**, macro-F1
+    **0.406**), and dropped mean conditional BA RMSE to **8.27 m²/ha**
+    (mean $R^2$ nearly doubled to `0.068–0.074`).
+2.  **Structural baselines also strengthened:** `model_cover_tree`
+    reached $R^2 = 0.486$ (`blm_aim` $R^2 = 0.642$) and
+    `model_canopy_height` reached $R^2 = 0.554$ (`RMSE = 5.92 m`,
+    `90.8%` PI coverage).
 3.  **Next high-leverage steps:**
-    - Incrementally backfill `2018–2021` plot-years via
-      `_targets_data.R` (2.3× more unique public FIA plots:
-      `1,099 → 2,560`) to strengthen per-species conditional BA sample
-      sizes.
     - Replicate the same `config/*_species_groups.yml` + hurdle ensemble
       pipeline for **Western US shrub species groups** (leveraging
       exact-coordinate BLM AIM foliar cover).
+    - Add an ingestion module for public exact-coordinate forest plots
+      (e.g., **LANDFIRE Reference Database / LFRDB**) or test
+      `fuzzed_landsat_buffer_m = 250/500` when scaling across all 11
+      Western states.
