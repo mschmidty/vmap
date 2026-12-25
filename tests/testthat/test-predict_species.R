@@ -132,13 +132,24 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     testthat::test_path("..", "..", "config", "tree_species_groups.yml")
   )
 
+  m_tot <- fit_total_tree_ba(
+    sp,
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    ba_transform = "sqrt",
+    num_trees = 40L,
+    seed = 7L,
+    num_threads = 2L
+  )
+
   out_files <- predict_tree_species_tile(
     cov_stack = c(r_elev, r_ndvi),
     group_models = list(m_spruce, m_pine),
     group_defs = defs,
     year = 2024L,
     out_dir = file.path(tmp_dir, "pred_out"),
-    non_forest_prob_thresh = 0.25
+    non_forest_prob_thresh = 0.25,
+    total_ba_model = m_tot
   )
 
   expect_true(all(file.exists(out_files)))
@@ -155,6 +166,10 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
   expect_equal(names(r_prob), c("engelmann_spruce", "ponderosa_jeffrey_pine"))
   expect_true(all(terra::values(r_prob) >= 0 & terra::values(r_prob) <= 1))
   expect_true(all(terra::values(r_ba) >= 0))
+  # Reconciled per-group expected BAs sum identically to total_ba_m2_ha
+  ba_sum <- rowSums(terra::values(r_ba))
+  tot_ba <- as.numeric(terra::values(r_comm[["total_ba_m2_ha"]]))
+  expect_equal(ba_sum, tot_ba, tolerance = 1e-4)
   expect_equal(lu$dominant_group_id, c(0L, 1L, 2L))
   expect_equal(
     lu$group_id,

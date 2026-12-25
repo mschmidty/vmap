@@ -148,16 +148,31 @@ test_that("fit_tree_hurdle_group trains 3-engine ensemble and derive_community_p
   expect_true(all(new_preds$.pred_prob >= 0 & new_preds$.pred_prob <= 1))
   expect_true(all(new_preds$.pred_ba_expected >= 0))
 
-  # Community derivation
+  # Direct total tree BA ensemble & reconciled community evaluation
+  m_tot <- fit_total_tree_ba(
+    sp,
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    ba_transform = "sqrt",
+    num_trees = 60L,
+    seed = 2026L,
+    num_threads = 2L
+  )
+  expect_gt(m_tot$cv_metrics$rsq, 0.20)
+  expect_equal(sum(m_tot$weights), 1.0, tolerance = 1e-8)
+
+  # Community derivation with proportional total-BA reconciliation
   comm <- derive_community_predictions(
     list(m_spruce, m_aspen),
-    non_forest_prob_thresh = 0.25
+    non_forest_prob_thresh = 0.25,
+    total_ba_model = m_tot
   )
   expect_gt(comm$dominant_metrics$accuracy, 0.55)
   expect_true(nrow(comm$confusion_matrix) >= 2L)
   expect_equal(nrow(comm$per_group_summary), 2L)
   expect_equal(nrow(comm$ensemble_summary$presence), 5L)
   expect_equal(nrow(comm$ensemble_summary$cond_ba), 5L)
+  expect_false(is.null(comm$total_ba_sum_metrics))
 
   # Relative shares sum to 1 on forested plots and 0 on non_forest
   forested <- comm$plot_community_preds$pred_dominant_group != "non_forest"

@@ -298,6 +298,9 @@ build_covariate_stack_tile <- function(
 #' @param non_forest_prob_thresh Numeric probability threshold below which a
 #'   pixel is assigned `dominant_group_id = 0` (`"non_forest"`). Defaults to
 #'   `0.25`.
+#' @param total_ba_model Optional fitted object from [fit_total_tree_ba()];
+#'   when supplied, proportionally reconciles per-group expected BAs to sum
+#'   identically to the unbiased direct total tree BA prediction.
 #'
 #' @return Named character vector of written output file paths (`presence_prob`,
 #'   `expected_ba`, `community`, `lookup_csv`).
@@ -307,7 +310,8 @@ predict_tree_species_tile <- function(
   group_defs,
   year,
   out_dir,
-  non_forest_prob_thresh = 0.25
+  non_forest_prob_thresh = 0.25,
+  total_ba_model = NULL
 ) {
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   r_in <- if (inherits(cov_stack, "SpatRaster")) {
@@ -338,6 +342,11 @@ predict_tree_species_tile <- function(
       stage2 = purrr::map(gm$final_stage2_fits, hydrate_base_engine)
     )
   })
+  hydrated_tot_ba <- if (!is.null(total_ba_model)) {
+    purrr::map(total_ba_model$final_fits, hydrate_base_engine)
+  } else {
+    NULL
+  }
 
   r_tpl <- terra::rast(r_in[[1]])
   tmp_dir <- tempfile("vmap_pred_blk_")
@@ -423,7 +432,7 @@ predict_tree_species_tile <- function(
       w_sub <- width_mat[valid_idx, , drop = FALSE]
 
       max_p <- apply(p_sub, 1L, max)
-      tot_ba <- rowSums(b_sub)
+      tot_ba_sum <- rowSums(b_sub)
       top_idx <- max.col(b_sub, ties.method = "first")
       dom_id <- ifelse(max_p < non_forest_prob_thresh, 0, top_idx)
       dom_prob <- ifelse(
@@ -431,11 +440,28 @@ predict_tree_species_tile <- function(
         1 - max_p,
         p_sub[cbind(seq_along(valid_idx), top_idx)]
       )
+
+      if (!is.null(total_ba_model)) {
+        tot_ba_direct <- predict_total_tree_ba_df(
+          total_ba_model,
+          valid_df,
+          hydrated = hydrated_tot_ba
+        )
+        tot_ba_final <- ifelse(dom_id == 0, 0, tot_ba_direct)
+        scale_vec <- ifelse(
+          dom_id == 0 | tot_ba_sum <= 0,
+          0,
+          tot_ba_final / tot_ba_sum
+        )
+        ba_mat[valid_idx, ] <- b_sub * scale_vec
+      } else {
+        tot_ba_final <- ifelse(dom_id == 0, 0, tot_ba_sum)
+      }
       mean_w <- rowMeans(w_sub)
 
       comm_mat[valid_idx, 1L] <- dom_id
       comm_mat[valid_idx, 2L] <- dom_prob
-      comm_mat[valid_idx, 3L] <- ifelse(dom_id == 0, 0, tot_ba)
+      comm_mat[valid_idx, 3L] <- tot_ba_final
       comm_mat[valid_idx, 4L] <- mean_w
     }
 

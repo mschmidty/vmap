@@ -375,6 +375,7 @@ list(
       predictor_cols = tree_predictor_cols,
       engines = unlist(model_config$tree_species$engines),
       ensemble_method = model_config$tree_species$ensemble_method,
+      ba_transform = model_config$tree_species$ba_transform,
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,
       num_threads = 8L
@@ -383,10 +384,30 @@ list(
     iteration = "list"
   ),
   tar_target(
+    tree_total_ba_model,
+    fit_total_tree_ba(
+      splits_obj = tree_shared_splits,
+      predictor_cols = tree_predictor_cols,
+      engines = unlist(model_config$tree_species$engines),
+      ensemble_method = model_config$tree_species$ensemble_method,
+      ba_transform = model_config$tree_species$ba_transform,
+      num_trees = as.integer(model_config$tree_species$num_trees),
+      seed = model_config$seed,
+      num_threads = 8L
+    )
+  ),
+  tar_target(
     tree_community_eval,
     derive_community_predictions(
       group_models = tree_hurdle_models,
-      non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh
+      non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh,
+      total_ba_model = if (
+        isTRUE(model_config$tree_species$reconcile_total_ba)
+      ) {
+        tree_total_ba_model
+      } else {
+        NULL
+      }
     )
   ),
 
@@ -430,7 +451,14 @@ list(
         group_defs = tree_group_defs,
         year = pred_yr,
         out_dir = sprintf("outputs/predictions/smoke_%d", pred_yr),
-        non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh
+        non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh,
+        total_ba_model = if (
+          isTRUE(model_config$tree_species$reconcile_total_ba)
+        ) {
+          tree_total_ba_model
+        } else {
+          NULL
+        }
       )
     }
   )

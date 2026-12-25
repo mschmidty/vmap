@@ -235,6 +235,7 @@ fit_base_engine <- function(
         y = as.numeric(y),
         quantreg = TRUE,
         num.trees = as.integer(num_trees),
+        min.node.size = 12L,
         importance = "permutation",
         num.threads = as.integer(num_threads),
         seed = as.integer(seed)
@@ -250,18 +251,29 @@ fit_base_engine <- function(
 
   x_mat <- as.matrix(x_df)
   storage.mode(x_mat) <- "double"
-  nrounds <- min(as.integer(num_trees), 250L)
+  is_reg <- identical(task, "regression")
+  nrounds <- min(as.integer(num_trees), if (is_reg) 150L else 250L)
 
   if (identical(engine, "lightgbm")) {
     dtrain <- lightgbm::lgb.Dataset(data = x_mat, label = as.numeric(y))
-    min_leaf <- max(3L, min(20L, as.integer(floor(n_obs * 0.05))))
-    n_leaves <- max(7L, min(31L, as.integer(floor(n_obs / 4))))
+    min_leaf <- if (is_reg) {
+      max(5L, min(20L, as.integer(floor(n_obs * 0.08))))
+    } else {
+      max(3L, min(20L, as.integer(floor(n_obs * 0.05))))
+    }
+    n_leaves <- if (is_reg) {
+      min(7L, max(4L, as.integer(floor(n_obs / 8))))
+    } else {
+      max(7L, min(31L, as.integer(floor(n_obs / 4))))
+    }
     params <- list(
       objective = if (identical(task, "binary")) "binary" else "regression",
-      learning_rate = 0.05,
+      learning_rate = if (is_reg) 0.03 else 0.05,
       num_leaves = n_leaves,
+      max_depth = if (is_reg) 3L else -1L,
       min_data_in_leaf = min_leaf,
-      feature_fraction = 0.8,
+      lambda_l2 = if (is_reg) 5.0 else 0.0,
+      feature_fraction = if (is_reg) 0.7 else 0.8,
       bagging_fraction = 0.8,
       bagging_freq = 1L,
       num_threads = as.integer(num_threads),
@@ -290,11 +302,16 @@ fit_base_engine <- function(
     } else {
       "reg:squarederror"
     },
-    eta = 0.05,
-    max_depth = 5L,
+    eta = if (is_reg) 0.03 else 0.05,
+    max_depth = if (is_reg) 3L else 5L,
     subsample = 0.8,
-    colsample_bytree = 0.8,
-    min_child_weight = max(1, min(5, floor(n_obs * 0.02))),
+    colsample_bytree = if (is_reg) 0.7 else 0.8,
+    min_child_weight = if (is_reg) {
+      max(3, min(12, floor(n_obs * 0.05)))
+    } else {
+      max(1, min(5, floor(n_obs * 0.02)))
+    },
+    reg_lambda = if (is_reg) 5.0 else 1.0,
     nthread = as.integer(num_threads),
     seed = as.integer(seed)
   )
@@ -383,6 +400,54 @@ predict_base_engine <- function(fit_obj, x_df, quantiles = NULL) {
   if (identical(fit_obj$task, "binary")) pmin(pmax(pr, 0), 1) else pr
 }
 
+#' Transform and bias-corrected back-transform helpers for basal area regression
+#'
+#' Supports `"sqrt"` (variance-stabilizing for basal area, exact second-order
+#' back-transform `max(z, 0)^2 + sigma2_oof`), `"log1p"` (Duan smearing
+#' `max(exp(z) * smear_oof - 1, 0)`), and `"raw"` (`max(z, 0)`).
+ba_forward_transform <- function(y, transform = c("sqrt", "log1p", "raw")) {
+  transform <- match.arg(transform)
+  y <- pmax(as.numeric(y), 0)
+  switch(transform, sqrt = sqrt(y), log1p = log1p(y), raw = y)
+}
+
+ba_bias_correction_factor <- function(
+  y_raw,
+  pred_tr,
+  transform = c("sqrt", "log1p", "raw")
+) {
+  transform <- match.arg(transform)
+  ok <- !is.na(y_raw) & !is.na(pred_tr)
+  if (!any(ok)) {
+    return(if (identical(transform, "log1p")) 1.0 else 0.0)
+  }
+  y_t <- ba_forward_transform(y_raw[ok], transform)
+  resid <- y_t - pred_tr[ok]
+  switch(
+    transform,
+    sqrt = mean(resid^2, na.rm = TRUE),
+    log1p = mean(exp(resid), na.rm = TRUE),
+    raw = 0.0
+  )
+}
+
+ba_back_transform <- function(
+  z,
+  transform = c("sqrt", "log1p", "raw"),
+  correction = NULL
+) {
+  transform <- match.arg(transform)
+  if (is.null(correction)) {
+    correction <- if (identical(transform, "log1p")) 1.0 else 0.0
+  }
+  switch(
+    transform,
+    sqrt = pmax(pmax(z, 0)^2 + correction, 0),
+    log1p = pmax(exp(z) * correction - 1, 0),
+    raw = pmax(z, 0)
+  )
+}
+
 #' Fit a two-stage hurdle multi-model ensemble for one tree species group
 #'
 #' Trains a leak-free spatial-block-CV two-stage hurdle ensemble across
@@ -390,9 +455,11 @@ predict_base_engine <- function(fit_obj, x_df, quantiles = NULL) {
 #' - **Stage 1 (Presence):** Binary probability `pres_<group_id>` using all
 #'   non-NA presence plots (public FIA + BLM AIM + NEON), combined via nested
 #'   out-of-fold convex stacking (or equal blend).
-#' - **Stage 2 (Conditional Basal Area):** `log1p(ba_<group_id>)` on positive
+#' - **Stage 2 (Conditional Basal Area):** Regularized regression on
+#'   `ba_transform` (`"sqrt"` default, `"log1p"`, or `"raw"`) over positive
 #'   BA-measured plots (public FIA + NEON), combined via nested OOF convex
-#'   stacking with OOF-calibrated 90% prediction intervals.
+#'   stacking with nested OOF back-transform bias correction and OOF-calibrated
+#'   90% prediction intervals.
 #' - **Combined Hurdle Output:** Expected basal area
 #'   `E[BA] = P(present) * E[BA | present]` evaluated on all BA-measured plots.
 #'
@@ -403,6 +470,8 @@ predict_base_engine <- function(fit_obj, x_df, quantiles = NULL) {
 #' @param engines Character vector of base learners (`"ranger"`, `"lightgbm"`,
 #'   `"xgboost"`).
 #' @param ensemble_method Character `"convex_stack"` or `"equal_blend"`.
+#' @param ba_transform Character Stage 2 target transform (`"sqrt"`, `"log1p"`,
+#'   or `"raw"`). Defaults to `"sqrt"`.
 #' @param num_trees Integer trees / boosting rounds. Defaults to `300L`.
 #' @param seed Integer random seed. Defaults to `2026L`.
 #' @param num_threads Integer CPU threads. Defaults to `4L`.
@@ -416,11 +485,13 @@ fit_tree_hurdle_group <- function(
   predictor_cols,
   engines = c("ranger", "lightgbm", "xgboost"),
   ensemble_method = c("convex_stack", "equal_blend"),
+  ba_transform = c("sqrt", "log1p", "raw"),
   num_trees = 300L,
   seed = 2026L,
   num_threads = 4L
 ) {
   ensemble_method <- match.arg(ensemble_method)
+  ba_transform <- match.arg(ba_transform)
   engines <- unique(match.arg(
     engines,
     choices = c("ranger", "lightgbm", "xgboost"),
@@ -510,18 +581,18 @@ fit_tree_hurdle_group <- function(
     })
     names(s1_preds) <- paste0("prob_", engines)
 
-    # Stage 2: Conditional BA on positive BA rows (log1p scale)
+    # Stage 2: Conditional BA on positive BA rows (transformed scale)
     tr_s2 <- tr_all[
       !is.na(tr_all[[ba_col]]) & tr_all[[ba_col]] > 0,
       ,
       drop = FALSE
     ]
     s2_feat <- prep_features(tr_s2, te_all)
-    y_s2 <- log1p(as.numeric(tr_s2[[ba_col]]))
+    y_s2 <- ba_forward_transform(tr_s2[[ba_col]], ba_transform)
 
     s2_preds <- list()
-    q_lo_log <- rep(NA_real_, nrow(te_all))
-    q_hi_log <- rep(NA_real_, nrow(te_all))
+    q_lo_tr <- rep(NA_real_, nrow(te_all))
+    q_hi_tr <- rep(NA_real_, nrow(te_all))
 
     for (eng in engines) {
       fit_i <- fit_base_engine(
@@ -533,7 +604,7 @@ fit_tree_hurdle_group <- function(
         seed = seed + i * 10L + 1L,
         num_threads = num_threads
       )
-      s2_preds[[paste0("logba_", eng)]] <- predict_base_engine(
+      s2_preds[[paste0("trba_", eng)]] <- predict_base_engine(
         fit_i,
         s2_feat$x_test
       )
@@ -543,8 +614,8 @@ fit_tree_hurdle_group <- function(
           s2_feat$x_test,
           quantiles = c(0.05, 0.95)
         )
-        q_lo_log <- as.numeric(qm[, 1])
-        q_hi_log <- as.numeric(qm[, 2])
+        q_lo_tr <- as.numeric(qm[, 1])
+        q_hi_tr <- as.numeric(qm[, 2])
       }
     }
 
@@ -554,28 +625,29 @@ fit_tree_hurdle_group <- function(
       tibble::as_tibble(s1_preds),
       tibble::as_tibble(s2_preds),
       tibble::tibble(
-        .rf_logba_q05 = q_lo_log,
-        .rf_logba_q95 = q_hi_log
+        .rf_trba_q05 = q_lo_tr,
+        .rf_trba_q95 = q_hi_tr
       )
     )
   })
 
   cv_df <- dplyr::bind_rows(fold_results)
   prob_cols <- paste0("prob_", engines)
-  logba_cols <- paste0("logba_", engines)
+  trba_cols <- paste0("trba_", engines)
 
-  # --- Leak-free Nested OOF Ensemble Weighting ---
+  # --- Leak-free Nested OOF Ensemble Weighting & Bias Correction ---
   folds_vec <- unique(cv_df$fold)
   cv_df$.pred_prob_equal <- rowMeans(as.matrix(cv_df[,
     prob_cols,
     drop = FALSE
   ]))
-  cv_df$.pred_logba_equal <- rowMeans(as.matrix(cv_df[,
-    logba_cols,
+  cv_df$.pred_trba_equal <- rowMeans(as.matrix(cv_df[,
+    trba_cols,
     drop = FALSE
   ]))
   cv_df$.pred_prob_stack <- NA_real_
-  cv_df$.pred_logba_stack <- NA_real_
+  cv_df$.pred_trba_stack <- NA_real_
+  cv_df$.pred_ba_cond <- NA_real_
   cv_df$.pred_ba_cond_lower <- NA_real_
   cv_df$.pred_ba_cond_upper <- NA_real_
 
@@ -596,35 +668,47 @@ fit_tree_hurdle_group <- function(
 
     # Stage 2 weights strictly from positive BA rows in folds != f
     ok_s2 <- out_f & !is.na(cv_df[[ba_col]]) & cv_df[[ba_col]] > 0
+    y_out_tr <- ba_forward_transform(cv_df[[ba_col]][ok_s2], ba_transform)
     w_s2_f <- fit_convex_ensemble_weights(
-      cv_df[ok_s2, logba_cols, drop = FALSE],
-      log1p(cv_df[[ba_col]][ok_s2]),
+      cv_df[ok_s2, trba_cols, drop = FALSE],
+      y_out_tr,
       task = "regression"
     )
-    pred_log_f <- as.numeric(
-      as.matrix(cv_df[in_f, logba_cols, drop = FALSE]) %*% w_s2_f
+    pred_tr_f <- as.numeric(
+      as.matrix(cv_df[in_f, trba_cols, drop = FALSE]) %*% w_s2_f
     )
-    cv_df$.pred_logba_stack[in_f] <- pred_log_f
+    cv_df$.pred_trba_stack[in_f] <- pred_tr_f
 
-    # Nested OOF residual calibration for 90% conditional BA interval
-    pred_log_out <- if (identical(ensemble_method, "convex_stack")) {
-      as.numeric(as.matrix(cv_df[ok_s2, logba_cols, drop = FALSE]) %*% w_s2_f)
+    # Nested OOF back-transform bias correction & 90% conditional BA interval
+    pred_tr_out <- if (identical(ensemble_method, "convex_stack")) {
+      as.numeric(as.matrix(cv_df[ok_s2, trba_cols, drop = FALSE]) %*% w_s2_f)
     } else {
-      cv_df$.pred_logba_equal[ok_s2]
+      cv_df$.pred_trba_equal[ok_s2]
     }
-    resid_abs <- abs(log1p(cv_df[[ba_col]][ok_s2]) - pred_log_out)
-    has_rf_q <- all(
-      !is.na(cv_df$.rf_logba_q05[ok_s2]) & !is.na(cv_df$.rf_logba_q95[ok_s2])
-    )
     pred_center_f <- if (identical(ensemble_method, "convex_stack")) {
-      pred_log_f
+      pred_tr_f
     } else {
-      cv_df$.pred_logba_equal[in_f]
+      cv_df$.pred_trba_equal[in_f]
     }
 
+    corr_f <- ba_bias_correction_factor(
+      cv_df[[ba_col]][ok_s2],
+      pred_tr_out,
+      ba_transform
+    )
+    cv_df$.pred_ba_cond[in_f] <- ba_back_transform(
+      pred_center_f,
+      ba_transform,
+      correction = corr_f
+    )
+
+    resid_abs <- abs(y_out_tr - pred_tr_out)
+    has_rf_q <- all(
+      !is.na(cv_df$.rf_trba_q05[ok_s2]) & !is.na(cv_df$.rf_trba_q95[ok_s2])
+    )
     if (has_rf_q) {
       hw_out <- pmax(
-        (cv_df$.rf_logba_q95[ok_s2] - cv_df$.rf_logba_q05[ok_s2]) / 2,
+        (cv_df$.rf_trba_q95[ok_s2] - cv_df$.rf_trba_q05[ok_s2]) / 2,
         0.05
       )
       scale_90 <- as.numeric(stats::quantile(
@@ -633,7 +717,7 @@ fit_tree_hurdle_group <- function(
         na.rm = TRUE
       ))
       hw_f <- pmax(
-        (cv_df$.rf_logba_q95[in_f] - cv_df$.rf_logba_q05[in_f]) / 2,
+        (cv_df$.rf_trba_q95[in_f] - cv_df$.rf_trba_q05[in_f]) / 2,
         0.05
       ) *
         scale_90
@@ -643,8 +727,16 @@ fit_tree_hurdle_group <- function(
         sum(in_f)
       )
     }
-    cv_df$.pred_ba_cond_lower[in_f] <- pmax(expm1(pred_center_f - hw_f), 0)
-    cv_df$.pred_ba_cond_upper[in_f] <- pmax(expm1(pred_center_f + hw_f), 0)
+    cv_df$.pred_ba_cond_lower[in_f] <- ba_back_transform(
+      pred_center_f - hw_f,
+      ba_transform,
+      correction = 0.0
+    )
+    cv_df$.pred_ba_cond_upper[in_f] <- ba_back_transform(
+      pred_center_f + hw_f,
+      ba_transform,
+      correction = 0.0
+    )
   }
 
   cv_df$.pred_prob <- if (identical(ensemble_method, "convex_stack")) {
@@ -652,12 +744,6 @@ fit_tree_hurdle_group <- function(
   } else {
     pmin(pmax(cv_df$.pred_prob_equal, 0), 1)
   }
-  pred_log_chosen <- if (identical(ensemble_method, "convex_stack")) {
-    cv_df$.pred_logba_stack
-  } else {
-    cv_df$.pred_logba_equal
-  }
-  cv_df$.pred_ba_cond <- pmax(expm1(pred_log_chosen), 0)
   cv_df$.pred_ba_expected <- cv_df$.pred_prob * cv_df$.pred_ba_cond
   cv_df$.pred_ba_lower <- ifelse(
     cv_df$.pred_prob < 0.05,
@@ -726,13 +812,27 @@ fit_tree_hurdle_group <- function(
     drop = FALSE
   ]
   s2_methods <- c(
-    stats::setNames(logba_cols, engines),
-    equal_blend = ".pred_logba_equal",
-    convex_stack = ".pred_logba_stack"
+    stats::setNames(trba_cols, engines),
+    equal_blend = ".pred_trba_equal",
+    convex_stack = ".pred_trba_stack"
   )
   stage2_comparison <- purrr::imap(s2_methods, function(col_nm, m_nm) {
     tmp <- s2_pos_df
-    tmp$.tmp_ba <- pmax(expm1(tmp[[col_nm]]), 0)
+    pred_bt <- numeric(nrow(tmp))
+    for (f in unique(tmp$fold)) {
+      in_f <- tmp$fold == f
+      cf <- ba_bias_correction_factor(
+        tmp[[ba_col]][!in_f],
+        tmp[[col_nm]][!in_f],
+        ba_transform
+      )
+      pred_bt[in_f] <- ba_back_transform(
+        tmp[[col_nm]][in_f],
+        ba_transform,
+        correction = cf
+      )
+    }
+    tmp$.tmp_ba <- pred_bt
     evaluate_predictions(tmp, truth_col = ba_col, pred_col = ".tmp_ba") |>
       dplyr::mutate(
         group_id = group_id,
@@ -760,7 +860,7 @@ fit_tree_hurdle_group <- function(
     upper_col = ".pred_ba_upper"
   )
 
-  # --- Final Ensemble Weights, Interval Scale, and Full-Train Fits ---
+  # --- Final Ensemble Weights, Bias Correction, Interval Scale & Full-Train Fits ---
   stage1_weights <- if (identical(ensemble_method, "convex_stack")) {
     w <- fit_convex_ensemble_weights(
       s1_eval_df[, prob_cols, drop = FALSE],
@@ -774,8 +874,8 @@ fit_tree_hurdle_group <- function(
 
   stage2_weights <- if (identical(ensemble_method, "convex_stack")) {
     w <- fit_convex_ensemble_weights(
-      s2_pos_df[, logba_cols, drop = FALSE],
-      log1p(s2_pos_df[[ba_col]]),
+      s2_pos_df[, trba_cols, drop = FALSE],
+      ba_forward_transform(s2_pos_df[[ba_col]], ba_transform),
       task = "regression"
     )
     stats::setNames(as.numeric(w), engines)
@@ -783,14 +883,26 @@ fit_tree_hurdle_group <- function(
     stats::setNames(rep(1 / length(engines), length(engines)), engines)
   }
 
-  # Final calibration factor for Stage 2 90% PI
-  resid_all <- abs(log1p(s2_pos_df[[ba_col]]) - log1p(s2_pos_df$.pred_ba_cond))
+  pred_tr_oof_all <- if (identical(ensemble_method, "convex_stack")) {
+    s2_pos_df$.pred_trba_stack
+  } else {
+    s2_pos_df$.pred_trba_equal
+  }
+  ba_bias_corr <- ba_bias_correction_factor(
+    s2_pos_df[[ba_col]],
+    pred_tr_oof_all,
+    ba_transform
+  )
+
+  resid_all <- abs(
+    ba_forward_transform(s2_pos_df[[ba_col]], ba_transform) - pred_tr_oof_all
+  )
   has_rf_all <- all(
-    !is.na(s2_pos_df$.rf_logba_q05) & !is.na(s2_pos_df$.rf_logba_q95)
+    !is.na(s2_pos_df$.rf_trba_q05) & !is.na(s2_pos_df$.rf_trba_q95)
   )
   ba_interval_cal <- if (has_rf_all && nrow(s2_pos_df) > 0L) {
     hw_all <- pmax(
-      (s2_pos_df$.rf_logba_q95 - s2_pos_df$.rf_logba_q05) / 2,
+      (s2_pos_df$.rf_trba_q95 - s2_pos_df$.rf_trba_q05) / 2,
       0.05
     )
     list(
@@ -803,7 +915,7 @@ fit_tree_hurdle_group <- function(
     )
   } else {
     list(
-      mode = "const_log",
+      mode = "const_tr",
       value = as.numeric(stats::quantile(resid_all, probs = 0.90, na.rm = TRUE))
     )
   }
@@ -851,7 +963,7 @@ fit_tree_hurdle_group <- function(
   final_s2_fits <- purrr::map(engines, function(eng) {
     fit_base_engine(
       x_df = x_s2_full,
-      y = log1p(as.numeric(tr_s2_full[[ba_col]])),
+      y = ba_forward_transform(tr_s2_full[[ba_col]], ba_transform),
       task = "regression",
       engine = eng,
       num_trees = num_trees,
@@ -890,6 +1002,8 @@ fit_tree_hurdle_group <- function(
     predictor_cols = avail_preds,
     engines = engines,
     ensemble_method = ensemble_method,
+    ba_transform = ba_transform,
+    ba_bias_corr = ba_bias_corr,
     block_size_m = splits_obj$block_size_m,
     opt_threshold = opt_threshold,
     stage1_weights = stage1_weights,
@@ -1001,12 +1115,25 @@ predict_tree_hurdle_group_df <- function(group_model, new_df, hydrated = NULL) {
   }
   w2 <- group_model$stage2_weights
 
-  logba_ens <- numeric(nrow(x_s2))
+  trba_ens <- numeric(nrow(x_s2))
   for (eng in names(w2)) {
     if (w2[[eng]] > 0) {
-      logba_ens <- logba_ens +
+      trba_ens <- trba_ens +
         w2[[eng]] * predict_base_engine(s2_fits[[eng]], x_s2)
     }
+  }
+
+  tr_mode <- if (!is.null(group_model$ba_transform)) {
+    group_model$ba_transform
+  } else {
+    "log1p"
+  }
+  b_corr <- if (!is.null(group_model$ba_bias_corr)) {
+    group_model$ba_bias_corr
+  } else if (identical(tr_mode, "log1p")) {
+    1.0
+  } else {
+    0.0
   }
 
   cal <- group_model$ba_interval_cal
@@ -1017,9 +1144,9 @@ predict_tree_hurdle_group_df <- function(group_model, new_df, hydrated = NULL) {
     rep(cal$value, nrow(x_s2))
   }
 
-  ba_cond <- pmax(expm1(logba_ens), 0)
-  ba_cond_lo <- pmax(expm1(logba_ens - hw), 0)
-  ba_cond_hi <- pmax(expm1(logba_ens + hw), 0)
+  ba_cond <- ba_back_transform(trba_ens, tr_mode, correction = b_corr)
+  ba_cond_lo <- ba_back_transform(trba_ens - hw, tr_mode, correction = 0.0)
+  ba_cond_hi <- ba_back_transform(trba_ens + hw, tr_mode, correction = 0.0)
   ba_exp <- p_ens * ba_cond
   ba_lo <- ifelse(p_ens < 0.05, 0, p_ens * ba_cond_lo)
   ba_hi <- p_ens * ba_cond_hi
@@ -1036,25 +1163,283 @@ predict_tree_hurdle_group_df <- function(group_model, new_df, hydrated = NULL) {
   )
 }
 
+#' Fit a direct total tree basal area multi-model ensemble on shared spatial folds
+#'
+#' Trains a leak-free 3-engine (`ranger`, `lightgbm`, `xgboost`) nested OOF
+#' convex-stacking ensemble on `total_tree_ba_m2_ha` across all BA-measured
+#' plots (including zero-BA plots) using the exact same `splits_obj` folds as
+#' [fit_tree_hurdle_group()]. Used for proportional community BA reconciliation
+#' so per-group expected BAs sum identically to the unbiased direct total BA.
+#'
+#' @param splits_obj Shared spatial/temporal splits from
+#'   [make_spatial_temporal_splits()].
+#' @param predictor_cols Character vector of numeric predictor column names.
+#' @param target_col Character total BA column name (`"total_tree_ba_m2_ha"`).
+#' @param engines Character vector of base learners.
+#' @param ensemble_method Character `"convex_stack"` or `"equal_blend"`.
+#' @param ba_transform Character transform (`"sqrt"`, `"log1p"`, or `"raw"`).
+#'   Defaults to `"sqrt"`.
+#' @param num_trees Integer trees / boosting rounds. Defaults to `300L`.
+#' @param seed Integer random seed. Defaults to `2026L`.
+#' @param num_threads Integer CPU threads. Defaults to `4L`.
+#'
+#' @return A list with `cv_metrics`, `engine_comparison`, `temporal_metrics`,
+#'   `weights`, `ba_transform`, `ba_bias_corr`, `cv_predictions`,
+#'   `final_recipe`, and `final_fits`.
+fit_total_tree_ba <- function(
+  splits_obj,
+  predictor_cols,
+  target_col = "total_tree_ba_m2_ha",
+  engines = c("ranger", "lightgbm", "xgboost"),
+  ensemble_method = c("convex_stack", "equal_blend"),
+  ba_transform = c("sqrt", "log1p", "raw"),
+  num_trees = 300L,
+  seed = 2026L,
+  num_threads = 4L
+) {
+  ensemble_method <- match.arg(ensemble_method)
+  ba_transform <- match.arg(ba_transform)
+  engines <- unique(match.arg(
+    engines,
+    choices = c("ranger", "lightgbm", "xgboost"),
+    several.ok = TRUE
+  ))
+  avail_preds <- intersect(predictor_cols, names(splits_obj$train))
+
+  id_cols <- intersect(
+    c("plot_id", "source", "source_plot_id", "obs_year", target_col),
+    names(splits_obj$train)
+  )
+
+  fold_dfs <- purrr::imap(splits_obj$resamples$splits, function(sp, i) {
+    tr <- rsample::analysis(sp)
+    te <- rsample::assessment(sp)
+    tr <- tr[!is.na(tr[[target_col]]), , drop = FALSE]
+    rec <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
+      recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+      recipes::step_zv(recipes::all_predictors()) |>
+      recipes::prep(training = tr[, avail_preds, drop = FALSE])
+    xtr <- recipes::bake(rec, new_data = NULL)
+    xte <- recipes::bake(rec, new_data = te[, avail_preds, drop = FALSE])
+    y_tr <- ba_forward_transform(tr[[target_col]], ba_transform)
+
+    preds_i <- purrr::map(engines, function(eng) {
+      fit_i <- fit_base_engine(
+        x_df = xtr,
+        y = y_tr,
+        task = "regression",
+        engine = eng,
+        num_trees = num_trees,
+        seed = seed + i * 10L,
+        num_threads = num_threads
+      )
+      predict_base_engine(fit_i, xte)
+    })
+    names(preds_i) <- paste0("tr_", engines)
+
+    dplyr::bind_cols(
+      tibble::tibble(fold = splits_obj$resamples$id[[i]]),
+      te[, id_cols, drop = FALSE],
+      tibble::as_tibble(preds_i)
+    )
+  })
+
+  cv_df <- dplyr::bind_rows(fold_dfs)
+  tr_cols <- paste0("tr_", engines)
+  cv_df$.pred_tr_equal <- rowMeans(as.matrix(cv_df[, tr_cols, drop = FALSE]))
+  cv_df$.pred_tr_stack <- NA_real_
+  cv_df$.pred_total_ba <- NA_real_
+
+  for (f in unique(cv_df$fold)) {
+    in_f <- cv_df$fold == f
+    ok_out <- !in_f & !is.na(cv_df[[target_col]])
+    w_f <- fit_convex_ensemble_weights(
+      cv_df[ok_out, tr_cols, drop = FALSE],
+      ba_forward_transform(cv_df[[target_col]][ok_out], ba_transform),
+      task = "regression"
+    )
+    tr_f <- as.numeric(as.matrix(cv_df[in_f, tr_cols, drop = FALSE]) %*% w_f)
+    cv_df$.pred_tr_stack[in_f] <- tr_f
+
+    tr_out <- if (identical(ensemble_method, "convex_stack")) {
+      as.numeric(as.matrix(cv_df[ok_out, tr_cols, drop = FALSE]) %*% w_f)
+    } else {
+      cv_df$.pred_tr_equal[ok_out]
+    }
+    tr_in <- if (identical(ensemble_method, "convex_stack")) {
+      tr_f
+    } else {
+      cv_df$.pred_tr_equal[in_f]
+    }
+    cf <- ba_bias_correction_factor(
+      cv_df[[target_col]][ok_out],
+      tr_out,
+      ba_transform
+    )
+    cv_df$.pred_total_ba[in_f] <- ba_back_transform(
+      tr_in,
+      ba_transform,
+      correction = cf
+    )
+  }
+
+  eval_df <- cv_df[!is.na(cv_df[[target_col]]), , drop = FALSE]
+  cv_metrics <- evaluate_predictions(eval_df, target_col, ".pred_total_ba")
+
+  methods <- c(
+    stats::setNames(tr_cols, engines),
+    equal_blend = ".pred_tr_equal",
+    convex_stack = ".pred_tr_stack"
+  )
+  engine_comparison <- purrr::imap(methods, function(col_nm, m_nm) {
+    tmp <- eval_df
+    p_bt <- numeric(nrow(tmp))
+    for (f in unique(tmp$fold)) {
+      in_f <- tmp$fold == f
+      cf <- ba_bias_correction_factor(
+        tmp[[target_col]][!in_f],
+        tmp[[col_nm]][!in_f],
+        ba_transform
+      )
+      p_bt[in_f] <- ba_back_transform(
+        tmp[[col_nm]][in_f],
+        ba_transform,
+        correction = cf
+      )
+    }
+    tmp$.tmp <- p_bt
+    evaluate_predictions(tmp, target_col, ".tmp") |>
+      dplyr::mutate(model = m_nm, .before = 1L)
+  }) |>
+    dplyr::bind_rows()
+
+  weights <- if (identical(ensemble_method, "convex_stack")) {
+    w <- fit_convex_ensemble_weights(
+      eval_df[, tr_cols, drop = FALSE],
+      ba_forward_transform(eval_df[[target_col]], ba_transform),
+      task = "regression"
+    )
+    stats::setNames(as.numeric(w), engines)
+  } else {
+    stats::setNames(rep(1 / length(engines), length(engines)), engines)
+  }
+
+  tr_oof <- if (identical(ensemble_method, "convex_stack")) {
+    eval_df$.pred_tr_stack
+  } else {
+    eval_df$.pred_tr_equal
+  }
+  ba_bias_corr <- ba_bias_correction_factor(
+    eval_df[[target_col]],
+    tr_oof,
+    ba_transform
+  )
+
+  train_df <- sf::st_drop_geometry(splits_obj$train)
+  tr_full <- train_df[!is.na(train_df[[target_col]]), , drop = FALSE]
+  rec_full <- recipes::recipe(
+    ~.,
+    data = tr_full[, avail_preds, drop = FALSE]
+  ) |>
+    recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+    recipes::step_zv(recipes::all_predictors()) |>
+    recipes::prep(training = tr_full[, avail_preds, drop = FALSE])
+  x_full <- recipes::bake(rec_full, new_data = NULL)
+  y_full <- ba_forward_transform(tr_full[[target_col]], ba_transform)
+
+  final_fits <- purrr::map(engines, function(eng) {
+    fit_base_engine(
+      x_df = x_full,
+      y = y_full,
+      task = "regression",
+      engine = eng,
+      num_trees = num_trees,
+      seed = seed,
+      num_threads = num_threads
+    )
+  })
+  names(final_fits) <- engines
+
+  out <- list(
+    target_col = target_col,
+    predictor_cols = avail_preds,
+    engines = engines,
+    ensemble_method = ensemble_method,
+    ba_transform = ba_transform,
+    ba_bias_corr = ba_bias_corr,
+    weights = weights,
+    cv_metrics = cv_metrics,
+    engine_comparison = engine_comparison,
+    cv_predictions = cv_df,
+    final_recipe = rec_full,
+    final_fits = final_fits,
+    temporal_metrics = NULL
+  )
+
+  test_df <- sf::st_drop_geometry(splits_obj$temporal_test)
+  t_eval <- test_df[!is.na(test_df[[target_col]]), , drop = FALSE]
+  if (nrow(t_eval) > 0L) {
+    t_eval$.pred_total_ba <- predict_total_tree_ba_df(out, t_eval)
+    out$temporal_metrics <- evaluate_predictions(
+      t_eval,
+      target_col,
+      ".pred_total_ba"
+    )
+  }
+
+  out
+}
+
+#' Predict direct total tree basal area (`m^2/ha`) for new observations
+#'
+#' @param total_ba_model Fitted list from [fit_total_tree_ba()].
+#' @param new_df Data frame containing `total_ba_model$predictor_cols`.
+#' @param hydrated Optional pre-hydrated list of engine fits.
+#'
+#' @return Numeric vector of predicted total tree basal area (`>= 0`, `m^2/ha`).
+predict_total_tree_ba_df <- function(total_ba_model, new_df, hydrated = NULL) {
+  x_new <- recipes::bake(
+    total_ba_model$final_recipe,
+    new_data = new_df[, total_ba_model$predictor_cols, drop = FALSE]
+  )
+  fits <- if (!is.null(hydrated)) hydrated else total_ba_model$final_fits
+  w <- total_ba_model$weights
+  tr_pred <- numeric(nrow(x_new))
+  for (eng in names(w)) {
+    if (w[[eng]] > 0) {
+      tr_pred <- tr_pred + w[[eng]] * predict_base_engine(fits[[eng]], x_new)
+    }
+  }
+  ba_back_transform(
+    tr_pred,
+    total_ba_model$ba_transform,
+    correction = total_ba_model$ba_bias_corr
+  )
+}
+
 #' Derive community-level dominant tree group and total BA evaluation from hurdle models
 #'
 #' Combines out-of-fold spatial CV predictions across all active tree species
 #' groups (evaluated on shared folds), derives `pred_total_ba_m2_ha`, relative
 #' BA shares, and `pred_dominant_group` (gated to `"non_forest"` when max
-#' presence probability falls below `non_forest_prob_thresh`), and computes
-#' dominant-group classification metrics, confusion matrix, total-BA accuracy,
-#' and an aggregated per-engine vs. ensemble summary across all groups.
+#' presence probability falls below `non_forest_prob_thresh`). When
+#' `total_ba_model` (from [fit_total_tree_ba()]) is supplied, reconciles
+#' per-group expected BAs proportionally so species BAs sum identically to the
+#' unbiased direct total-BA prediction while reporting both raw sum and
+#' reconciled total-BA metrics.
 #'
 #' @param group_models List of fitted models from [fit_tree_hurdle_group()].
 #' @param non_forest_prob_thresh Numeric probability gate below which a plot is
 #'   classified as `"non_forest"`. Defaults to `0.25`.
+#' @param total_ba_model Optional fitted object from [fit_total_tree_ba()].
 #'
 #' @return A list with `plot_community_preds`, `dominant_metrics`,
 #'   `dominant_metrics_by_precision`, `confusion_matrix`, `total_ba_metrics`,
-#'   `per_group_summary`, and `ensemble_summary`.
+#'   `total_ba_sum_metrics`, `per_group_summary`, and `ensemble_summary`.
 derive_community_predictions <- function(
   group_models,
-  non_forest_prob_thresh = 0.25
+  non_forest_prob_thresh = 0.25,
+  total_ba_model = NULL
 ) {
   if (length(group_models) == 0L) {
     stop(
@@ -1099,7 +1484,7 @@ derive_community_predictions <- function(
   comm_df <- long_preds |>
     dplyr::group_by(dplyr::across(dplyr::all_of(meta_cols))) |>
     dplyr::summarise(
-      pred_total_ba_m2_ha = sum(.data$.pred_ba_expected, na.rm = TRUE),
+      pred_total_ba_sum_m2_ha = sum(.data$.pred_ba_expected, na.rm = TRUE),
       max_pres_prob = max(.data$.pred_prob, na.rm = TRUE),
       mean_ba_width = mean(.data$.pred_ba_width, na.rm = TRUE),
       top_group = .data$group_id[order(
@@ -1117,13 +1502,37 @@ derive_community_predictions <- function(
     ) |>
     dplyr::select(-"top_group")
 
+  if (!is.null(total_ba_model)) {
+    direct_df <- total_ba_model$cv_predictions |>
+      dplyr::select(dplyr::all_of(c(keys, ".pred_total_ba"))) |>
+      dplyr::distinct(dplyr::across(dplyr::all_of(keys)), .keep_all = TRUE)
+    comm_df <- dplyr::left_join(comm_df, direct_df, by = keys) |>
+      dplyr::mutate(
+        pred_total_ba_m2_ha = dplyr::if_else(
+          .data$pred_dominant_group == "non_forest",
+          0.0,
+          dplyr::coalesce(.data$.pred_total_ba, .data$pred_total_ba_sum_m2_ha)
+        )
+      ) |>
+      dplyr::select(-".pred_total_ba")
+  } else {
+    comm_df <- comm_df |>
+      dplyr::mutate(
+        pred_total_ba_m2_ha = dplyr::if_else(
+          .data$pred_dominant_group == "non_forest",
+          0.0,
+          .data$pred_total_ba_sum_m2_ha
+        )
+      )
+  }
+
   # Wide relative BA shares (sum to 1 on forested predictions, 0 on non_forest)
   rel_wide <- long_preds |>
     dplyr::left_join(
       comm_df |>
         dplyr::select(dplyr::all_of(c(
           keys,
-          "pred_total_ba_m2_ha",
+          "pred_total_ba_sum_m2_ha",
           "pred_dominant_group"
         ))),
       by = keys
@@ -1131,9 +1540,9 @@ derive_community_predictions <- function(
     dplyr::mutate(
       rel_share = dplyr::if_else(
         .data$pred_dominant_group == "non_forest" |
-          .data$pred_total_ba_m2_ha <= 0,
+          .data$pred_total_ba_sum_m2_ha <= 0,
         0.0,
-        .data$.pred_ba_expected / .data$pred_total_ba_m2_ha
+        .data$.pred_ba_expected / .data$pred_total_ba_sum_m2_ha
       )
     ) |>
     dplyr::select(dplyr::all_of(c(keys, "group_id", "rel_share"))) |>
@@ -1214,6 +1623,16 @@ derive_community_predictions <- function(
     NULL
   }
 
+  total_ba_sum_metrics <- if ("total_tree_ba_m2_ha" %in% names(comm_df)) {
+    evaluate_predictions(
+      comm_df[!is.na(comm_df$total_tree_ba_m2_ha), , drop = FALSE],
+      truth_col = "total_tree_ba_m2_ha",
+      pred_col = "pred_total_ba_sum_m2_ha"
+    )
+  } else {
+    NULL
+  }
+
   per_group_summary <- purrr::map(group_models, function(gm) {
     tibble::tibble(
       group_id = gm$group_id,
@@ -1258,6 +1677,7 @@ derive_community_predictions <- function(
     dominant_metrics_by_precision = dom_by_prec,
     confusion_matrix = conf_mat,
     total_ba_metrics = total_ba_metrics,
+    total_ba_sum_metrics = total_ba_sum_metrics,
     per_group_summary = per_group_summary,
     ensemble_summary = list(presence = s1_all, cond_ba = s2_all)
   )
