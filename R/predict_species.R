@@ -381,7 +381,11 @@ predict_tree_species_tile <- function(
   total_ba_model = NULL,
   cover_tree_model = NULL,
   canopy_height_model = NULL,
-  community_meta_model = NULL
+  community_meta_model = NULL,
+  aoi_mask = NULL,
+  compute_species_intervals = TRUE,
+  num_threads = NULL,
+  block_nrows = 250L
 ) {
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   r_in <- if (inherits(cov_stack, "SpatRaster")) {
@@ -475,9 +479,28 @@ predict_tree_species_tile <- function(
     names(r_struct) <- struct_names
   }
 
-  b_in <- terra::blocks(r_in)
+  r_mask <- if (!is.null(aoi_mask)) {
+    aoi_v <- if (inherits(aoi_mask, "SpatVector")) {
+      aoi_mask
+    } else {
+      terra::vect(sf::st_transform(aoi_mask, terra::crs(r_tpl)))
+    }
+    terra::rasterize(aoi_v, r_tpl, field = 1, touches = TRUE)
+  } else {
+    NULL
+  }
+
+  total_rows <- terra::nrow(r_in)
+  chunk_rows <- max(1L, min(as.integer(block_nrows), total_rows))
+  row_starts <- seq(1L, total_rows, by = chunk_rows)
+  row_counts <- pmin(chunk_rows, total_rows - row_starts + 1L)
+
   terra::readStart(r_in)
   on.exit(terra::readStop(r_in), add = TRUE)
+  if (!is.null(r_mask)) {
+    terra::readStart(r_mask)
+    on.exit(terra::readStop(r_mask), add = TRUE)
+  }
 
   terra::writeStart(
     r_prob,
@@ -508,9 +531,9 @@ predict_tree_species_tile <- function(
 
   id_map <- stats::setNames(c(0L, seq_len(k)), c("non_forest", group_ids))
 
-  for (i in seq_len(b_in$n)) {
-    row_i <- b_in$row[[i]]
-    nrows_i <- b_in$nrows[[i]]
+  for (i in seq_along(row_starts)) {
+    row_i <- row_starts[[i]]
+    nrows_i <- row_counts[[i]]
     blk_df <- terra::readValues(
       r_in,
       row = row_i,
@@ -519,9 +542,14 @@ predict_tree_species_tile <- function(
     )
     n_cells <- nrow(blk_df)
 
-    # Identify completely NA pixels (e.g. outside mask)
+    # Identify completely NA pixels or pixels outside AOI mask
+    in_mask <- if (!is.null(r_mask)) {
+      !is.na(terra::readValues(r_mask, row = row_i, nrows = nrows_i))
+    } else {
+      rep(TRUE, n_cells)
+    }
     all_na <- rowSums(!is.na(blk_df[, req_preds, drop = FALSE])) == 0L
-    valid_idx <- which(!all_na)
+    valid_idx <- which(in_mask & !all_na)
 
     prob_mat <- matrix(NA_real_, nrow = n_cells, ncol = k)
     ba_mat <- matrix(NA_real_, nrow = n_cells, ncol = k)
@@ -538,7 +566,9 @@ predict_tree_species_tile <- function(
         pr_g <- predict_tree_hurdle_group_df(
           group_models[[g]],
           valid_df,
-          hydrated = hydrated_list[[g]]
+          hydrated = hydrated_list[[g]],
+          compute_intervals = isTRUE(compute_species_intervals),
+          num_threads = num_threads
         )
         prob_mat[valid_idx, g] <- pr_g$.pred_prob
         ba_mat[valid_idx, g] <- pr_g$.pred_ba_expected
@@ -559,7 +589,8 @@ predict_tree_species_tile <- function(
         predict_structural_ensemble_df(
           cover_tree_model,
           valid_df,
-          hydrated = hydrated_cov
+          hydrated = hydrated_cov,
+          num_threads = num_threads
         )
       } else {
         NULL
@@ -568,7 +599,8 @@ predict_tree_species_tile <- function(
         predict_structural_ensemble_df(
           canopy_height_model,
           valid_df,
-          hydrated = hydrated_hgt
+          hydrated = hydrated_hgt,
+          num_threads = num_threads
         )
       } else {
         NULL
@@ -590,7 +622,8 @@ predict_tree_species_tile <- function(
         predict_total_tree_ba_df(
           total_ba_model,
           valid_df,
-          hydrated = hydrated_tot_ba
+          hydrated = hydrated_tot_ba,
+          num_threads = num_threads
         )
       } else {
         NULL
@@ -620,7 +653,8 @@ predict_tree_species_tile <- function(
         m_pr <- predict_community_meta_df(
           community_meta_model,
           meta_blk,
-          hydrated = hydrated_meta
+          hydrated = hydrated_meta,
+          num_threads = num_threads
         )
         dom_id <- unname(id_map[m_pr$pred_dominant_group])
         dom_prob <- m_pr$pred_dominant_prob
@@ -645,7 +679,11 @@ predict_tree_species_tile <- function(
       } else {
         tot_ba_final <- ifelse(dom_id == 0, 0, tot_ba_sum)
       }
-      mean_w <- rowMeans(w_sub)
+      mean_w <- if (isTRUE(compute_species_intervals)) {
+        rowMeans(w_sub)
+      } else {
+        rep(NA_real_, length(valid_idx))
+      }
 
       comm_mat[valid_idx, 1L] <- dom_id
       comm_mat[valid_idx, 2L] <- dom_prob

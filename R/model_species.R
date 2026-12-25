@@ -356,12 +356,22 @@ hydrate_base_engine <- function(fit_obj) {
 #'
 #' @return Numeric vector of predictions, or matrix of quantile columns when
 #'   `quantiles` is provided.
-predict_base_engine <- function(fit_obj, x_df, quantiles = NULL) {
+predict_base_engine <- function(
+  fit_obj,
+  x_df,
+  quantiles = NULL,
+  num_threads = NULL
+) {
   x_sub <- x_df[, fit_obj$feature_names, drop = FALSE]
 
   if (identical(fit_obj$engine, "ranger")) {
+    nt <- if (!is.null(num_threads)) as.integer(num_threads) else NULL
     if (identical(fit_obj$task, "binary")) {
-      pr <- stats::predict(fit_obj$fit, data = x_sub)$predictions
+      pr <- stats::predict(
+        fit_obj$fit,
+        data = x_sub,
+        num.threads = nt
+      )$predictions
       col_one <- if ("1" %in% colnames(pr)) "1" else ncol(pr)
       return(pmin(pmax(as.numeric(pr[, col_one]), 0), 1))
     }
@@ -371,11 +381,14 @@ predict_base_engine <- function(fit_obj, x_df, quantiles = NULL) {
           fit_obj$fit,
           data = x_sub,
           type = "quantiles",
-          quantiles = quantiles
+          quantiles = quantiles,
+          num.threads = nt
         )$predictions
       )
     }
-    return(as.numeric(stats::predict(fit_obj$fit, data = x_sub)$predictions))
+    return(as.numeric(
+      stats::predict(fit_obj$fit, data = x_sub, num.threads = nt)$predictions
+    ))
   }
 
   x_mat <- as.matrix(x_sub)
@@ -387,7 +400,15 @@ predict_base_engine <- function(fit_obj, x_df, quantiles = NULL) {
     } else {
       lightgbm::lgb.load(model_str = fit_obj$model_str)
     }
-    pr <- as.numeric(stats::predict(bst, x_mat))
+    pr <- if (!is.null(num_threads)) {
+      as.numeric(stats::predict(
+        bst,
+        x_mat,
+        params = list(num_threads = as.integer(num_threads))
+      ))
+    } else {
+      as.numeric(stats::predict(bst, x_mat))
+    }
     return(if (identical(fit_obj$task, "binary")) pmin(pmax(pr, 0), 1) else pr)
   }
 
@@ -1074,6 +1095,39 @@ fit_tree_hurdle_group <- function(
   out
 }
 
+#' Fast bit-for-bit equivalent of `recipes::bake()` for median-impute + zv recipes
+#'
+#' Avoids repeated `tibble`/`hardhat` coercion overhead during million-pixel
+#' tiled raster inference while reproducing `recipes::bake()` identically.
+#'
+#' @keywords internal
+fast_bake_recipe <- function(prepped_rec, new_df) {
+  keep_cols <- prepped_rec$var_info$variable[
+    prepped_rec$var_info$role == "predictor"
+  ]
+  meds <- NULL
+  removed <- character()
+  for (st in prepped_rec$steps) {
+    if (inherits(st, "step_impute_median") && !is.null(st$medians)) {
+      meds <- st$medians
+    } else if (inherits(st, "step_zv") && !is.null(st$removals)) {
+      removed <- c(removed, st$removals)
+    }
+  }
+  out_cols <- setdiff(keep_cols, removed)
+  res <- new_df[, out_cols, drop = FALSE]
+  if (!is.null(meds)) {
+    for (nm in intersect(out_cols, names(meds))) {
+      v <- res[[nm]]
+      na_idx <- is.na(v)
+      if (any(na_idx)) {
+        res[[nm]][na_idx] <- as.numeric(meds[[nm]])
+      }
+    }
+  }
+  res
+}
+
 #' Predict presence probability, conditional BA, and expected BA for new data
 #'
 #' Applies the trained Stage 1 and Stage 2 recipes and multi-model ensembles
@@ -1088,10 +1142,16 @@ fit_tree_hurdle_group <- function(
 #' @return Tibble with `.pred_prob`, `.pred_ba_cond`, `.pred_ba_cond_lower`,
 #'   `.pred_ba_cond_upper`, `.pred_ba_expected`, `.pred_ba_lower`,
 #'   `.pred_ba_upper`, and `.pred_ba_width`.
-predict_tree_hurdle_group_df <- function(group_model, new_df, hydrated = NULL) {
+predict_tree_hurdle_group_df <- function(
+  group_model,
+  new_df,
+  hydrated = NULL,
+  compute_intervals = TRUE,
+  num_threads = NULL
+) {
   preds_in <- new_df[, group_model$predictor_cols, drop = FALSE]
 
-  x_s1 <- recipes::bake(group_model$final_stage1_recipe, new_data = preds_in)
+  x_s1 <- fast_bake_recipe(group_model$final_stage1_recipe, preds_in)
   s1_fits <- if (!is.null(hydrated$stage1)) {
     hydrated$stage1
   } else {
@@ -1102,12 +1162,14 @@ predict_tree_hurdle_group_df <- function(group_model, new_df, hydrated = NULL) {
   p_ens <- numeric(nrow(x_s1))
   for (eng in names(w1)) {
     if (w1[[eng]] > 0) {
-      p_ens <- p_ens + w1[[eng]] * predict_base_engine(s1_fits[[eng]], x_s1)
+      p_ens <- p_ens +
+        w1[[eng]] *
+          predict_base_engine(s1_fits[[eng]], x_s1, num_threads = num_threads)
     }
   }
   p_ens <- pmin(pmax(p_ens, 0), 1)
 
-  x_s2 <- recipes::bake(group_model$final_stage2_recipe, new_data = preds_in)
+  x_s2 <- fast_bake_recipe(group_model$final_stage2_recipe, preds_in)
   s2_fits <- if (!is.null(hydrated$stage2)) {
     hydrated$stage2
   } else {
@@ -1119,7 +1181,8 @@ predict_tree_hurdle_group_df <- function(group_model, new_df, hydrated = NULL) {
   for (eng in names(w2)) {
     if (w2[[eng]] > 0) {
       trba_ens <- trba_ens +
-        w2[[eng]] * predict_base_engine(s2_fits[[eng]], x_s2)
+        w2[[eng]] *
+          predict_base_engine(s2_fits[[eng]], x_s2, num_threads = num_threads)
     }
   }
 
@@ -1136,20 +1199,37 @@ predict_tree_hurdle_group_df <- function(group_model, new_df, hydrated = NULL) {
     0.0
   }
 
-  cal <- group_model$ba_interval_cal
-  hw <- if (identical(cal$mode, "rf_scaled") && "ranger" %in% names(s2_fits)) {
-    qm <- predict_base_engine(s2_fits$ranger, x_s2, quantiles = c(0.05, 0.95))
-    pmax((as.numeric(qm[, 2]) - as.numeric(qm[, 1])) / 2, 0.05) * cal$value
-  } else {
-    rep(cal$value, nrow(x_s2))
-  }
-
   ba_cond <- ba_back_transform(trba_ens, tr_mode, correction = b_corr)
-  ba_cond_lo <- ba_back_transform(trba_ens - hw, tr_mode, correction = 0.0)
-  ba_cond_hi <- ba_back_transform(trba_ens + hw, tr_mode, correction = 0.0)
   ba_exp <- p_ens * ba_cond
-  ba_lo <- ifelse(p_ens < 0.05, 0, p_ens * ba_cond_lo)
-  ba_hi <- p_ens * ba_cond_hi
+
+  if (isTRUE(compute_intervals)) {
+    cal <- group_model$ba_interval_cal
+    hw <- if (
+      identical(cal$mode, "rf_scaled") && "ranger" %in% names(s2_fits)
+    ) {
+      qm <- predict_base_engine(
+        s2_fits$ranger,
+        x_s2,
+        quantiles = c(0.05, 0.95),
+        num_threads = num_threads
+      )
+      pmax((as.numeric(qm[, 2]) - as.numeric(qm[, 1])) / 2, 0.05) * cal$value
+    } else {
+      rep(cal$value, nrow(x_s2))
+    }
+    ba_cond_lo <- ba_back_transform(trba_ens - hw, tr_mode, correction = 0.0)
+    ba_cond_hi <- ba_back_transform(trba_ens + hw, tr_mode, correction = 0.0)
+    ba_lo <- ifelse(p_ens < 0.05, 0, p_ens * ba_cond_lo)
+    ba_hi <- p_ens * ba_cond_hi
+    ba_w <- ba_hi - ba_lo
+  } else {
+    na_v <- rep(NA_real_, nrow(x_s2))
+    ba_cond_lo <- na_v
+    ba_cond_hi <- na_v
+    ba_lo <- na_v
+    ba_hi <- na_v
+    ba_w <- na_v
+  }
 
   tibble::tibble(
     .pred_prob = p_ens,
@@ -1159,7 +1239,7 @@ predict_tree_hurdle_group_df <- function(group_model, new_df, hydrated = NULL) {
     .pred_ba_expected = ba_exp,
     .pred_ba_lower = ba_lo,
     .pred_ba_upper = ba_hi,
-    .pred_ba_width = ba_hi - ba_lo
+    .pred_ba_width = ba_w
   )
 }
 
@@ -1397,17 +1477,24 @@ fit_total_tree_ba <- function(
 #' @param hydrated Optional pre-hydrated list of engine fits.
 #'
 #' @return Numeric vector of predicted total tree basal area (`>= 0`, `m^2/ha`).
-predict_total_tree_ba_df <- function(total_ba_model, new_df, hydrated = NULL) {
-  x_new <- recipes::bake(
+predict_total_tree_ba_df <- function(
+  total_ba_model,
+  new_df,
+  hydrated = NULL,
+  num_threads = NULL
+) {
+  x_new <- fast_bake_recipe(
     total_ba_model$final_recipe,
-    new_data = new_df[, total_ba_model$predictor_cols, drop = FALSE]
+    new_df[, total_ba_model$predictor_cols, drop = FALSE]
   )
   fits <- if (!is.null(hydrated)) hydrated else total_ba_model$final_fits
   w <- total_ba_model$weights
   tr_pred <- numeric(nrow(x_new))
   for (eng in names(w)) {
     if (w[[eng]] > 0) {
-      tr_pred <- tr_pred + w[[eng]] * predict_base_engine(fits[[eng]], x_new)
+      tr_pred <- tr_pred +
+        w[[eng]] *
+          predict_base_engine(fits[[eng]], x_new, num_threads = num_threads)
     }
   }
   ba_back_transform(
@@ -1752,11 +1839,13 @@ fit_structural_ensemble <- function(
 predict_structural_ensemble_df <- function(
   struct_model,
   new_df,
-  hydrated = NULL
+  hydrated = NULL,
+  compute_intervals = TRUE,
+  num_threads = NULL
 ) {
-  x_new <- recipes::bake(
+  x_new <- fast_bake_recipe(
     struct_model$final_recipe,
-    new_data = new_df[, struct_model$predictor_cols, drop = FALSE]
+    new_df[, struct_model$predictor_cols, drop = FALSE]
   )
   fits <- if (!is.null(hydrated)) hydrated else struct_model$final_fits
   w <- struct_model$weights
@@ -1764,7 +1853,9 @@ predict_structural_ensemble_df <- function(
   p_ens <- numeric(nrow(x_new))
   for (eng in names(w)) {
     if (w[[eng]] > 0) {
-      p_ens <- p_ens + w[[eng]] * predict_base_engine(fits[[eng]], x_new)
+      p_ens <- p_ens +
+        w[[eng]] *
+          predict_base_engine(fits[[eng]], x_new, num_threads = num_threads)
     }
   }
 
@@ -1779,21 +1870,33 @@ predict_structural_ensemble_df <- function(
   }
 
   p_ens <- clamp_vals(p_ens)
-  cal <- struct_model$interval_cal
-  hw <- if (identical(cal$mode, "rf_scaled") && "ranger" %in% names(fits)) {
-    qm <- predict_base_engine(fits$ranger, x_new, quantiles = c(0.05, 0.95))
-    pmax((as.numeric(qm[, 2]) - as.numeric(qm[, 1])) / 2, 0.25) * cal$value
+  if (isTRUE(compute_intervals)) {
+    cal <- struct_model$interval_cal
+    hw <- if (identical(cal$mode, "rf_scaled") && "ranger" %in% names(fits)) {
+      qm <- predict_base_engine(
+        fits$ranger,
+        x_new,
+        quantiles = c(0.05, 0.95),
+        num_threads = num_threads
+      )
+      pmax((as.numeric(qm[, 2]) - as.numeric(qm[, 1])) / 2, 0.25) * cal$value
+    } else {
+      rep(cal$value, nrow(x_new))
+    }
+    p_lo <- clamp_vals(p_ens - hw)
+    p_hi <- clamp_vals(p_ens + hw)
+    p_w <- p_hi - p_lo
   } else {
-    rep(cal$value, nrow(x_new))
+    na_v <- rep(NA_real_, nrow(x_new))
+    p_lo <- na_v
+    p_hi <- na_v
+    p_w <- na_v
   }
-
-  p_lo <- clamp_vals(p_ens - hw)
-  p_hi <- clamp_vals(p_ens + hw)
   tibble::tibble(
     .pred = p_ens,
     .pred_lower = p_lo,
     .pred_upper = p_hi,
-    .pred_width = p_hi - p_lo
+    .pred_width = p_w
   )
 }
 
@@ -1894,14 +1997,19 @@ fit_multiclass_engine <- function(
   )
 }
 
-predict_multiclass_engine <- function(fit_obj, x_df) {
+predict_multiclass_engine <- function(fit_obj, x_df, num_threads = NULL) {
   x_sub <- x_df[, fit_obj$feature_names, drop = FALSE]
   lvls <- fit_obj$class_levels
   k <- length(lvls)
   n <- nrow(x_sub)
 
   if (identical(fit_obj$engine, "ranger")) {
-    pr <- stats::predict(fit_obj$fit, data = x_sub)$predictions
+    nt <- if (!is.null(num_threads)) as.integer(num_threads) else NULL
+    pr <- stats::predict(
+      fit_obj$fit,
+      data = x_sub,
+      num.threads = nt
+    )$predictions
     out <- matrix(0.0, nrow = n, ncol = k, dimnames = list(NULL, lvls))
     common <- intersect(colnames(pr), lvls)
     out[, common] <- pr[, common, drop = FALSE]
@@ -1925,7 +2033,15 @@ predict_multiclass_engine <- function(fit_obj, x_df) {
     }
   }
 
-  pr <- stats::predict(bst, x_mat)
+  pr <- if (identical(fit_obj$engine, "lightgbm") && !is.null(num_threads)) {
+    stats::predict(
+      bst,
+      x_mat,
+      params = list(num_threads = as.integer(num_threads))
+    )
+  } else {
+    stats::predict(bst, x_mat)
+  }
   if (!is.matrix(pr)) {
     pr <- matrix(pr, nrow = n, ncol = k, byrow = TRUE)
   }
@@ -2296,13 +2412,23 @@ fit_community_meta_classifier <- function(
 #' @return List with `pred_dominant_group` (character), `pred_dominant_prob`
 #'   (calibrated posterior probability of the assigned class), and `prob_matrix`
 #'   (`N x K` posterior class probability matrix).
-predict_community_meta_df <- function(meta_model, meta_df, hydrated = NULL) {
-  x_new <- recipes::bake(
+predict_community_meta_df <- function(
+  meta_model,
+  meta_df,
+  hydrated = NULL,
+  num_threads = NULL
+) {
+  x_new <- fast_bake_recipe(
     meta_model$final_recipe,
-    new_data = meta_df[, meta_model$meta_cols, drop = FALSE]
+    meta_df[, meta_model$meta_cols, drop = FALSE]
   )
   fits <- if (!is.null(hydrated)) hydrated else meta_model$final_fits
-  prob_list <- purrr::map(fits, predict_multiclass_engine, x_df = x_new)
+  prob_list <- purrr::map(
+    fits,
+    predict_multiclass_engine,
+    x_df = x_new,
+    num_threads = num_threads
+  )
   prob_ens <- Reduce(`+`, prob_list) / length(prob_list)
 
   lvls <- meta_model$class_levels

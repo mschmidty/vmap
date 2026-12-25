@@ -429,6 +429,7 @@ build_s2_composite <- function(
   start_mmdd = "06-15",
   end_mmdd = "09-15",
   max_cloud_cover = 35,
+  max_scenes_per_tile = 4L,
   mask_snow = TRUE,
   stac_url = "https://earth-search.aws.element84.com/v1",
   collection = "sentinel-2-l2a",
@@ -505,6 +506,29 @@ build_s2_composite <- function(
   use_pb4 <- any(has_pb4)
   if (use_pb4 && any(!has_pb4)) {
     items$features <- items$features[has_pb4]
+  }
+
+  # Cap to clearest scenes per MGRS tile for fast wall-to-wall compositing
+  if (!is.null(max_scenes_per_tile) && is.finite(max_scenes_per_tile)) {
+    meta_rows <- purrr::imap(items$features, function(ft, i) {
+      mgrs <- ft$properties$`grid:code` %||%
+        ft$properties$`s2:mgrs_tile` %||%
+        paste0("unk_", i)
+      cc <- ft$properties$`eo:cloud_cover`
+      tibble::tibble(
+        idx = i,
+        mgrs = as.character(mgrs),
+        cloud = if (is.null(cc)) 50 else as.numeric(cc)
+      )
+    }) |>
+      dplyr::bind_rows()
+    keep_s <- meta_rows |>
+      dplyr::arrange(.data$mgrs, .data$cloud) |>
+      dplyr::group_by(.data$mgrs) |>
+      dplyr::slice_head(n = as.integer(max_scenes_per_tile)) |>
+      dplyr::ungroup() |>
+      dplyr::pull("idx")
+    items$features <- items$features[keep_s]
   }
 
   signed <- if (is_pc) {

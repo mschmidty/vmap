@@ -425,6 +425,7 @@ build_s1_composite <- function(
   out_path,
   start_mmdd = "06-15",
   end_mmdd = "09-15",
+  max_scenes_per_track = 3L,
   stac_url = "https://planetarycomputer.microsoft.com/api/stac/v1",
   collection = "sentinel-1-rtc",
   threads = 4L
@@ -471,6 +472,36 @@ build_s1_composite <- function(
       sprintf("No Sentinel-1 RTC STAC items found for %s..%s.", t0, t1),
       call. = FALSE
     )
+  }
+
+  # Cap scenes per orbit-footprint track to evenly spaced dates for fast tiling
+  if (!is.null(max_scenes_per_track) && is.finite(max_scenes_per_track)) {
+    meta_rows <- purrr::imap(items$features, function(ft, i) {
+      sb <- ft$bbox
+      lat_band <- round((sb[[2]] + sb[[4]]) / 2, 0)
+      tibble::tibble(
+        idx = i,
+        track_id = paste0(
+          ft$properties$`sat:orbit_state`,
+          "_",
+          ft$properties$`sat:relative_orbit`,
+          "_",
+          lat_band
+        ),
+        dt = as.character(ft$properties$datetime %||% "")
+      )
+    }) |>
+      dplyr::bind_rows()
+    keep_idx <- meta_rows |>
+      dplyr::arrange(.data$track_id, .data$dt) |>
+      dplyr::group_by(.data$track_id) |>
+      dplyr::group_modify(function(df, key) {
+        k <- min(nrow(df), as.integer(max_scenes_per_track))
+        df[unique(round(seq(1, nrow(df), length.out = k))), , drop = FALSE]
+      }) |>
+      dplyr::ungroup() |>
+      dplyr::pull("idx")
+    items$features <- items$features[keep_idx]
   }
 
   signed <- rstac::items_sign(items, rstac::sign_planetary_computer())

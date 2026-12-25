@@ -118,6 +118,7 @@ build_landsat_composite <- function(
   start_mmdd = "06-15",
   end_mmdd = "09-15",
   max_cloud_cover = 40,
+  max_scenes_per_tile = 4L,
   mask_snow = TRUE,
   stac_url = "https://planetarycomputer.microsoft.com/api/stac/v1",
   collection = "landsat-c2-l2",
@@ -177,6 +178,31 @@ build_landsat_composite <- function(
       ),
       call. = FALSE
     )
+  }
+
+  # Cap to clearest scenes per WRS-2 Path/Row for fast regional compositing
+  if (!is.null(max_scenes_per_tile) && is.finite(max_scenes_per_tile)) {
+    meta_rows <- purrr::imap(items$features, function(ft, i) {
+      wrs <- paste0(
+        ft$properties$`landsat:wrs_path`,
+        "_",
+        ft$properties$`landsat:wrs_row`
+      )
+      cc <- ft$properties$`eo:cloud_cover`
+      tibble::tibble(
+        idx = i,
+        wrs = wrs,
+        cloud = if (is.null(cc)) 50 else as.numeric(cc)
+      )
+    }) |>
+      dplyr::bind_rows()
+    keep_s <- meta_rows |>
+      dplyr::arrange(.data$wrs, .data$cloud) |>
+      dplyr::group_by(.data$wrs) |>
+      dplyr::slice_head(n = as.integer(max_scenes_per_tile)) |>
+      dplyr::ungroup() |>
+      dplyr::pull("idx")
+    items$features <- items$features[keep_s]
   }
 
   signed <- rstac::items_sign(items, rstac::sign_planetary_computer())
@@ -251,14 +277,7 @@ build_landsat_composite <- function(
   )
   r_out <- compute_landsat_indices(r_sr)
 
-  terra::writeRaster(
-    r_out,
-    filename = out_path,
-    filetype = "COG",
-    datatype = "FLT4S",
-    gdal = c("COMPRESS=ZSTD", "PREDICTOR=YES"),
-    overwrite = TRUE
-  )
+  write_zstd_cog(r_out, out_path)
 
   assert_grid_aligned(terra::rast(out_path), template_grid, check_extent = TRUE)
   out_path
@@ -312,6 +331,10 @@ build_landsat_seasonal_composite <- function(
         start_mmdd = scfg$start_mmdd,
         end_mmdd = scfg$end_mmdd,
         max_cloud_cover = scfg$max_cloud_cover,
+        max_scenes_per_tile = max(
+          2L,
+          as.integer(scfg$max_scenes_per_tile %||% 2L)
+        ),
         mask_snow = if (is.null(scfg$mask_snow)) {
           TRUE
         } else {
