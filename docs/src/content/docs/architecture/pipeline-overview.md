@@ -29,6 +29,20 @@ True FIA plot coordinates are federally protected under 7 U.S.C. § 2276. Rather
 3. **Configurable focal Landsat buffer (`fuzzed_landsat_buffer_m`):** Enables testing 30 m point vs. focal neighborhood spectral summaries for fuzzed plots in CV.
 4. **Precision-stratified validation:** Reports spatial CV metrics separately on `exact` (BLM AIM / NEON) vs. `fuzzed` (public FIA) plots.
 
+## Model Versioning (`pins`) & Experiment Ledger
+
+At the end of every Stage B run (`targets::tar_make()`), the `tree_model_registry` target calls `register_model_run()` (`R/model_registry.R`) to maintain two complementary tracking layers:
+
+1. **Versioned `pins` Model Board (`outputs/model_board/`, git-ignored):** Writes a `qs2`-compressed, privacy-safe bundle (all fitted recipes, portable `ranger`/`lightgbm`/`xgboost` models, calibration constants, `config/model.yml`, `sessionInfo()`, git SHA, and MD5 data fingerprint—with all plot-level prediction tables stripped). Old versions are automatically pruned to `registry$max_versions` (`10` by default).
+2. **Append-Only Experiment Ledger (`experiments/runs.csv`, git-tracked):** Appends one summary row per unique pin version (skipping duplicates if model hashes did not change), which feeds the live Pilot Iteration Progression table in the Southern Rockies report automatically.
+
+```r
+# List saved model versions & load a specific bundle for prediction
+b <- open_model_board("outputs/model_board")
+pins::pin_versions(b, "vmap_trees_sr")
+bundle <- load_model_bundle("vmap_trees_sr", version = NULL)
+```
+
 ## Common Commands
 
 ```bash

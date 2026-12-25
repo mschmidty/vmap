@@ -26,14 +26,18 @@ PRISM bioclimatics**, SoilGrids, and MTBS fire history.
 
 ### Pilot Iteration Progression (Spatial Block CV)
 
-| Iteration | Presence ROC-AUC | Presence PR-AUC | Cond. BA RMSE | Total BA RMSE | 12-Class Dominant Acc. (Exact AIM) |
-|:---|:--:|:--:|:--:|:--:|:--:|
-| 1\. Summer-only (`2022–2025`, `log1p`) | 0.891 | 0.595 | 8.87 m²/ha | 13.6 m²/ha | 48.6% (56.2%) |
-| 2\. + 4-Season Landsat & Seasonal PRISM | 0.893 | 0.625 | 8.89 m²/ha | 13.6 m²/ha | 51.2% (61.2%) |
-| 3\. + Stage 2 `sqrt` + Reg. + Total-BA Reconcile | 0.893 | 0.625 | 8.57 m²/ha | 12.4 m²/ha | 51.7% (61.9%) |
-| 4\. + `2018–2021` Backfill (`5,718` plots) | 0.915 | 0.676 | 8.27 m²/ha | 12.5 m²/ha | 54.6% (64.2%) |
-| 5\. + 4-Season Structure & Community Meta-Stack | 0.915 | 0.676 | 8.27 m²/ha | 12.7 m²/ha | 56.2% (67.6%) |
-| 6\. **+ Sentinel-1 RTC SAR & Sentinel-2 Red-Edge (103 covs)** | **0.914** | **0.680** | **8.25 m²/ha** | **12.6 m²/ha** | **56.4% (69.0%)** |
+Auto-rendered from the git-tracked experiment ledger
+(`experiments/runs.csv`, paired with versioned `pins` bundles in
+`outputs/model_board/`):
+
+| \# | Iteration | Covs | Presence ROC / PR | Cond. BA RMSE | Total BA RMSE | 12-Class Acc. (Exact AIM) | AIM Cover R² | Pin |
+|---:|:---|---:|:---|:---|:---|:---|:---|:---|
+| 1 | Summer-only Landsat (2022-2025 log1p) | 30 | 0.891 / 0.595 | 8.87 m²/ha | 13.6 m²/ha | 48.6% (56.2%) | 0.642 | — |
+| 2 | \+ 4-Season Landsat & Seasonal PRISM | 73 | 0.893 / 0.625 | 8.89 m²/ha | 13.6 m²/ha | 51.2% (61.2%) | 0.642 | — |
+| 3 | \+ Stage 2 sqrt + Reg. + Total-BA Reconcile | 73 | 0.893 / 0.625 | 8.57 m²/ha | 12.4 m²/ha | 51.7% (61.9%) | 0.642 | — |
+| 4 | \+ 2018-2021 Backfill (5718 plots) | 73 | 0.915 / 0.676 | 8.27 m²/ha | 12.5 m²/ha | 54.6% (64.2%) | 0.642 | — |
+| 5 | \+ 4-Season Structure & Community Meta-Stack | 73 | 0.915 / 0.676 | 8.27 m²/ha | 12.7 m²/ha | 56.2% (67.6%) | 0.710 | — |
+| 6 | \+ Sentinel-1 RTC SAR & Sentinel-2 Red-Edge | 103 | 0.914 / 0.680 | 8.25 m²/ha | 12.6 m²/ha | 56.4% (69.0%) | 0.729 | `20261225T134734Z` |
 
 ## 1. Multi-Model Ensemble Comparison (Stage 1 Presence)
 

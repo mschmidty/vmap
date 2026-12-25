@@ -68,10 +68,11 @@ vmap/
 ├── _targets_data.R     # Stage A {targets} pipeline: remote acquisition & incremental staging -> data/processed/
 ├── _targets.R          # Stage B {targets} pipeline: offline modeling, spatial CV, ensembles, & COG prediction
 ├── config/             # Split configs: data.yml, model.yml, tree_species_groups.yml
+├── experiments/        # Git-tracked append-only experiment ledger (runs.csv)
 ├── data/               # Git-ignored local data staging (data/raw/, data/processed/)
 ├── tests/              # Unit & integration tests (e.g., testthat)
 ├── docs/               # Astro Starlight website & Quarto sources (docs/quarto/ -> docs/src/content/docs/)
-└── outputs/            # Git-ignored local artifacts, figures, predictions
+└── outputs/            # Git-ignored local artifacts, figures, predictions, pins model_board/
 ```
 
 _(Update this tree as the project layout solidifies.)_
