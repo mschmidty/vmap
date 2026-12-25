@@ -82,14 +82,14 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** On exact-coordinate plots (`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$), `vmap`'s Landsat + Sentinel-1 SAR + Sentinel-2 Red-Edge 3-engine structural ensemble outperforms operational **NLCD / USFS TCC (~13% CONUS RMSE)** under strict 50 km spatial block CV, with `s1_vh_db` and `s2_fall_cire` ranking #1 and #4 in permutation importance.
+**Takeaway:** On exact-coordinate plots (`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$), `vmap`'s 118-feature Landsat + Sentinel-1 SAR + Sentinel-2 Red-Edge + Tasseled Cap 3-engine structural ensemble outperforms operational **NLCD / USFS TCC (~13% CONUS RMSE)** under strict 50 km spatial block CV, with `s1_vh_db` and `s1_vh_x_tcw` ranking #1 and #2 in permutation importance.
 
 ## 2. Forest Canopy Height (`m`)
 
 ```{r bench-height-table}
 tibble::tibble(
   Product = c(
-    "vmap — Southern Rockies (50 km spatial CV, Landsat + topo + climate)",
+    "vmap — Southern Rockies (50 km spatial CV, harmonized tree_height_m)",
     "GLAD GEDI + Landsat 30 m (Potapov et al. 2021 — vs. GEDI)",
     "GLAD GEDI + Landsat 30 m (Potapov et al. 2021 — vs. airborne lidar)",
     "LANDFIRE Remap EVH (Western regional prototypes)",
@@ -117,7 +117,7 @@ tibble::tibble(
     "80.0% class match within plot radius"
   ),
   Notes = c(
-    sprintf("N = %d plots (fuzzed FIA + AIM), no GEDI/lidar inputs", mc_hgt$cv_metrics$n),
+    sprintf("N = %d plots (FIA + treeless AIM), bias = %+.3f m, no GEDI/lidar", mc_hgt$cv_metrics$n, mc_hgt$cv_metrics$bias),
     "Global GEDI LiDAR-trained Landsat forest height",
     "Independent airborne lidar validation across biomes",
     "Binned height classes vs. field/lidar plots",
