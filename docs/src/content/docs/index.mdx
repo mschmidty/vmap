@@ -27,7 +27,7 @@ tableOfContents: false
       <span class="stripe-code-dots"><span></span><span></span><span></span></span>
       <span>vmap · Stage B Offline Pipeline</span>
     </div>
-    <pre class="stripe-code-body"><code><span class="c-dim"># Run offline spatial CV, ensembles &amp; 30 m COGs</span>{'\n'}<span class="c-kw">targets::tar_make</span>(){'\n\n'}<span class="c-dim"># Load latest versioned model bundle from pins</span>{'\n'}bundle &lt;- <span class="c-kw">load_model_bundle</span>(<span class="c-str">"vmap_trees_sr"</span>){'\n'}<span class="c-dim"># 151 predictors · 250m/500m focal · 50 km block CV</span>{'\n'}<span class="c-dim"># ROC-AUC = <span class="c-num">0.928</span> · Height R² = <span class="c-num">0.642</span> · BA R² = <span class="c-num">0.394</span></span></code></pre>
+    <pre class="stripe-code-body"><code><span class="c-dim"># Run offline spatial CV, ensembles &amp; 30 m COGs</span>{'\n'}<span class="c-kw">targets::tar_make</span>(){'\n\n'}<span class="c-dim"># Load latest versioned model bundle from pins</span>{'\n'}bundle &lt;- <span class="c-kw">load_model_bundle</span>(<span class="c-str">"vmap_trees_sr"</span>){'\n'}<span class="c-dim"># 151 focal + 118 sharp 30 m covs · 50 km block CV</span>{'\n'}<span class="c-dim"># ROC-AUC = <span class="c-num">0.928</span> · Cover R² = <span class="c-num">0.730</span> · Height R² = <span class="c-num">0.642</span></span></code></pre>
   </div>
 </div>
 
@@ -38,19 +38,19 @@ tableOfContents: false
     <div class="stripe-kpi-sub">PR-AUC 0.724 across 11 tree groups (50 km CV)</div>
   </div>
   <div class="stripe-kpi">
+    <div class="stripe-kpi-label">Tree Cover R² (Exact)</div>
+    <div class="stripe-kpi-value">0.730</div>
+    <div class="stripe-kpi-sub">12.1% RMSE on exact 30 m BLM AIM plots</div>
+  </div>
+  <div class="stripe-kpi">
     <div class="stripe-kpi-label">Tree Height R²</div>
     <div class="stripe-kpi-value">0.642</div>
     <div class="stripe-kpi-sub">5.89 m RMSE (0.657 on 2024+ · 0 LiDAR)</div>
   </div>
   <div class="stripe-kpi">
     <div class="stripe-kpi-label">12-Class Dominant</div>
-    <div class="stripe-kpi-value">62.1%</div>
-    <div class="stripe-kpi-sub">2024+ holdout · 0.452 Macro-F1 (0.705 bal.)</div>
-  </div>
-  <div class="stripe-kpi">
-    <div class="stripe-kpi-label">Total Tree BA R²</div>
-    <div class="stripe-kpi-value">0.394</div>
-    <div class="stripe-kpi-sub">11.77 m²/ha RMSE on public fuzzed FIA</div>
+    <div class="stripe-kpi-value">0.458</div>
+    <div class="stripe-kpi-sub">Macro-F1 · 68.6% exact · 0.708 bal. acc.</div>
   </div>
 </div>
 

@@ -161,7 +161,15 @@ tree_predictor_cols <- c(
   "ls_d_tc_wet_sum_fall",
   "s1_vh_x_ndvi",
   "s1_rvi_x_cire",
-  "s1_vh_x_tcw",
+  "s1_vh_x_tcw"
+)
+
+# Full 151-predictor set (sharp 30 m + 33 multi-scale 250 m / 500 m focal features)
+# used for stand-scale species presence, basal area, and canopy height;
+# tree_sharp_predictor_cols (118 predictors) keeps 30 m canopy-cover edges sharp.
+tree_sharp_predictor_cols <- tree_predictor_cols
+tree_predictor_cols <- c(
+  tree_sharp_predictor_cols,
   focal_feature_names(),
   "ls_d_ndvi_sum_fall_f500",
   "ls_d_tc_wet_sum_fall_f500",
@@ -383,7 +391,7 @@ list(
     fit_structural_ensemble(
       splits_obj = tree_shared_splits,
       target_col = "cover_tree_pct",
-      predictor_cols = tree_predictor_cols,
+      predictor_cols = tree_sharp_predictor_cols,
       engines = unlist(model_config$tree_species$engines),
       ensemble_method = model_config$tree_species$ensemble_method,
       lower_bound = 0,

@@ -58,7 +58,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "+ Multi-Scale 250m/500m Focal Context"
+  run_label: "+ Sharp 30m Cover + Focal Species/BA/Height"
   max_versions: 10
 
 terra:

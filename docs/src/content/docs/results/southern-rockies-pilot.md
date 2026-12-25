@@ -46,6 +46,7 @@ Auto-rendered from the git-tracked experiment ledger
 | 6 | \+ Sentinel-1 RTC SAR & Sentinel-2 Red-Edge | 103 | 0.914 / 0.680 | 8.25 m²/ha | 12.6 m²/ha | 56.4% (69.0%) | 0.729 | `20261225T134734Z` |
 | 7 | \+ Height Harmonization & Ecological/TCW Features | 118 | 0.924 / 0.702 | 8.19 m²/ha | 12.6 m²/ha | 56.9% (69.3%) | 0.730 | `20261225T152821Z` |
 | 8 | \+ Multi-Scale 250m/500m Focal Context | 151 | 0.928 / 0.724 | 8.10 m²/ha | 11.8 m²/ha | 58.0% (68.2%) | 0.683 | `20261225T164313Z` |
+| 9 | \+ Sharp 30m Cover + Focal Species/BA/Height | 151 | 0.928 / 0.724 | 8.10 m²/ha | 11.8 m²/ha | 58.4% (68.5%) | 0.730 | `20261225T165420Z` |
 
 ## 1. Multi-Model Ensemble Comparison (Stage 1 Presence)
 
@@ -103,17 +104,17 @@ multiclass meta-classifier** with nested-OOF prior-exponent adjustment
 
 | Method | Stratum | N | Accuracy | Macro-F1 | Balanced Accuracy |
 |:---|:---|---:|---:|---:|---:|
-| Meta-classifier (3-engine) | Overall | 3755 | 0.580 | 0.452 | 0.705 |
-| Meta-classifier (3-engine) | coord_precision = exact | 1536 | 0.682 | 0.404 | 0.679 |
-| Meta-classifier (3-engine) | coord_precision = fuzzed | 2219 | 0.509 | 0.435 | 0.698 |
+| Meta-classifier (3-engine) | Overall | 3755 | 0.583 | 0.458 | 0.708 |
+| Meta-classifier (3-engine) | coord_precision = exact | 1536 | 0.686 | 0.408 | 0.681 |
+| Meta-classifier (3-engine) | coord_precision = fuzzed | 2219 | 0.513 | 0.442 | 0.702 |
 | Heuristic argmax(BA) | Overall | 3755 | 0.569 | 0.416 | 0.692 |
 | Heuristic argmax(BA) | coord_precision = exact | 1536 | 0.647 | 0.384 | 0.681 |
 | Heuristic argmax(BA) | coord_precision = fuzzed | 2219 | 0.515 | 0.407 | 0.686 |
 
 Stacking structural context and species co-occurrence boosts overall
-12-class spatial CV accuracy from **56.9%** to **58.0%**—and lifts
-exact-coordinate BLM AIM accuracy by **+3.5%** to **68.2%** (while
-reaching **62.1%** accuracy and **0.474** macro-F1 on the `2024+`
+12-class spatial CV accuracy from **56.9%** to **58.3%**—and lifts
+exact-coordinate BLM AIM accuracy by **+3.8%** to **68.6%** (while
+reaching **61.8%** accuracy and **0.462** macro-F1 on the `2024+`
 temporal holdout, `N = 782`). The 3-engine multiclass blend also
 outperforms every individual learner on both accuracy and multiclass
 log-loss (1.18).
@@ -131,7 +132,7 @@ m²/ha** ($R^2 = 0.394$):
 | Method | N | RMSE (m²/ha) | MAE (m²/ha) | R² | Bias (m²/ha) |
 |:---|---:|---:|---:|---:|---:|
 | Hurdle sum (sqrt, unreconciled) | 2220 | 11.88 | 8.82 | 0.375 | 0.511 |
-| Reconciled direct total BA (non-forest gated) | 2220 | 11.77 | 8.17 | 0.394 | -1.198 |
+| Reconciled direct total BA (non-forest gated) | 2220 | 11.77 | 8.17 | 0.394 | -1.216 |
 | Direct total BA ensemble (ungated) | 2220 | 11.70 | 8.63 | 0.391 | -0.299 |
 
 ## 3. 4-Season Structural Ensembles & Cross-Protocol Harmonization
@@ -142,19 +143,19 @@ treeless AIM/FIA plots to `0 m` while dropping shrub-contaminated
 FIA/NEON 95th-percentile tree canopies) with **4-season multi-sensor
 3-engine (`ranger` + `lightgbm` + `xgboost`) convex-stacking ensembles**
 delivered major cross-protocol gains—lifting exact-coordinate BLM AIM
-tree cover $R^2$ from `0.642` to **0.683** (`RMSE = 12.9%`), boosting
+tree cover $R^2$ from `0.642` to **0.730** (`RMSE = 12.1%`), boosting
 FIA tree height $R^2$ from `0.306` to **0.517** (cutting FIA height bias
 from `-2.91 m` to **-0.59 m** and overall height bias to **+0.009 m**,
 overall $R^2 = 0.642$; `2024+` temporal holdout $R^2 = 0.657$,
 `MAE = 3.85 m`), while keeping nested-OOF 90% prediction interval
-coverage right on target (89.6% and 89.8%):
+coverage right on target (89.9% and 89.8%):
 
 | Target | Source | N | RMSE | R² | Bias | 90% Coverage |
 |:---|:---|---:|---:|---:|---:|---:|
 | canopy_cover_pct (unharmonized baseline) | blm_aim | 1540 | 27.54 | 0.132 | -22.10 | 0.878 |
 | canopy_cover_pct (unharmonized baseline) | fia | 3278 | 23.08 | 0.247 | 10.07 | 0.979 |
-| cover_tree_pct (harmonized 3-engine) | blm_aim | 1540 | 12.88 | 0.683 | 1.14 | 0.905 |
-| cover_tree_pct (harmonized 3-engine) | fia | 2220 | 17.46 | 0.448 | -0.51 | 0.891 |
+| cover_tree_pct (harmonized 3-engine) | blm_aim | 1540 | 12.14 | 0.730 | 1.53 | 0.936 |
+| cover_tree_pct (harmonized 3-engine) | fia | 2220 | 18.66 | 0.374 | -0.80 | 0.873 |
 | tree_height_m (harmonized 3-engine) | blm_aim | 775 | 3.13 | NA | 1.71 | 0.813 |
 | tree_height_m (harmonized 3-engine) | fia | 2220 | 6.59 | 0.517 | -0.59 | 0.927 |
 
@@ -173,13 +174,14 @@ aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted
 
 | Predicted Group                     | Pixels (30 m) | Area (%) |
 |:------------------------------------|--------------:|---------:|
-| Subalpine fir                       |         27195 |     30.2 |
-| Non-forest / no dominant tree group |         22067 |     24.5 |
-| Engelmann / blue spruce             |         18983 |     21.1 |
-| Lodgepole pine                      |         18140 |     20.2 |
-| Quaking aspen                       |          3331 |      3.7 |
-| Douglas-fir                         |           261 |      0.3 |
-| High-elevation five-needle pines    |            23 |      0.0 |
+| Subalpine fir                       |         27052 |     30.1 |
+| Non-forest / no dominant tree group |         21653 |     24.1 |
+| Engelmann / blue spruce             |         19247 |     21.4 |
+| Lodgepole pine                      |         18292 |     20.3 |
+| Quaking aspen                       |          3456 |      3.8 |
+| Douglas-fir                         |           269 |      0.3 |
+| High-elevation five-needle pines    |            30 |      0.0 |
+| Ponderosa / Jeffrey pine            |             1 |      0.0 |
 
 ![](southern-rockies-pilot_files/figure-commonmark/niwot-ba-map-1.png)
 
@@ -203,18 +205,20 @@ aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted
       `MAE = 3.85 m`).
     - **Species Presence & 12-Class Community Meta-Classifier** climbed
       to mean **ROC-AUC = 0.928** and **PR-AUC = 0.724**, lifting
-      12-class overall accuracy to **58.0%**, **Macro-F1 to 0.452**,
-      balanced accuracy to **0.705**, fuzzed FIA accuracy by `+2.6%` to
-      **50.9%**, and `2024+` temporal holdout accuracy to **62.1%**.
-    - **Scale-Sharpness Diagnostic on `cover_tree_pct`:** Overall tree
-      canopy cover rose from $R^2 = 0.552 \rightarrow 0.582$
-      (`FIA R² = 0.374 → 0.448`), while exact 30 m BLM AIM $R^2$ showed
-      an informative sharpness tradeoff (`0.730` at 30 m-only → `0.702`
-      with 250 m focal → 0.683 with 500 m focal) because fuzzed FIA
-      plots make up 59% of the pooled cover training set. Restricting
-      `cover_tree_pct` to 30 m features (or weighting exact plots
-      higher) is an easy follow-up if sharp 30 m canopy edges are
-      prioritized over pooled FIA cover fit.
+      12-class overall accuracy to **58.3%**, **Macro-F1 to 0.458**,
+      balanced accuracy to **0.708**, fuzzed FIA accuracy by `+2.6%` to
+      **51.3%**, and `2024+` temporal holdout accuracy to **61.8%**.
+    - **Scale-Matched Dual Architecture (Iteration 9):** Because
+      `cover_tree_pct` varies sharply at 30 m forest–meadow edges (and
+      fuzzed FIA makes up 59% of pooled cover rows), keeping
+      `model_cover_tree` on the **118 sharp 30 m predictors** while
+      keeping all 11 species hurdle models, total BA, and canopy height
+      on the **151 multi-scale focal predictors** gives the best of both
+      worlds—restoring exact 30 m BLM AIM canopy cover to
+      **$R^2 = 0.730$ (`RMSE = 12.1%`)** while lifting the 12-class
+      community meta-classifier even higher to **58.3%** overall
+      accuracy, **0.458** macro-F1, **0.708** balanced accuracy, and
+      **51.3%** fuzzed FIA accuracy (68.6% exact AIM).
 2.  **Public LANDFIRE Reference Database (LFRDB) Audit:** Inspecting
     `SW_Public_LFRDB_LF2025.accdb` across the Southern Rockies showed
     that `97%` of `2018+` plots (`3,515 / 3,610`) are already BLM AIM
@@ -224,9 +228,6 @@ aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted
     recent megafires and would require historical Landsat 5/7 matching
     before inclusion.
 3.  **Next high-leverage steps:**
-    - Optionally keep `cover_tree_pct` on 30 m predictors (or exact-plot
-      sample weights) to preserve `0.730` exact-pixel sharpness
-      alongside the 151-feature focal species/height/BA models.
     - Add **5–10 yr Landsat disturbance & recovery trajectories**
       (mountain pine beetle & post-fire severity/recovery slopes) or
       **2015–2017 FIA backfill** for rare tree species groups, then

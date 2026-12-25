@@ -82,7 +82,7 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** On exact-coordinate plots (`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$; `12.1%` RMSE / $R^2 = 0.730$ when restricted to sharp 30 m predictors without 500 m focal smoothing), `vmap`'s Landsat + Sentinel-1 SAR + Sentinel-2 Red-Edge + Tasseled Cap 3-engine structural ensemble matches or outperforms operational **NLCD / USFS TCC (~13% CONUS RMSE)** under strict 50 km spatial block CV, while multi-scale 250 m / 500 m focal features push overall pooled cover accuracy to **`r sprintf("%.1f%%", mc_tree$cv_metrics$rmse)` RMSE ($R^2 = `r sprintf("%.3f", mc_tree$cv_metrics$rsq)`$)**.
+**Takeaway:** Keeping `cover_tree_pct` on the 118 sharp 30 m predictors (Landsat + Sentinel-1 SAR + Sentinel-2 Red-Edge + Tasseled Cap) preserves crisp 30 m canopy edges and achieves **`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, and $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$** on exact-coordinate BLM AIM plots—outperforming operational **NLCD / USFS TCC (~13% CONUS RMSE)** under strict 50 km spatial block CV, while passing sharp 30 m cover context into the 12-class community meta-classifier.
 
 ## 2. Forest Canopy Height (`m`)
 
