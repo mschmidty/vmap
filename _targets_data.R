@@ -410,6 +410,86 @@ list(
     format = "file"
   ),
 
+  # Multi-scale (250 m & 500 m) focal stand-context plot extractions (incremental)
+  tar_target(
+    staged_cov_landsat_summer_focal,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(
+        data_config$processed_dir,
+        "cov_landsat_summer_focal.qs2"
+      ),
+      extract_fn = extract_landsat_focal_stac,
+      start_mmdd = data_config$temporal$landsat_seasons$summer$start_mmdd,
+      end_mmdd = data_config$temporal$landsat_seasons$summer$end_mmdd,
+      max_cloud_cover = data_config$temporal$landsat_seasons$summer$max_cloud_cover,
+      max_scenes_per_tile = data_config$temporal$landsat_seasons$summer$max_scenes_per_tile,
+      mask_snow = isTRUE(data_config$temporal$landsat_seasons$summer$mask_snow),
+      season = "summer",
+      overview_level = 0L,
+      workers = 12L,
+      stac_url = data_config$data_sources$landsat$stac_url,
+      collection = data_config$data_sources$landsat$collection
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_landsat_fall_focal,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(
+        data_config$processed_dir,
+        "cov_landsat_fall_focal.qs2"
+      ),
+      extract_fn = extract_landsat_focal_stac,
+      start_mmdd = data_config$temporal$landsat_seasons$fall$start_mmdd,
+      end_mmdd = data_config$temporal$landsat_seasons$fall$end_mmdd,
+      max_cloud_cover = data_config$temporal$landsat_seasons$fall$max_cloud_cover,
+      max_scenes_per_tile = data_config$temporal$landsat_seasons$fall$max_scenes_per_tile,
+      mask_snow = isTRUE(data_config$temporal$landsat_seasons$fall$mask_snow),
+      season = "fall",
+      overview_level = 0L,
+      workers = 12L,
+      stac_url = data_config$data_sources$landsat$stac_url,
+      collection = data_config$data_sources$landsat$collection
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_s1_summer_focal,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(
+        data_config$processed_dir,
+        "cov_s1_summer_focal.qs2"
+      ),
+      extract_fn = extract_s1_focal_stac,
+      start_mmdd = data_config$temporal$sentinel1_seasons$summer$start_mmdd,
+      end_mmdd = data_config$temporal$sentinel1_seasons$summer$end_mmdd,
+      max_scenes_per_track = data_config$temporal$sentinel1_seasons$summer$max_scenes_per_track,
+      overview_level = 2L,
+      workers = 12L,
+      stac_url = data_config$data_sources$sentinel1$stac_url,
+      collection = data_config$data_sources$sentinel1$collection
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_3dep_focal,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(
+        data_config$processed_dir,
+        "cov_3dep_focal.qs2"
+      ),
+      extract_fn = extract_3dep_focal_stac,
+      stac_url = data_config$data_sources$dem_3dep$stac_url,
+      collection = data_config$data_sources$dem_3dep$collection,
+      gsd = data_config$data_sources$dem_3dep$gsd
+    ),
+    format = "file"
+  ),
+
   # 9x9 km aligned 30m smoke-tile covariate COG stack for prediction verification
   tar_target(
     smoke_cov_stack_2024,

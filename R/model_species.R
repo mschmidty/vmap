@@ -2095,7 +2095,10 @@ fit_community_meta_classifier <- function(
     "climate_aridity",
     "ls_ndvi",
     "ls_d_ndvi_sum_fall",
-    "ls_tc_wet"
+    "ls_tc_wet",
+    "ls_ndvi_f500",
+    "s1_vh_db_f500",
+    "ls_tc_wet_f500"
   ),
   engines = c("ranger", "lightgbm", "xgboost"),
   prior_adjust_alpha = 0.30,

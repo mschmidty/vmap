@@ -58,7 +58,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "+ Height Harmonization & Ecological/TCW Features"
+  run_label: "+ Multi-Scale 250m/500m Focal Context"
   max_versions: 10
 
 terra:

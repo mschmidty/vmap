@@ -202,7 +202,12 @@ test_that("assemble_training_table harmonizes tree_height_m and computes all 15 
     ls_fall_swir2 = 0.12,
     s1_vh_db = -14.0,
     s1_rvi = 0.45,
-    s2_cire = 1.6
+    s2_cire = 1.6,
+    ls_ndvi_f500 = 0.65,
+    ls_fall_ndvi_f500 = 0.40,
+    ls_tc_wet_f500 = -0.05,
+    ls_fall_tc_wet_f500 = -0.09,
+    s1_vh_db_f500 = -13.5
   )
 
   tbl <- assemble_training_table(plots, list(covs), use_fia_plot_topo = FALSE)

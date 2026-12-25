@@ -161,7 +161,11 @@ tree_predictor_cols <- c(
   "ls_d_tc_wet_sum_fall",
   "s1_vh_x_ndvi",
   "s1_rvi_x_cire",
-  "s1_vh_x_tcw"
+  "s1_vh_x_tcw",
+  focal_feature_names(),
+  "ls_d_ndvi_sum_fall_f500",
+  "ls_d_tc_wet_sum_fall_f500",
+  "s1_vh_x_tcw_f500"
 )
 
 proc_dir <- cfg$processed_dir
@@ -221,7 +225,11 @@ list(
           "cov_s1_summer.qs2",
           "cov_s1_winter.qs2",
           "cov_s2_summer.qs2",
-          "cov_s2_fall.qs2"
+          "cov_s2_fall.qs2",
+          "cov_landsat_summer_focal.qs2",
+          "cov_landsat_fall_focal.qs2",
+          "cov_s1_summer_focal.qs2",
+          "cov_3dep_focal.qs2"
         )
       )
       present <- paths[file.exists(paths)]

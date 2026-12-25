@@ -408,6 +408,29 @@ predict_tree_species_tile <- function(
   ))
   derived_eco <- ecological_feature_names()
   needs_eco <- any(req_preds %in% derived_eco)
+
+  # Compute any requested multi-scale focal layers on the fly from the 30 m tile stack
+  focal_needed <- intersect(req_preds, focal_feature_names())
+  if ("ls_d_ndvi_sum_fall_f500" %in% req_preds) {
+    focal_needed <- union(focal_needed, c("ls_ndvi_f500", "ls_fall_ndvi_f500"))
+  }
+  if ("ls_d_tc_wet_sum_fall_f500" %in% req_preds) {
+    focal_needed <- union(
+      focal_needed,
+      c("ls_tc_wet_f500", "ls_fall_tc_wet_f500")
+    )
+  }
+  if ("s1_vh_x_tcw_f500" %in% req_preds) {
+    focal_needed <- union(focal_needed, c("s1_vh_db_f500", "ls_tc_wet_f500"))
+  }
+  missing_focal <- setdiff(focal_needed, names(r_in))
+  if (length(missing_focal) > 0L) {
+    r_focal <- compute_tile_focal_rasters(r_in, requested_cols = missing_focal)
+    if (!is.null(r_focal)) {
+      r_in <- c(r_in, r_focal)
+    }
+  }
+
   raw_req_preds <- setdiff(req_preds, derived_eco)
   missing_preds <- setdiff(raw_req_preds, names(r_in))
   if (length(missing_preds) > 0L) {

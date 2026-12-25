@@ -476,7 +476,10 @@ ecological_feature_names <- function() {
     "ls_d_tc_wet_sum_fall",
     "s1_vh_x_ndvi",
     "s1_rvi_x_cire",
-    "s1_vh_x_tcw"
+    "s1_vh_x_tcw",
+    "ls_d_ndvi_sum_fall_f500",
+    "ls_d_tc_wet_sum_fall_f500",
+    "s1_vh_x_tcw_f500"
   )
 }
 
@@ -586,6 +589,18 @@ compute_ecological_features <- function(x) {
   }
   if (all(c("s1_vh_db", "ls_tc_wet") %in% nm)) {
     x$s1_vh_x_tcw <- as.numeric(x$s1_vh_db) * as.numeric(x$ls_tc_wet)
+  }
+  if (all(c("ls_ndvi_f500", "ls_fall_ndvi_f500") %in% nm)) {
+    x$ls_d_ndvi_sum_fall_f500 <- as.numeric(x$ls_ndvi_f500) -
+      as.numeric(x$ls_fall_ndvi_f500)
+  }
+  if (all(c("ls_tc_wet_f500", "ls_fall_tc_wet_f500") %in% nm)) {
+    x$ls_d_tc_wet_sum_fall_f500 <- as.numeric(x$ls_tc_wet_f500) -
+      as.numeric(x$ls_fall_tc_wet_f500)
+  }
+  if (all(c("s1_vh_db_f500", "ls_tc_wet_f500") %in% nm)) {
+    x$s1_vh_x_tcw_f500 <- as.numeric(x$s1_vh_db_f500) *
+      as.numeric(x$ls_tc_wet_f500)
   }
 
   x

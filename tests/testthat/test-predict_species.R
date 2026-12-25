@@ -72,6 +72,7 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     ecoregion_l3 = "Southern Rockies",
     elev_m = elev,
     ls_ndvi = ndvi,
+    ls_ndvi_f500 = ndvi * 0.9 + 0.05,
     pres_engelmann_spruce = pres_a,
     ba_engelmann_spruce = ba_a,
     pres_ponderosa_jeffrey_pine = pres_b,
@@ -99,7 +100,7 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     seed = 7L
   )
 
-  preds <- c("elev_m", "ls_ndvi", "lat_deg", "elev_lat_adj_m")
+  preds <- c("elev_m", "ls_ndvi", "lat_deg", "elev_lat_adj_m", "ls_ndvi_f500")
   m_spruce <- fit_tree_hurdle_group(
     sp,
     group_id = "engelmann_spruce",
