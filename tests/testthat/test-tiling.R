@@ -61,7 +61,14 @@ test_that("build_tile_mosaics creates seamless multi-band VRT preserving band na
     terra::values(r[[1]]) <- val1
     terra::values(r[[2]]) <- val2
     names(r) <- c("cover_tree_pct", "canopy_height_m")
-    write_zstd_cog(r, file.path(tmp_dir, sub_dir, "forest_structure_2024.tif"))
+    write_zstd_cog(
+      r,
+      file.path(
+        tmp_dir,
+        sub_dir,
+        sprintf("forest_structure_2024_%s_a1e2f.tif", sub_dir)
+      )
+    )
   }
 
   make_tile(t1, 40, 12, "r01_c01")
@@ -70,9 +77,14 @@ test_that("build_tile_mosaics creates seamless multi-band VRT preserving band na
   mosaics <- build_tile_mosaics(
     tmp_dir,
     year = 2024L,
-    out_dir = file.path(tmp_dir, "mosaic")
+    out_dir = file.path(tmp_dir, "mosaic"),
+    file_tag = "a1e2f"
   )
   expect_true("structure" %in% names(mosaics))
+  expect_equal(
+    basename(mosaics[["structure"]]),
+    "forest_structure_2024_a1e2f.vrt"
+  )
   r_vrt <- terra::rast(mosaics[["structure"]])
   expect_equal(names(r_vrt), c("cover_tree_pct", "canopy_height_m"))
   expect_equal(terra::ncol(r_vrt), 20L)

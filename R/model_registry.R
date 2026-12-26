@@ -523,6 +523,13 @@ predict_tile_from_pin <- function(
   version_dir <- file.path(pred_root_dir, pin_ver)
   is_tiled <- !is.null(tile_id) && nzchar(tile_id)
   out_dir <- if (is_tiled) file.path(version_dir, tile_id) else version_dir
+  short_ver <- sub("^.*-", "", pin_ver)
+  loc_tag <- if (is_tiled) {
+    as.character(tile_id)
+  } else {
+    sub(sprintf("_%d$", as.integer(year)), "", basename(cov_dir))
+  }
+  file_tag <- paste0(loc_tag, "_", short_ver)
 
   outputs <- predict_tree_species_tile(
     cov_stack = cov_files,
@@ -539,6 +546,7 @@ predict_tile_from_pin <- function(
     smooth_forest_probs = use_smooth,
     water_barren_gate = use_water_gate,
     aoi_mask = aoi_mask,
+    file_tag = file_tag,
     compute_species_intervals = isTRUE(compute_species_intervals),
     num_threads = num_threads,
     block_nrows = block_nrows
@@ -568,7 +576,8 @@ predict_tile_from_pin <- function(
     build_tile_mosaics(
       pred_root_dir = version_dir,
       year = as.integer(year),
-      out_dir = file.path(version_dir, "_mosaic")
+      out_dir = file.path(version_dir, "_mosaic"),
+      file_tag = short_ver
     )
   } else {
     character()

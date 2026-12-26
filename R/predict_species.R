@@ -472,6 +472,7 @@ predict_tree_species_tile <- function(
   smooth_forest_probs = TRUE,
   water_barren_gate = TRUE,
   aoi_mask = NULL,
+  file_tag = NULL,
   compute_species_intervals = TRUE,
   num_threads = NULL,
   block_nrows = 250L
@@ -1040,11 +1041,31 @@ predict_tree_species_tile <- function(
     }
   }
 
-  out_prob <- file.path(out_dir, sprintf("tree_presence_prob_%d.tif", year))
-  out_ba <- file.path(out_dir, sprintf("tree_expected_ba_%d.tif", year))
-  out_comm <- file.path(out_dir, sprintf("tree_community_%d.tif", year))
-  out_qml <- file.path(out_dir, sprintf("tree_community_%d.qml", year))
-  out_struct <- file.path(out_dir, sprintf("forest_structure_%d.tif", year))
+  tag_suffix <- if (!is.null(file_tag) && nzchar(as.character(file_tag))) {
+    paste0("_", gsub("[^A-Za-z0-9_-]+", "_", as.character(file_tag)))
+  } else {
+    ""
+  }
+  out_prob <- file.path(
+    out_dir,
+    sprintf("tree_presence_prob_%d%s.tif", year, tag_suffix)
+  )
+  out_ba <- file.path(
+    out_dir,
+    sprintf("tree_expected_ba_%d%s.tif", year, tag_suffix)
+  )
+  out_comm <- file.path(
+    out_dir,
+    sprintf("tree_community_%d%s.tif", year, tag_suffix)
+  )
+  out_qml <- file.path(
+    out_dir,
+    sprintf("tree_community_%d%s.qml", year, tag_suffix)
+  )
+  out_struct <- file.path(
+    out_dir,
+    sprintf("forest_structure_%d%s.tif", year, tag_suffix)
+  )
   out_lu <- file.path(out_dir, "tree_group_lookup.csv")
 
   write_cog <- function(src, dst) {

@@ -565,6 +565,7 @@ list(
         sprintf("outputs/predictions/smoke_%d", pred_yr),
         pin_ver
       )
+      short_ver <- sub("^.*-", "", pin_ver)
       use_smooth <- isTRUE(
         model_config$tree_species$smooth_forest_probs %||% TRUE
       )
@@ -592,7 +593,8 @@ list(
           NULL
         },
         forest_mask_model = model_forest_mask,
-        smooth_forest_probs = use_smooth
+        smooth_forest_probs = use_smooth,
+        file_tag = paste0("smoke_", short_ver)
       )
       meta_path <- write_prediction_metadata(
         version_dir = out_dir,

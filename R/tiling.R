@@ -273,29 +273,42 @@ build_tile_mosaics <- function(
   pred_root_dir,
   year,
   out_dir,
-  build_cogs = FALSE
+  build_cogs = FALSE,
+  file_tag = NULL
 ) {
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-  products <- c(
-    community = sprintf("tree_community_%d.tif", year),
-    expected_ba = sprintf("tree_expected_ba_%d.tif", year),
-    presence_prob = sprintf("tree_presence_prob_%d.tif", year),
-    structure = sprintf("forest_structure_%d.tif", year)
+  tag_suffix <- if (!is.null(file_tag) && nzchar(as.character(file_tag))) {
+    paste0("_", gsub("[^A-Za-z0-9_-]+", "_", as.character(file_tag)))
+  } else {
+    ""
+  }
+  stems <- c(
+    community = "tree_community",
+    expected_ba = "tree_expected_ba",
+    presence_prob = "tree_presence_prob",
+    structure = "forest_structure"
   )
+  out_dir_norm <- normalizePath(out_dir, mustWork = FALSE)
 
   out_paths <- character()
-  for (nm in names(products)) {
+  for (nm in names(stems)) {
+    stem <- stems[[nm]]
+    pat <- sprintf("^%s_%d(?:_[^/]+)?\\.tif$", stem, as.integer(year))
     tile_files <- sort(list.files(
       pred_root_dir,
-      pattern = paste0("^", gsub("\\.", "\\\\.", products[[nm]]), "$"),
+      pattern = pat,
       recursive = TRUE,
       full.names = TRUE
     ))
+    tile_files <- tile_files[
+      !startsWith(normalizePath(tile_files, mustWork = FALSE), out_dir_norm)
+    ]
     if (length(tile_files) == 0L) {
       next
     }
     band_names <- names(terra::rast(tile_files[[1]]))
-    vrt_path <- file.path(out_dir, sub("\\.tif$", ".vrt", products[[nm]]))
+    vrt_name <- sprintf("%s_%d%s.vrt", stem, as.integer(year), tag_suffix)
+    vrt_path <- file.path(out_dir, vrt_name)
     if (file.exists(vrt_path)) {
       unlink(vrt_path)
     }
@@ -320,8 +333,23 @@ build_tile_mosaics <- function(
       writeLines(vrt_txt, vrt_path)
     }
 
+    # Copy matching QGIS .qml sidecar next to community VRT so it auto-styles
+    if (identical(nm, "community")) {
+      src_qml <- sub("\\.tif$", ".qml", tile_files[[1]])
+      if (file.exists(src_qml)) {
+        file.copy(
+          src_qml,
+          sub("\\.vrt$", ".qml", vrt_path),
+          overwrite = TRUE
+        )
+      }
+    }
+
     if (isTRUE(build_cogs)) {
-      cog_path <- file.path(out_dir, products[[nm]])
+      cog_path <- file.path(
+        out_dir,
+        sprintf("%s_%d%s.tif", stem, as.integer(year), tag_suffix)
+      )
       sf::gdal_utils(
         util = "translate",
         source = vrt_path,
@@ -432,6 +460,7 @@ run_regional_prediction <- function(
   } else {
     NULL
   }
+  short_ver <- if (!is.null(pin_ver)) sub("^.*-", "", pin_ver) else NULL
   eff_pred_dir <- if (isTRUE(versioned) && !is.null(pin_ver)) {
     file.path(pred_root_dir, pin_ver)
   } else {
@@ -449,8 +478,16 @@ run_regional_prediction <- function(
   run_one_tile <- function(i) {
     row_i <- tile_grid[i, , drop = FALSE]
     tid <- row_i$tile_id[[1]]
+    tile_tag <- if (!is.null(short_ver)) paste0(tid, "_", short_ver) else tid
     t_out_dir <- file.path(eff_pred_dir, tid)
-    done_marker <- file.path(t_out_dir, sprintf("tree_community_%d.tif", year))
+    done_marker <- file.path(
+      t_out_dir,
+      sprintf("tree_community_%d_%s.tif", year, tile_tag)
+    )
+    legacy_marker <- file.path(
+      t_out_dir,
+      sprintf("tree_community_%d.tif", year)
+    )
 
     t0 <- proc.time()[[3]]
     cov_paths <- stage_tile_covariates(
@@ -465,7 +502,7 @@ run_regional_prediction <- function(
     t_cov <- proc.time()[[3]] - t0
 
     t1 <- proc.time()[[3]]
-    if (!file.exists(done_marker)) {
+    if (!file.exists(done_marker) && !file.exists(legacy_marker)) {
       predict_tree_species_tile(
         cov_stack = unname(cov_paths),
         group_models = model_bundle$group_models,
@@ -481,6 +518,7 @@ run_regional_prediction <- function(
         smooth_forest_probs = use_smooth,
         water_barren_gate = use_water_gate,
         aoi_mask = aoi_sf,
+        file_tag = tile_tag,
         compute_species_intervals = compute_species_intervals,
         num_threads = num_threads,
         block_nrows = block_nrows
@@ -549,7 +587,8 @@ run_regional_prediction <- function(
     pred_root_dir = eff_pred_dir,
     year = year,
     out_dir = file.path(eff_pred_dir, "_mosaic"),
-    build_cogs = build_cogs
+    build_cogs = build_cogs,
+    file_tag = short_ver
   )
 
   list(
