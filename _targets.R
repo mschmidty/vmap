@@ -541,12 +541,27 @@ list(
         )
         return(character())
       }
-      predict_tree_species_tile(
+      pin_ver <- if (
+        !is.null(tree_model_registry) &&
+          !is.null(tree_model_registry$pin_version)
+      ) {
+        as.character(tree_model_registry$pin_version)
+      } else {
+        "unversioned"
+      }
+      out_dir <- file.path(
+        sprintf("outputs/predictions/smoke_%d", pred_yr),
+        pin_ver
+      )
+      use_smooth <- isTRUE(
+        model_config$tree_species$smooth_forest_probs %||% TRUE
+      )
+      preds <- predict_tree_species_tile(
         cov_stack = smoke_cov_stack_manifest$path,
         group_models = tree_hurdle_models,
         group_defs = tree_group_defs,
         year = pred_yr,
-        out_dir = sprintf("outputs/predictions/smoke_%d", pred_yr),
+        out_dir = out_dir,
         non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh,
         total_ba_model = if (
           isTRUE(model_config$tree_species$reconcile_total_ba)
@@ -565,10 +580,43 @@ list(
           NULL
         },
         forest_mask_model = model_forest_mask,
-        smooth_forest_probs = isTRUE(
-          model_config$tree_species$smooth_forest_probs %||% TRUE
-        )
+        smooth_forest_probs = use_smooth
       )
+      meta_path <- write_prediction_metadata(
+        version_dir = out_dir,
+        pin_version = pin_ver,
+        meta = list(
+          pin_name = if (!is.null(tree_model_registry)) {
+            tree_model_registry$pin_name
+          } else {
+            NA_character_
+          },
+          run_label = if (!is.null(tree_model_registry)) {
+            tree_model_registry$ledger_row$run_label[[1]]
+          } else {
+            NA_character_
+          },
+          git_sha = if (!is.null(tree_model_registry)) {
+            tree_model_registry$git_sha
+          } else {
+            NA_character_
+          },
+          data_fingerprint = if (!is.null(tree_model_registry)) {
+            tree_model_registry$data_fingerprint
+          } else {
+            NA_character_
+          },
+          year = pred_yr,
+          options = list(
+            has_forest_mask = !is.null(model_forest_mask),
+            smooth_forest_probs = use_smooth,
+            water_barren_gate = TRUE,
+            non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh
+          )
+        ),
+        update_latest = TRUE
+      )
+      c(preds, meta_json = meta_path)
     }
   ),
 

@@ -161,3 +161,51 @@ test_that("register_model_run pins privacy-safe bundle, deduplicates ledger, and
   expect_equal(ledger_tbl$dom_exact_acc[[1]], 0.69)
   expect_equal(ledger_tbl$cover_tree_aim_rsq[[1]], 0.73)
 })
+
+test_that("write_prediction_metadata writes provenance JSON and manages latest symlink", {
+  tmp_dir <- tempfile("vmap_pred_meta_")
+  dir.create(tmp_dir, recursive = TRUE)
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+
+  v1_dir <- file.path(tmp_dir, "20261225T210000Z-aaa11")
+  m1 <- write_prediction_metadata(
+    version_dir = v1_dir,
+    pin_version = "20261225T210000Z-aaa11",
+    meta = list(run_label = "run 1", year = 2024L),
+    update_latest = TRUE
+  )
+  expect_true(file.exists(m1))
+  j1 <- jsonlite::read_json(m1)
+  expect_equal(j1$pin_version, "20261225T210000Z-aaa11")
+  expect_equal(j1$run_label, "run 1")
+  expect_equal(
+    as.character(Sys.readlink(file.path(tmp_dir, "latest"))),
+    "20261225T210000Z-aaa11"
+  )
+
+  # Writing an older backfill with update_latest = FALSE preserves latest symlink
+  v0_dir <- file.path(tmp_dir, "20261225T100000Z-00000")
+  write_prediction_metadata(
+    version_dir = v0_dir,
+    pin_version = "20261225T100000Z-00000",
+    meta = list(run_label = "backfill"),
+    update_latest = FALSE
+  )
+  expect_equal(
+    as.character(Sys.readlink(file.path(tmp_dir, "latest"))),
+    "20261225T210000Z-aaa11"
+  )
+
+  # Newer run with update_latest = TRUE repoints latest symlink cleanly
+  v2_dir <- file.path(tmp_dir, "20261225T220000Z-bbb22")
+  write_prediction_metadata(
+    version_dir = v2_dir,
+    pin_version = "20261225T220000Z-bbb22",
+    meta = list(run_label = "run 2"),
+    update_latest = TRUE
+  )
+  expect_equal(
+    as.character(Sys.readlink(file.path(tmp_dir, "latest"))),
+    "20261225T220000Z-bbb22"
+  )
+})

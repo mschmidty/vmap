@@ -387,3 +387,199 @@ load_model_bundle <- function(
   )
   bundle
 }
+
+#' Write prediction provenance metadata and update a `latest` symlink
+#'
+#' Writes `prediction_meta.json` inside `version_dir` recording the `pins`
+#' version, run label, git SHA, data fingerprint, prediction year, and inference
+#' flags, and optionally points `file.path(dirname(version_dir), "latest")` at
+#' `basename(version_dir)` via a relative symlink.
+#'
+#' @param version_dir Character path to a versioned prediction directory
+#'   (e.g. `"outputs/predictions/sr_2024/20261225T220541Z-e2acc"`).
+#' @param pin_version Character `pins` version string.
+#' @param meta Named list of provenance fields (e.g. `run_label`, `git_sha`,
+#'   `data_fingerprint`, `year`, `options`).
+#' @param update_latest Logical; if `TRUE`, create/replace the sibling `latest`
+#'   symlink to point to `basename(version_dir)`. Defaults to `TRUE`.
+#'
+#' @return Character path to the written `prediction_meta.json` file.
+write_prediction_metadata <- function(
+  version_dir,
+  pin_version,
+  meta = list(),
+  update_latest = TRUE
+) {
+  dir.create(version_dir, recursive = TRUE, showWarnings = FALSE)
+  payload <- utils::modifyList(
+    list(
+      pin_version = as.character(pin_version),
+      created_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+    ),
+    meta
+  )
+  meta_path <- file.path(version_dir, "prediction_meta.json")
+  jsonlite::write_json(
+    payload,
+    path = meta_path,
+    auto_unbox = TRUE,
+    pretty = TRUE,
+    null = "null"
+  )
+
+  if (isTRUE(update_latest)) {
+    latest_link <- file.path(dirname(version_dir), "latest")
+    existing_target <- Sys.readlink(latest_link)
+    if (!is.na(existing_target) && nzchar(existing_target)) {
+      unlink(latest_link)
+    }
+    if (!file.exists(latest_link)) {
+      file.symlink(basename(version_dir), latest_link)
+    }
+  }
+  meta_path
+}
+
+#' Predict a cached covariate tile from any versioned `pins` model bundle
+#'
+#' Loads the specified `version` (or latest when `NULL`) from `board_path`,
+#' reproduces its exact historical post-processing defaults (`smooth_forest_probs`
+#' and `water_barren_gate`) unless explicitly overridden, writes ZSTD COGs and
+#' QGIS `.qml` symbology under `file.path(pred_root_dir, pin_version)` (or
+#' `file.path(pred_root_dir, pin_version, tile_id)` when `tile_id` is supplied),
+#' stamps `prediction_meta.json`, rebuilds `_mosaic/` VRTs for regional tiles,
+#' and optionally updates the sibling `latest` symlink.
+#'
+#' @param version Optional character `pins` version ID; `NULL` uses latest.
+#' @param cov_dir Character directory containing aligned `.tif` covariate COGs.
+#' @param pred_root_dir Character base prediction directory (e.g.
+#'   `"outputs/predictions/sr_2024"` or `"outputs/predictions/smoke_2024"`).
+#' @param year Integer prediction year (e.g. `2024L`).
+#' @param group_defs Tibble from [load_tree_species_groups()].
+#' @param tile_id Optional character regional tile ID (e.g. `"r12_c09"`). When
+#'   supplied, outputs are nested under `<pred_root_dir>/<pin_version>/<tile_id>/`
+#'   and `<pred_root_dir>/<pin_version>/_mosaic/` VRTs are built.
+#' @param aoi_mask Optional `sf` polygon masking pixels outside the study area.
+#' @param pin_name Character pin name (`"vmap_trees_sr"`).
+#' @param board_path Character `pins` board directory.
+#' @param update_latest Logical; defaults to `is.null(version)` so backfilling
+#'   older pins never overwrites the `latest` symlink.
+#' @param compute_species_intervals Logical; defaults to `is.null(tile_id)`.
+#' @param smooth_forest_probs Optional logical override; `NULL` reproduces the
+#'   bundle's recorded config (`FALSE` for pre-smoothing historical pins).
+#' @param water_barren_gate Optional logical override; `NULL` enables the gate
+#'   when `bundle$forest_mask_model` is present (`FALSE` for pre-gate pins).
+#' @param num_threads Integer CPU threads for inference.
+#' @param block_nrows Integer rows per streaming chunk.
+#'
+#' @return A list with `pin_version`, `version_dir`, `out_dir`, `meta_path`,
+#'   `outputs`, and optional `mosaics`.
+predict_tile_from_pin <- function(
+  version = NULL,
+  cov_dir,
+  pred_root_dir,
+  year,
+  group_defs,
+  tile_id = NULL,
+  aoi_mask = NULL,
+  pin_name = "vmap_trees_sr",
+  board_path = "outputs/model_board",
+  update_latest = is.null(version),
+  compute_species_intervals = is.null(tile_id),
+  smooth_forest_probs = NULL,
+  water_barren_gate = NULL,
+  num_threads = 8L,
+  block_nrows = 250L
+) {
+  cov_files <- sort(list.files(cov_dir, pattern = "\\.tif$", full.names = TRUE))
+  if (length(cov_files) == 0L) {
+    stop("No covariate .tif files found in ", cov_dir, call. = FALSE)
+  }
+
+  bundle <- load_model_bundle(
+    pin_name = pin_name,
+    version = version,
+    board_path = board_path
+  )
+  pin_meta <- attr(bundle, "pin_meta")
+  pin_ver <- as.character(
+    pin_meta$local$version %||% version %||% "unversioned"
+  )
+
+  has_forest_mask <- !is.null(bundle$forest_mask_model)
+  use_smooth <- if (is.null(smooth_forest_probs)) {
+    isTRUE(bundle$model_config$tree_species$smooth_forest_probs)
+  } else {
+    isTRUE(smooth_forest_probs)
+  }
+  use_water_gate <- if (is.null(water_barren_gate)) {
+    has_forest_mask
+  } else {
+    isTRUE(water_barren_gate)
+  }
+  non_forest_thresh <- bundle$model_config$tree_species$non_forest_prob_thresh %||%
+    0.25
+
+  version_dir <- file.path(pred_root_dir, pin_ver)
+  is_tiled <- !is.null(tile_id) && nzchar(tile_id)
+  out_dir <- if (is_tiled) file.path(version_dir, tile_id) else version_dir
+
+  outputs <- predict_tree_species_tile(
+    cov_stack = cov_files,
+    group_models = bundle$group_models,
+    group_defs = group_defs,
+    year = as.integer(year),
+    out_dir = out_dir,
+    non_forest_prob_thresh = non_forest_thresh,
+    total_ba_model = bundle$total_ba_model,
+    cover_tree_model = bundle$cover_tree_model,
+    canopy_height_model = bundle$canopy_height_model,
+    community_meta_model = bundle$community_meta_model,
+    forest_mask_model = bundle$forest_mask_model,
+    smooth_forest_probs = use_smooth,
+    water_barren_gate = use_water_gate,
+    aoi_mask = aoi_mask,
+    compute_species_intervals = isTRUE(compute_species_intervals),
+    num_threads = num_threads,
+    block_nrows = block_nrows
+  )
+
+  meta_path <- write_prediction_metadata(
+    version_dir = version_dir,
+    pin_version = pin_ver,
+    meta = list(
+      pin_name = pin_name,
+      run_label = bundle$provenance$run_label %||% NA_character_,
+      git_sha = bundle$provenance$git_sha %||% NA_character_,
+      data_fingerprint = bundle$provenance$data_fingerprint %||% NA_character_,
+      year = as.integer(year),
+      options = list(
+        has_forest_mask = has_forest_mask,
+        smooth_forest_probs = use_smooth,
+        water_barren_gate = use_water_gate,
+        non_forest_prob_thresh = non_forest_thresh,
+        compute_species_intervals = isTRUE(compute_species_intervals)
+      )
+    ),
+    update_latest = isTRUE(update_latest)
+  )
+
+  mosaics <- if (is_tiled) {
+    build_tile_mosaics(
+      pred_root_dir = version_dir,
+      year = as.integer(year),
+      out_dir = file.path(version_dir, "_mosaic")
+    )
+  } else {
+    character()
+  }
+
+  list(
+    pin_version = pin_ver,
+    version_dir = version_dir,
+    out_dir = out_dir,
+    meta_path = meta_path,
+    outputs = outputs,
+    mosaics = mosaics
+  )
+}

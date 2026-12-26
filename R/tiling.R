@@ -376,9 +376,15 @@ build_tile_mosaics <- function(
 #'   `tile_workers = 1L`; `4L` when `tile_workers = 4L`).
 #' @param block_nrows Integer rows per inference chunk (`250L`).
 #' @param build_cogs Logical; passed to [build_tile_mosaics()].
+#' @param versioned Logical; if `TRUE` (default) and `model_bundle` carries a
+#'   `pins` version in `attr(model_bundle, "pin_meta")$local$version`, writes
+#'   outputs under `file.path(pred_root_dir, pin_version)` with
+#'   `prediction_meta.json` instead of overwriting `pred_root_dir` directly.
+#' @param update_latest Logical; when `versioned = TRUE`, update the sibling
+#'   `latest` symlink in `pred_root_dir`. Defaults to `TRUE`.
 #'
 #' @return A list with `tile_grid`, `tile_log` (tibble with per-tile timings),
-#'   `regional_ancillary`, and `mosaics`.
+#'   `regional_ancillary`, `mosaics`, `pred_dir`, and `pin_version`.
 run_regional_prediction <- function(
   aoi_sf,
   year,
@@ -394,7 +400,9 @@ run_regional_prediction <- function(
   tile_workers = 1L,
   num_threads = 8L,
   block_nrows = 250L,
-  build_cogs = FALSE
+  build_cogs = FALSE,
+  versioned = TRUE,
+  update_latest = TRUE
 ) {
   tile_grid <- make_aoi_tile_grid(
     aoi_sf = aoi_sf,
@@ -418,13 +426,30 @@ run_regional_prediction <- function(
     out_dir = anc_dir
   )
 
+  pin_meta <- attr(model_bundle, "pin_meta")
+  pin_ver <- if (!is.null(pin_meta$local$version)) {
+    as.character(pin_meta$local$version)
+  } else {
+    NULL
+  }
+  eff_pred_dir <- if (isTRUE(versioned) && !is.null(pin_ver)) {
+    file.path(pred_root_dir, pin_ver)
+  } else {
+    pred_root_dir
+  }
+
   non_forest_thresh <- model_bundle$model_config$tree_species$non_forest_prob_thresh %||%
     0.25
+  has_forest_mask <- !is.null(model_bundle$forest_mask_model)
+  use_smooth <- isTRUE(
+    model_bundle$model_config$tree_species$smooth_forest_probs
+  )
+  use_water_gate <- has_forest_mask
 
   run_one_tile <- function(i) {
     row_i <- tile_grid[i, , drop = FALSE]
     tid <- row_i$tile_id[[1]]
-    t_out_dir <- file.path(pred_root_dir, tid)
+    t_out_dir <- file.path(eff_pred_dir, tid)
     done_marker <- file.path(t_out_dir, sprintf("tree_community_%d.tif", year))
 
     t0 <- proc.time()[[3]]
@@ -453,9 +478,8 @@ run_regional_prediction <- function(
         canopy_height_model = model_bundle$canopy_height_model,
         community_meta_model = model_bundle$community_meta_model,
         forest_mask_model = model_bundle$forest_mask_model,
-        smooth_forest_probs = isTRUE(
-          model_bundle$model_config$tree_species$smooth_forest_probs %||% TRUE
-        ),
+        smooth_forest_probs = use_smooth,
+        water_barren_gate = use_water_gate,
         aoi_mask = aoi_sf,
         compute_species_intervals = compute_species_intervals,
         num_threads = num_threads,
@@ -498,10 +522,33 @@ run_regional_prediction <- function(
     lapply(seq_len(nrow(tile_grid)), run_one_tile)
   }
 
+  if (isTRUE(versioned) && !is.null(pin_ver)) {
+    write_prediction_metadata(
+      version_dir = eff_pred_dir,
+      pin_version = pin_ver,
+      meta = list(
+        pin_name = pin_meta$name %||% NA_character_,
+        run_label = model_bundle$provenance$run_label %||% NA_character_,
+        git_sha = model_bundle$provenance$git_sha %||% NA_character_,
+        data_fingerprint = model_bundle$provenance$data_fingerprint %||%
+          NA_character_,
+        year = as.integer(year),
+        options = list(
+          has_forest_mask = has_forest_mask,
+          smooth_forest_probs = use_smooth,
+          water_barren_gate = use_water_gate,
+          non_forest_prob_thresh = non_forest_thresh,
+          compute_species_intervals = isTRUE(compute_species_intervals)
+        )
+      ),
+      update_latest = isTRUE(update_latest)
+    )
+  }
+
   mosaics <- build_tile_mosaics(
-    pred_root_dir = pred_root_dir,
+    pred_root_dir = eff_pred_dir,
     year = year,
-    out_dir = file.path(pred_root_dir, "_mosaic"),
+    out_dir = file.path(eff_pred_dir, "_mosaic"),
     build_cogs = build_cogs
   )
 
@@ -509,6 +556,8 @@ run_regional_prediction <- function(
     tile_grid = tile_grid,
     tile_log = dplyr::bind_rows(log_rows),
     regional_ancillary = anc,
-    mosaics = mosaics
+    mosaics = mosaics,
+    pred_dir = eff_pred_dir,
+    pin_version = pin_ver
   )
 }
