@@ -12,7 +12,7 @@ study_area:
     code: "21"
     name: "Southern Rockies"
     states: [CO, WY, NM]
-    neon_sites: [NIWO]
+    neon_sites: [NIWO, RMNP, CPER, MOAB]
   # Outward buffer (meters) around pilot AOI for BLM AIM & MTBS acquisition
   # to add surrounding foothill/valley grassland & woodland exact-coord plots
   aim_buffer_m: 50000
@@ -97,6 +97,8 @@ temporal:
 data_sources:
   blm_aim:
     terradat_url: "https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/services/BLM_Natl_AIM_TerrADat_Hub/FeatureServer/0/query"
+    lmf_url: "https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/services/BLM_Natl_AIM_LMF_Hub/FeatureServer/0/query"
+    riparian_url: "https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/services/BLM_Natl_AIM_Riparian_and_Wetland_Indicators_Hub/FeatureServer/0/query"
     species_url: "https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/services/BLM_Natl_AIM_Terrestrial_Species_Indicators_Public/FeatureServer/6/query"
   neon:
     api_base: "https://data.neonscience.org/api/v0"

@@ -175,6 +175,156 @@ fetch_aim_plots <- function(
     sf::st_filter(aoi)
 }
 
+#' Fetch BLM AIM Riparian & Wetland Indicators plots within an AOI
+#'
+#' Queries the BLM National AIM Riparian and Wetland Indicators Hub
+#' FeatureServer spatially with pagination, standardizes cover and exact live
+#' tree basal area (`WS_TreeBasalAreaPerHectareLive`, `m^2/ha`) into the
+#' canonical plot schema (`source = "blm_riparian"`, `coord_precision = "exact"`),
+#' transforms to `crs` (`EPSG:5070`), and clips strictly to `aoi`.
+#'
+#' @param aoi An `sf` polygon AOI in `crs`.
+#' @param riparian_url Character ArcGIS REST `/query` endpoint.
+#' @param min_year Integer minimum observation year to retain. Defaults to `2010L`.
+#' @param crs Character canonical CRS. Defaults to `"EPSG:5070"`.
+#' @param page_size Integer records per paginated request. Defaults to `2000L`.
+#'
+#' @return An `sf` point tibble in `crs` with standardized plot columns plus
+#'   `plot_total_tree_ba_m2_ha`.
+fetch_aim_riparian_plots <- function(
+  aoi,
+  riparian_url = "https://services1.arcgis.com/KbxwQRRfWyEYLgp4/arcgis/rest/services/BLM_Natl_AIM_Riparian_and_Wetland_Indicators_Hub/FeatureServer/0/query",
+  min_year = 2010L,
+  crs = "EPSG:5070",
+  page_size = 2000L
+) {
+  bbox_4326 <- aoi |>
+    sf::st_transform(4326) |>
+    sf::st_bbox()
+
+  geom_param <- paste(
+    bbox_4326[["xmin"]],
+    bbox_4326[["ymin"]],
+    bbox_4326[["xmax"]],
+    bbox_4326[["ymax"]],
+    sep = ","
+  )
+
+  fields <- paste(
+    c(
+      "EvaluationID",
+      "PlotID",
+      "FieldEvalDate",
+      "TotalFoliarCover",
+      "BareSoilCover",
+      "AH_TreeCover",
+      "AH_ShrubCover",
+      "AH_PerennialGraminoidCover",
+      "AH_AnnualGraminoidCover",
+      "AH_ForbCover",
+      "WS_TreeBasalAreaPerHectareLive"
+    ),
+    collapse = ","
+  )
+
+  pages <- list()
+  offset <- 0L
+
+  repeat {
+    resp <- httr2::request(riparian_url) |>
+      httr2::req_url_query(
+        where = "1=1",
+        geometry = geom_param,
+        geometryType = "esriGeometryEnvelope",
+        inSR = 4326,
+        spatialRel = "esriSpatialRelIntersects",
+        outFields = fields,
+        outSR = 4326,
+        returnGeometry = "true",
+        resultOffset = offset,
+        resultRecordCount = page_size,
+        f = "json"
+      ) |>
+      httr2::req_retry(max_tries = 3) |>
+      httr2::req_perform() |>
+      httr2::resp_body_json(simplifyVector = TRUE)
+
+    feats <- resp$features
+    if (is.null(feats) || length(feats) == 0L || nrow(feats$attributes) == 0L) {
+      break
+    }
+
+    attrs <- feats$attributes
+    attrs$.lon <- as.numeric(feats$geometry$x)
+    attrs$.lat <- as.numeric(feats$geometry$y)
+    pages[[length(pages) + 1L]] <- attrs
+
+    exceeded <- isTRUE(resp$exceededTransferLimit)
+    if (!exceeded && nrow(attrs) < page_size) {
+      break
+    }
+    offset <- offset + nrow(attrs)
+  }
+
+  raw_df <- dplyr::bind_rows(pages)
+  empty_sf <- sf::st_sf(
+    dplyr::mutate(
+      parse_aim_plots(data.frame()),
+      plot_total_tree_ba_m2_ha = numeric()
+    ),
+    geometry = sf::st_sfc(crs = crs)
+  )
+  if (nrow(raw_df) == 0L) {
+    return(empty_sf)
+  }
+
+  keep_coords <- !is.na(raw_df$.lon) & !is.na(raw_df$.lat)
+  raw_df <- raw_df[keep_coords, , drop = FALSE]
+  if (nrow(raw_df) == 0L) {
+    return(empty_sf)
+  }
+
+  obs_date <- as.Date(
+    as.POSIXct(
+      as.numeric(raw_df$FieldEvalDate) / 1000,
+      origin = "1970-01-01",
+      tz = "UTC"
+    )
+  )
+  phys_id <- dplyr::coalesce(
+    as.character(raw_df$PlotID),
+    as.character(raw_df$EvaluationID)
+  )
+
+  parsed <- tibble::tibble(
+    plot_id = paste0("blm_riparian:", phys_id),
+    source = "blm_riparian",
+    source_plot_id = as.character(raw_df$EvaluationID),
+    obs_date = obs_date,
+    obs_year = as.integer(format(obs_date, "%Y")),
+    coord_precision = "exact",
+    canopy_cover_pct = as.numeric(raw_df$TotalFoliarCover),
+    canopy_height_m = NA_real_,
+    cover_tree_pct = as.numeric(raw_df$AH_TreeCover),
+    cover_shrub_pct = as.numeric(raw_df$AH_ShrubCover),
+    cover_peren_grass_pct = as.numeric(raw_df$AH_PerennialGraminoidCover),
+    cover_ann_grass_pct = as.numeric(raw_df$AH_AnnualGraminoidCover),
+    cover_forb_pct = as.numeric(raw_df$AH_ForbCover),
+    cover_bare_soil_pct = as.numeric(raw_df$BareSoilCover),
+    plot_total_tree_ba_m2_ha = as.numeric(
+      raw_df$WS_TreeBasalAreaPerHectareLive
+    ),
+    .lon = raw_df$.lon,
+    .lat = raw_df$.lat
+  )
+
+  parsed |>
+    dplyr::filter(!is.na(.data$obs_year) & .data$obs_year >= min_year) |>
+    sf::st_as_sf(coords = c(".lon", ".lat"), crs = 4326) |>
+    sf::st_transform(crs) |>
+    sf::st_filter(aoi)
+}
+
 #' Fetch BLM AIM per-species indicators for retained plots
 #'
 #' Queries the BLM AIM Terrestrial Species Indicators FeatureServer using the

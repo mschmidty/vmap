@@ -173,7 +173,7 @@ fetch_neon_plots <- function(
     basal_area_m2_ha = numeric()
   )
 
-  if (!nzchar(token)) {
+  if (is.null(token) || !nzchar(token)) {
     message(
       "NEON_TOKEN not set; skipping NEON API pull. ",
       "Set NEON_TOKEN in .Renviron to enable NEON ingestion."
@@ -181,12 +181,17 @@ fetch_neon_plots <- function(
     return(list(plots = empty_plots, species = empty_species))
   }
 
+  add_auth <- function(req) {
+    httr2::req_headers(req, "X-API-Token" = token)
+  }
+
   prod_resp <- httr2::request(sprintf(
     "%s/products/%s",
     api_base,
     woody_product
   )) |>
-    httr2::req_headers("X-API-Token" = token) |>
+    add_auth() |>
+    httr2::req_retry(max_tries = 3) |>
     httr2::req_perform() |>
     httr2::resp_body_json(simplifyVector = TRUE)
 
@@ -199,7 +204,7 @@ fetch_neon_plots <- function(
   data_urls <- unlist(site_rows$availableDataUrls)
   read_neon_csv <- function(url) {
     txt <- httr2::request(url) |>
-      httr2::req_headers("X-API-Token" = token) |>
+      add_auth() |>
       httr2::req_retry(max_tries = 3) |>
       httr2::req_perform() |>
       httr2::resp_body_string()
@@ -217,7 +222,7 @@ fetch_neon_plots <- function(
     }
 
     j <- httr2::request(u) |>
-      httr2::req_headers("X-API-Token" = token) |>
+      add_auth() |>
       httr2::req_retry(max_tries = 3) |>
       httr2::req_perform() |>
       httr2::resp_body_json(simplifyVector = TRUE)

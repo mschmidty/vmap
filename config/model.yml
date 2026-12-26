@@ -65,7 +65,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "+ 50km Buffer AIM Plots (5,005 Exact Plots)"
+  run_label: "+ BLM LMF & Riparian AIM Exact Plots"
   max_versions: 10
 
 terra:

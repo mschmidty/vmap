@@ -443,8 +443,11 @@ assemble_training_table <- function(
       rep(NA_real_, nrow(out))
     }
     out$tree_height_m <- dplyr::case_when(
-      out$source == "blm_aim" & !is.na(cov_tree) & cov_tree <= 0 ~ 0.0,
-      out$source == "blm_aim" ~ NA_real_,
+      out$source %in%
+        c("blm_aim", "blm_riparian") &
+        !is.na(cov_tree) &
+        cov_tree <= 0 ~ 0.0,
+      out$source %in% c("blm_aim", "blm_riparian") ~ NA_real_,
       out$source == "fia" &
         is.na(out$canopy_height_m) &
         !is.na(tot_ba) &

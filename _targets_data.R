@@ -112,15 +112,32 @@ list(
     stage_if_missing(
       file.path(
         data_config$processed_dir,
-        sprintf("aim_plots%s.qs2", aim_buffer_suffix)
+        sprintf("aim_plots_terradat_lmf%s.qs2", aim_buffer_suffix)
       ),
       function() {
-        fetch_aim_plots(
+        td <- fetch_aim_plots(
           aoi = aim_acquisition_aoi,
           terradat_url = data_config$data_sources$blm_aim$terradat_url,
           min_year = data_config$temporal$plot_min_year,
           crs = data_config$grid$crs
         )
+        lmf_u <- data_config$data_sources$blm_aim$lmf_url
+        if (!is.null(lmf_u) && nzchar(lmf_u)) {
+          lmf <- fetch_aim_plots(
+            aoi = aim_acquisition_aoi,
+            terradat_url = lmf_u,
+            min_year = data_config$temporal$plot_min_year,
+            crs = data_config$grid$crs
+          )
+          dplyr::bind_rows(td, lmf) |>
+            dplyr::distinct(
+              .data$source,
+              .data$source_plot_id,
+              .keep_all = TRUE
+            )
+        } else {
+          td
+        }
       }
     ),
     format = "file"
@@ -130,7 +147,7 @@ list(
     stage_if_missing(
       file.path(
         data_config$processed_dir,
-        sprintf("aim_species%s.qs2", aim_buffer_suffix)
+        sprintf("aim_species_terradat_lmf%s.qs2", aim_buffer_suffix)
       ),
       function() {
         aim_p <- stage_read(staged_aim_plots)
@@ -145,13 +162,34 @@ list(
     format = "file"
   ),
   tar_target(
+    staged_aim_riparian,
+    stage_if_missing(
+      file.path(
+        data_config$processed_dir,
+        sprintf("aim_riparian%s.qs2", aim_buffer_suffix)
+      ),
+      function() {
+        fetch_aim_riparian_plots(
+          aoi = aim_acquisition_aoi,
+          riparian_url = data_config$data_sources$blm_aim$riparian_url,
+          min_year = data_config$temporal$plot_min_year,
+          crs = data_config$grid$crs
+        )
+      }
+    ),
+    format = "file"
+  ),
+  tar_target(
     staged_neon_data,
     stage_if_missing(
-      file.path(data_config$processed_dir, "neon_data.qs2"),
+      file.path(
+        data_config$processed_dir,
+        sprintf("neon_data%s.qs2", aim_buffer_suffix)
+      ),
       function() {
         fetch_neon_plots(
-          sites = data_config$study_area$pilot_ecoregion$neon_sites,
-          aoi = stage_read(staged_pilot_aoi),
+          sites = unlist(data_config$study_area$pilot_ecoregion$neon_sites),
+          aoi = aim_acquisition_aoi,
           api_base = data_config$data_sources$neon$api_base,
           woody_product = data_config$data_sources$neon$woody_product,
           min_year = data_config$temporal$plot_min_year,
@@ -189,10 +227,11 @@ list(
     {
       aim_p <- stage_read(staged_aim_plots)
       aim_s <- stage_read(staged_aim_species)
+      rip_p <- stage_read(staged_aim_riparian)
       neon <- stage_read(staged_neon_data)
       fia <- stage_read(staged_fia_data)
       h <- harmonize_plots(
-        plot_list = list(aim_p, neon$plots, fia$plots),
+        plot_list = list(aim_p, rip_p, neon$plots, fia$plots),
         species_list = list(aim_s, neon$species, fia$species),
         aoi = stage_read(staged_pilot_aoi),
         crs = data_config$grid$crs

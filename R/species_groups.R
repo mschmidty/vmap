@@ -220,7 +220,10 @@ build_tree_group_targets <- function(
     dplyr::select(dplyr::all_of(c(
       keys,
       "plot_id",
-      intersect("cover_tree_pct", names(plots_df))
+      intersect(
+        c("cover_tree_pct", "plot_total_tree_ba_m2_ha"),
+        names(plots_df)
+      )
     ))) |>
     dplyr::distinct(
       .data$source,
@@ -231,6 +234,9 @@ build_tree_group_targets <- function(
 
   if (!"cover_tree_pct" %in% names(plot_base)) {
     plot_base$cover_tree_pct <- NA_real_
+  }
+  if (!"plot_total_tree_ba_m2_ha" %in% names(plot_base)) {
+    plot_base$plot_total_tree_ba_m2_ha <- NA_real_
   }
 
   ba_sources <- c("fia", "neon")
@@ -394,13 +400,18 @@ build_tree_group_targets <- function(
     dplyr::left_join(dom_df, by = keys) |>
     dplyr::mutate(
       is_ba_source = .data$source %in% ba_sources,
-      total_tree_ba_m2_ha = dplyr::case_when(
-        .data$is_ba_source ~ dplyr::coalesce(.data$total_tree_ba_m2_ha, 0.0),
-        TRUE ~ NA_real_
-      ),
-      is_treeless_aim = .data$source == "blm_aim" &
+      is_treeless_aim = .data$source %in%
+        c("blm_aim", "blm_riparian") &
         !is.na(.data$cover_tree_pct) &
         .data$cover_tree_pct <= 0,
+      total_tree_ba_m2_ha = dplyr::case_when(
+        .data$is_ba_source ~ dplyr::coalesce(.data$total_tree_ba_m2_ha, 0.0),
+        .data$source == "blm_riparian" &
+          !is.na(.data$plot_total_tree_ba_m2_ha) ~
+          pmax(as.numeric(.data$plot_total_tree_ba_m2_ha), 0.0),
+        .data$source == "blm_riparian" & .data$is_treeless_aim ~ 0.0,
+        TRUE ~ NA_real_
+      ),
       dominant_tree_group = dplyr::case_when(
         !is.na(.data$dom_grp) ~ .data$dom_grp,
         .data$is_ba_source & .data$total_tree_ba_m2_ha <= 0 ~ "non_forest",
@@ -426,6 +437,7 @@ build_tree_group_targets <- function(
       !is.na(joined$pres) & joined$pres > 0L ~ 1L,
       joined$is_ba_source ~ 0L,
       joined$is_treeless_aim ~ 0L,
+      joined$source == "blm_riparian" ~ NA_integer_,
       isTRUE(aim_treed_nonhit_as_na) & joined$source == "blm_aim" ~ NA_integer_,
       TRUE ~ 0L
     )
@@ -444,6 +456,7 @@ build_tree_group_targets <- function(
     dplyr::select(
       -"plot_id",
       -"cover_tree_pct",
+      -"plot_total_tree_ba_m2_ha",
       -"dom_grp",
       -"is_ba_source",
       -"is_treeless_aim"
