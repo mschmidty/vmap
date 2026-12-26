@@ -1,7 +1,7 @@
 ---
 title: Metric Progression & Evaluation Guide
 description: >-
-  Visual progression of every spatial CV validation metric across all 14 vmap
+  Visual progression of every spatial CV validation metric across all vmap pilot
   iterations, paired with plain-English explainers of what each metric measures
   and what drove each improvement.
 sidebar:
@@ -15,17 +15,20 @@ cross-validation** (plus a `2024+` temporal holdout) so no remeasurement
 or nearby plot ever leaks between training and validation.
 
 This page plots how every accuracy, calibration, and uncertainty metric
-evolved across **all 14 pilot iterations**, paired with a plain-English
+evolved across **all 15 pilot iterations**, paired with a plain-English
 guide to what each metric measures, how to interpret it, and which
 modeling changes moved the needle most.
 
-> **Note on Iteration 14 (`+50 km Buffer AIM`):** Iterations 1–13
-> evaluate strictly on plots inside the Southern Rockies polygon
-> (`N = 1,671` → `5,302`). Iteration 14 adds `5,005` exact-coordinate
-> BLM AIM plots in a `+50 km` buffer ring (`N = 9,319`). A dashed
+> **Note on Iterations 14–15 (`+50 km Buffer` +
+> `BLM LMF & Riparian AIM`):** Iterations 1–13 evaluate strictly on
+> plots inside the Southern Rockies polygon (`N = 1,671` → `5,302`).
+> Iterations 14–15 add exact-coordinate BLM TerrADat, LMF, and
+> Riparian/Wetland AIM plots inside the Southern Rockies and a `+50 km`
+> buffer ring (`N = 9,319` → `10,448` pre-2024 train plots). A dashed
 > vertical divider marks that evaluation-set expansion on each chart,
-> and diamond markers show the **strictly inside Southern Rockies** core
-> score where applicable so apples-to-apples gains stay transparent.
+> and red diamond markers show the **strictly inside Southern Rockies**
+> core score on the latest iteration so apples-to-apples gains stay
+> transparent.
 
 ### Iteration Index
 
@@ -45,6 +48,7 @@ modeling changes moved the needle most.
 | 12 | \+ 30m Forest/Water Gate, Exact-Wt Cover & 3x3 Stand Smooth | 5,302 | 175 | `e2acc` |
 | 13 | \+ Exact-Only \>=10% One-Way Forest Mask & Hurdle Cover (129 Sharp+Traj) | 5,302 | 175 | `a1e2f` |
 | 14 | \+ 50km Buffer AIM Plots (5,005 Exact Plots) | 9,319 | 175 | `10f33` |
+| 15 | \+ BLM LMF & Riparian AIM Exact Plots | 10,448 | 175 | `9e61e` |
 
 ------------------------------------------------------------------------
 
@@ -147,10 +151,9 @@ winning class at each plot against field inventory dominance.
 
 ## 3. Basal Area Metrics (Conditional & Total Live Tree BA)
 
-Basal area (`m²/ha`, live stems) is measured strictly on public FIA and
-NEON forest plots. Because FIA plots sit solely inside the Southern
-Rockies (no buffer FIA plots were added in Iter 14), these metrics
-remain strictly Southern Rockies across all 14 iterations.
+Basal area (`m²/ha`, live stems) is measured on public FIA plots inside
+the Southern Rockies (plus 109 pre-2024 BLM Riparian/Wetland AIM exact
+plots added in Iter 15).
 
 ![](metric-progression_files/figure-commonmark/ba-progression-1.png)
 
@@ -215,10 +218,13 @@ forest/non-forest mask.
         `P(cover > 0) × E[cover | cover > 0]` eliminated the 12–20%
         green-meadow overprediction floor and vaulted exact AIM **`R²`
         to `0.809` (`9.61%` RMSE)**.
-    4.  **Adding `5,005` `+50 km` buffer AIM plots (`Iter 14`):** Pushed
-        strict Southern Rockies exact AIM **`R²` to `0.817` (`9.42%`
-        RMSE, `5.83%` MAE)**—matching or outperforming published USFS
-        NLCD Tree Canopy Cover accuracy (~10–14% RMSE in the West).
+    4.  **Adding `5,005` `+50 km` buffer AIM plots (`Iter 14`) + `1,649`
+        BLM LMF & Riparian AIM exact plots (`Iter 15`):** Pushed strict
+        Southern Rockies terrestrial AIM (`blm_aim`) to **`9.36%` RMSE /
+        `5.62%` MAE** (and `7.70%` RMSE across all SR + buffer exact
+        plots), while adding lush wet-meadow riparian plots
+        (`NDVI 0.55–0.84` with `0%` trees) to suppress wet-valley-bottom
+        overprediction.
 - **Canopy Height (`R²` and `RMSE m`):** Measures harmonized live tree
   canopy height (`0 m` on treeless plots; FIA/NEON 95th-percentile tree
   height on forested plots).
