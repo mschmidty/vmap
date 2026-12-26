@@ -118,6 +118,7 @@ test_that("fit_tree_hurdle_group trains 3-engine ensemble and derive_community_p
     predictor_cols = preds,
     engines = c("ranger", "lightgbm", "xgboost"),
     ensemble_method = "convex_stack",
+    exact_weight = 2.0,
     num_trees = 60L,
     seed = 2026L,
     num_threads = 2L
@@ -201,10 +202,13 @@ test_that("fit_tree_hurdle_group trains 3-engine ensemble and derive_community_p
     canopy_height_model = m_hgt,
     engines = c("ranger", "lightgbm", "xgboost"),
     prior_adjust_alpha = 0.25,
+    exact_weight = 2.0,
     num_trees = 60L,
     seed = 2026L,
     num_threads = 2L
   )
+  expect_equal(m_spruce$exact_weight, 2.0)
+  expect_equal(m_meta$exact_weight, 2.0)
   expect_gt(m_meta$cv_metrics$accuracy, 0.55)
   expect_equal(nrow(m_meta$engine_comparison), 4L) # 3 engines + ensemble
   expect_false(is.null(m_meta$temporal_metrics))

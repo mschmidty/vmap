@@ -123,6 +123,38 @@ test_that("build_tree_group_targets handles AIM LPI non-hits, zero-tree plots, a
   expect_equal(a2$pres_engelmann_spruce, 0L)
   expect_true(is.na(a2$ba_engelmann_spruce))
   expect_equal(a2$dominant_tree_group, "non_forest")
+
+  # Riparian AIM excludes narrow-belt BA spikes from total_tree_ba_m2_ha
+  # while retaining treeless riparian meadows as non_forest / 0 presence
+  rip_sf <- tibble::tibble(
+    plot_id = c("rip:1", "rip:2"),
+    source = c("blm_riparian", "blm_riparian"),
+    source_plot_id = c("r1", "r2"),
+    obs_year = 2023L,
+    owngrpcd = c(NA_integer_, NA_integer_),
+    cover_tree_pct = c(25, 0),
+    plot_total_tree_ba_m2_ha = c(85.0, 0.0),
+    x = c(-808000, -807000),
+    y = c(1928000, 1928000)
+  ) |>
+    sf::st_as_sf(coords = c("x", "y"), crs = "EPSG:5070")
+
+  res_rip <- build_tree_group_targets(
+    dplyr::bind_rows(plots_sf, rip_sf),
+    sp,
+    defs,
+    min_plots_presence = 2L,
+    min_plots_ba = 2L,
+    aim_treed_nonhit_as_na = TRUE
+  )
+  pt_r <- res_rip$plot_targets
+  r1 <- pt_r[pt_r$source_plot_id == "r1", ]
+  r2 <- pt_r[pt_r$source_plot_id == "r2", ]
+  expect_true(is.na(r1$total_tree_ba_m2_ha))
+  expect_true(is.na(r1$pres_engelmann_spruce))
+  expect_true(is.na(r2$total_tree_ba_m2_ha))
+  expect_equal(r2$pres_engelmann_spruce, 0L)
+  expect_equal(r2$dominant_tree_group, "non_forest")
 })
 
 test_that("extract_fia_sqlite extracts owngrpcd, published topography, and W_SPGRPCD", {

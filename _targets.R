@@ -462,6 +462,9 @@ list(
       engines = unlist(model_config$tree_species$engines),
       ensemble_method = model_config$tree_species$ensemble_method,
       ba_transform = model_config$tree_species$ba_transform,
+      exact_weight = as.numeric(
+        model_config$tree_species$species_exact_weight %||% 1.0
+      ),
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,
       num_threads = 8L
@@ -492,6 +495,9 @@ list(
       canopy_height_model = model_canopy_height,
       engines = unlist(model_config$tree_species$engines),
       prior_adjust_alpha = model_config$tree_species$community_prior_adjust_alpha,
+      exact_weight = as.numeric(
+        model_config$tree_species$community_exact_weight %||% 1.0
+      ),
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,
       num_threads = 8L

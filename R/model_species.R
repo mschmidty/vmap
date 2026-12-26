@@ -508,6 +508,9 @@ ba_back_transform <- function(
 #' @param ensemble_method Character `"convex_stack"` or `"equal_blend"`.
 #' @param ba_transform Character Stage 2 target transform (`"sqrt"`, `"log1p"`,
 #'   or `"raw"`). Defaults to `"sqrt"`.
+#' @param exact_weight Numeric sample weight multiplier for
+#'   `coord_precision == "exact"` plots in Stage 1 species presence training
+#'   (`1.0` = unweighted). Defaults to `1.0`.
 #' @param num_trees Integer trees / boosting rounds. Defaults to `300L`.
 #' @param seed Integer random seed. Defaults to `2026L`.
 #' @param num_threads Integer CPU threads. Defaults to `4L`.
@@ -522,6 +525,7 @@ fit_tree_hurdle_group <- function(
   engines = c("ranger", "lightgbm", "xgboost"),
   ensemble_method = c("convex_stack", "equal_blend"),
   ba_transform = c("sqrt", "log1p", "raw"),
+  exact_weight = 1.0,
   num_trees = 300L,
   seed = 2026L,
   num_threads = 4L
@@ -592,6 +596,14 @@ fit_tree_hurdle_group <- function(
     names(splits_obj$train)
   )
 
+  make_s1_weights <- function(df) {
+    if (isTRUE(exact_weight != 1.0) && "coord_precision" %in% names(df)) {
+      ifelse(df$coord_precision == "exact", as.numeric(exact_weight), 1.0)
+    } else {
+      NULL
+    }
+  }
+
   # --- Spatial Block CV across shared folds ---
   fold_results <- purrr::imap(splits_obj$resamples$splits, function(sp, i) {
     tr_all <- rsample::analysis(sp)
@@ -602,6 +614,7 @@ fit_tree_hurdle_group <- function(
     tr_s1 <- tr_all[!is.na(tr_all[[pres_col]]), , drop = FALSE]
     s1_feat <- prep_features(tr_s1, te_all)
     y_s1 <- as.integer(tr_s1[[pres_col]])
+    w_s1 <- make_s1_weights(tr_s1)
 
     s1_preds <- purrr::map(engines, function(eng) {
       fit_i <- fit_base_engine(
@@ -611,7 +624,8 @@ fit_tree_hurdle_group <- function(
         engine = eng,
         num_trees = num_trees,
         seed = seed + i * 10L,
-        num_threads = num_threads
+        num_threads = num_threads,
+        case_weights = w_s1
       )
       predict_base_engine(fit_i, s1_feat$x_test)
     })
@@ -968,6 +982,7 @@ fit_tree_hurdle_group <- function(
     recipes::step_zv(recipes::all_predictors()) |>
     recipes::prep(training = tr_s1_full[, avail_preds, drop = FALSE])
   x_s1_full <- recipes::bake(s1_rec, new_data = NULL)
+  w_s1_full <- make_s1_weights(tr_s1_full)
 
   final_s1_fits <- purrr::map(engines, function(eng) {
     fit_base_engine(
@@ -977,7 +992,8 @@ fit_tree_hurdle_group <- function(
       engine = eng,
       num_trees = num_trees,
       seed = seed,
-      num_threads = num_threads
+      num_threads = num_threads,
+      case_weights = w_s1_full
     )
   })
   names(final_s1_fits) <- engines
@@ -1040,6 +1056,7 @@ fit_tree_hurdle_group <- function(
     ensemble_method = ensemble_method,
     ba_transform = ba_transform,
     ba_bias_corr = ba_bias_corr,
+    exact_weight = as.numeric(exact_weight),
     block_size_m = splits_obj$block_size_m,
     opt_threshold = opt_threshold,
     stage1_weights = stage1_weights,
@@ -2560,7 +2577,8 @@ fit_multiclass_engine <- function(
   engine = c("ranger", "lightgbm", "xgboost"),
   num_trees = 300L,
   seed = 2026L,
-  num_threads = 4L
+  num_threads = 4L,
+  case_weights = NULL
 ) {
   engine <- match.arg(engine)
   feat_names <- names(x_df)
@@ -2573,6 +2591,7 @@ fit_multiclass_engine <- function(
       x = x_df,
       y = y_fct,
       probability = TRUE,
+      case.weights = case_weights,
       num.trees = as.integer(num_trees),
       min.node.size = 10L,
       num.threads = as.integer(num_threads),
@@ -2592,7 +2611,11 @@ fit_multiclass_engine <- function(
   nrounds <- min(as.integer(num_trees), 180L)
 
   if (identical(engine, "lightgbm")) {
-    dtrain <- lightgbm::lgb.Dataset(data = x_mat, label = y_int)
+    dtrain <- lightgbm::lgb.Dataset(
+      data = x_mat,
+      label = y_int,
+      weight = case_weights
+    )
     params <- list(
       objective = "multiclass",
       num_class = k,
@@ -2622,7 +2645,15 @@ fit_multiclass_engine <- function(
     ))
   }
 
-  dtrain <- xgboost::xgb.DMatrix(data = x_mat, label = y_int)
+  dtrain <- if (!is.null(case_weights)) {
+    xgboost::xgb.DMatrix(
+      data = x_mat,
+      label = y_int,
+      weight = as.numeric(case_weights)
+    )
+  } else {
+    xgboost::xgb.DMatrix(data = x_mat, label = y_int)
+  }
   params <- list(
     objective = "multi:softprob",
     num_class = k,
@@ -2724,6 +2755,8 @@ predict_multiclass_engine <- function(fit_obj, x_df, num_threads = NULL) {
 #' @param prior_adjust_alpha Numeric prior adjustment exponent in `[0, 1]`
 #'   (`0` = pure Bayes argmax for overall accuracy; `0.25–0.35` balances overall
 #'   accuracy and macro-F1). Defaults to `0.30`.
+#' @param exact_weight Numeric sample weight multiplier for
+#'   `coord_precision == "exact"` plots (`1.0` = unweighted). Defaults to `1.0`.
 #' @param num_trees Integer trees / boosting rounds. Defaults to `300L`.
 #' @param seed Integer random seed. Defaults to `2026L`.
 #' @param num_threads Integer CPU threads. Defaults to `4L`.
@@ -2758,6 +2791,7 @@ fit_community_meta_classifier <- function(
   ),
   engines = c("ranger", "lightgbm", "xgboost"),
   prior_adjust_alpha = 0.30,
+  exact_weight = 1.0,
   num_trees = 300L,
   seed = 2026L,
   num_threads = 4L
@@ -2845,6 +2879,26 @@ fit_community_meta_classifier <- function(
   lvls <- sort(unique(dom_df$dominant_tree_group))
   k <- length(lvls)
 
+  make_mc_weights <- function(df) {
+    if (isTRUE(exact_weight != 1.0) && "coord_precision" %in% names(df)) {
+      ifelse(df$coord_precision == "exact", as.numeric(exact_weight), 1.0)
+    } else {
+      NULL
+    }
+  }
+  w_dom_all <- make_mc_weights(dom_df)
+
+  calc_weighted_priors <- function(y_vec, w_vec = NULL) {
+    yf <- factor(y_vec, levels = lvls)
+    if (is.null(w_vec)) {
+      cnt <- as.numeric(table(yf))
+    } else {
+      cnt <- as.numeric(tapply(w_vec, yf, sum))
+      cnt[is.na(cnt)] <- 0.0
+    }
+    stats::setNames(pmax(cnt / sum(cnt), 1e-4), lvls)
+  }
+
   eng_probs <- stats::setNames(
     lapply(engines, function(e) {
       matrix(0.0, nrow = nrow(dom_df), ncol = k, dimnames = list(NULL, lvls))
@@ -2864,6 +2918,7 @@ fit_community_meta_classifier <- function(
     xtr <- recipes::bake(rec, new_data = NULL)
     xte <- recipes::bake(rec, new_data = te[, meta_cols, drop = FALSE])
     y_fct <- factor(tr$dominant_tree_group, levels = lvls)
+    w_tr <- if (!is.null(w_dom_all)) w_dom_all[!in_f] else NULL
 
     for (eng in engines) {
       fit_i <- fit_multiclass_engine(
@@ -2872,7 +2927,8 @@ fit_community_meta_classifier <- function(
         engine = eng,
         num_trees = num_trees,
         seed = seed + match(f, unique(dom_df$fold)) * 10L,
-        num_threads = num_threads
+        num_threads = num_threads,
+        case_weights = w_tr
       )
       eng_probs[[eng]][in_f, ] <- predict_multiclass_engine(fit_i, xte)
     }
@@ -2884,8 +2940,8 @@ fit_community_meta_classifier <- function(
     pred_cls <- character(nrow(pmat))
     for (f in unique(fold_vec)) {
       in_f <- fold_vec == f
-      pi_f <- as.numeric(table(factor(truth_vec[!in_f], levels = lvls)))
-      pi_f <- pmax(pi_f / sum(pi_f), 1e-4)
+      w_out <- if (!is.null(w_dom_all)) w_dom_all[!in_f] else NULL
+      pi_f <- as.numeric(calc_weighted_priors(truth_vec[!in_f], w_out))
       scores <- if (alpha > 0) {
         sweep(pmat[in_f, , drop = FALSE], 2L, pi_f^alpha, "/")
       } else {
@@ -2971,10 +3027,7 @@ fit_community_meta_classifier <- function(
     recipes::prep(training = dom_df[, meta_cols, drop = FALSE])
   x_full <- recipes::bake(rec_full, new_data = NULL)
   y_full <- factor(dom_df$dominant_tree_group, levels = lvls)
-  class_priors <- stats::setNames(
-    pmax(as.numeric(table(y_full)) / length(y_full), 1e-4),
-    lvls
-  )
+  class_priors <- calc_weighted_priors(dom_df$dominant_tree_group, w_dom_all)
 
   final_fits <- purrr::map(engines, function(eng) {
     fit_multiclass_engine(
@@ -2983,7 +3036,8 @@ fit_community_meta_classifier <- function(
       engine = eng,
       num_trees = num_trees,
       seed = seed,
-      num_threads = num_threads
+      num_threads = num_threads,
+      case_weights = w_dom_all
     )
   })
   names(final_fits) <- engines
@@ -2992,6 +3046,7 @@ fit_community_meta_classifier <- function(
     class_levels = lvls,
     class_priors = class_priors,
     prior_adjust_alpha = prior_adjust_alpha,
+    exact_weight = as.numeric(exact_weight),
     meta_cols = meta_cols,
     anchor_cols = avail_anchors,
     group_ids = group_ids,

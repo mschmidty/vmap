@@ -406,10 +406,6 @@ build_tree_group_targets <- function(
         .data$cover_tree_pct <= 0,
       total_tree_ba_m2_ha = dplyr::case_when(
         .data$is_ba_source ~ dplyr::coalesce(.data$total_tree_ba_m2_ha, 0.0),
-        .data$source == "blm_riparian" &
-          !is.na(.data$plot_total_tree_ba_m2_ha) ~
-          pmax(as.numeric(.data$plot_total_tree_ba_m2_ha), 0.0),
-        .data$source == "blm_riparian" & .data$is_treeless_aim ~ 0.0,
         TRUE ~ NA_real_
       ),
       dominant_tree_group = dplyr::case_when(
