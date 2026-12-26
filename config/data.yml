@@ -13,6 +13,9 @@ study_area:
     name: "Southern Rockies"
     states: [CO, WY, NM]
     neon_sites: [NIWO]
+  # Outward buffer (meters) around pilot AOI for BLM AIM & MTBS acquisition
+  # to add surrounding foothill/valley grassland & woodland exact-coord plots
+  aim_buffer_m: 50000
   # Small 9 km x 9 km box in the Southern Rockies (near Niwot Ridge, CO; EPSG:5070)
   smoke_bbox:
     xmin: -814515

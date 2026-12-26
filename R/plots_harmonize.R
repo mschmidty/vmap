@@ -55,6 +55,11 @@ harmonize_plots <- function(plot_list, species_list, aoi, crs = "EPSG:5070") {
       join = sf::st_intersects,
       left = TRUE
     ) |>
+    dplyr::mutate(
+      in_pilot_aoi = !is.na(.data$ecoregion_l3),
+      ecoregion_l3_code = dplyr::coalesce(.data$ecoregion_l3_code, "buffer"),
+      ecoregion_l3 = dplyr::coalesce(.data$ecoregion_l3, "buffer")
+    ) |>
     dplyr::distinct(.data$source, .data$source_plot_id, .keep_all = TRUE)
 
   plot_keys <- plots |>

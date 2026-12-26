@@ -83,14 +83,40 @@ list(
     }
   ),
 
-  # Field plot acquisition (reuses staged files if present; set force = TRUE to refresh)
+  # Field plot acquisition (reuses staged files if present; buffer-keyed filenames)
+  tar_target(
+    aim_buffer_suffix,
+    {
+      buf_m <- as.numeric(data_config$study_area$aim_buffer_m %||% 0)
+      if (is.finite(buf_m) && buf_m > 0) {
+        sprintf("_buf%dkm", as.integer(round(buf_m / 1000)))
+      } else {
+        ""
+      }
+    }
+  ),
+  tar_target(
+    aim_acquisition_aoi,
+    {
+      aoi <- stage_read(staged_pilot_aoi)
+      buf_m <- as.numeric(data_config$study_area$aim_buffer_m %||% 0)
+      if (is.finite(buf_m) && buf_m > 0) {
+        sf::st_make_valid(sf::st_buffer(aoi, dist = buf_m))
+      } else {
+        aoi
+      }
+    }
+  ),
   tar_target(
     staged_aim_plots,
     stage_if_missing(
-      file.path(data_config$processed_dir, "aim_plots.qs2"),
+      file.path(
+        data_config$processed_dir,
+        sprintf("aim_plots%s.qs2", aim_buffer_suffix)
+      ),
       function() {
         fetch_aim_plots(
-          aoi = stage_read(staged_pilot_aoi),
+          aoi = aim_acquisition_aoi,
           terradat_url = data_config$data_sources$blm_aim$terradat_url,
           min_year = data_config$temporal$plot_min_year,
           crs = data_config$grid$crs
@@ -102,12 +128,15 @@ list(
   tar_target(
     staged_aim_species,
     stage_if_missing(
-      file.path(data_config$processed_dir, "aim_species.qs2"),
+      file.path(
+        data_config$processed_dir,
+        sprintf("aim_species%s.qs2", aim_buffer_suffix)
+      ),
       function() {
         aim_p <- stage_read(staged_aim_plots)
         fetch_aim_species(
           primary_keys = aim_p$source_plot_id,
-          aoi = stage_read(staged_pilot_aoi),
+          aoi = aim_acquisition_aoi,
           species_url = data_config$data_sources$blm_aim$species_url,
           min_year = data_config$temporal$plot_min_year
         )
@@ -187,10 +216,13 @@ list(
   tar_target(
     staged_mtbs_perims,
     stage_if_missing(
-      file.path(data_config$processed_dir, "mtbs_perims.qs2"),
+      file.path(
+        data_config$processed_dir,
+        sprintf("mtbs_perims%s.qs2", aim_buffer_suffix)
+      ),
       function() {
         fetch_mtbs_perimeters(
-          aoi = stage_read(staged_pilot_aoi),
+          aoi = aim_acquisition_aoi,
           source_url = data_config$data_sources$mtbs$perimeters_url,
           crs = data_config$grid$crs
         )

@@ -12,7 +12,7 @@ cv:
   default_block_size_m: 50000
   temporal_holdout_year: 2024
   grouping_col: "plot_id"
-  strata_col: "ecoregion_l3"
+  strata_col: null
 
 targets:
   canopy_cover:
@@ -65,7 +65,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "+ Exact-Only >=10% One-Way Forest Mask & Hurdle Cover (129 Sharp+Traj)"
+  run_label: "+ 50km Buffer AIM Plots (5,005 Exact Plots)"
   max_versions: 10
 
 terra:

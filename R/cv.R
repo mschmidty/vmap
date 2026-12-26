@@ -152,8 +152,12 @@ make_spatial_temporal_splits <- function(
     )
   }
 
-  # Assign folds per ecoregion stratum (or globally when only 1 ecoregion)
-  strata_vals <- if (strata_col %in% names(uniq_plots)) {
+  # Assign folds per ecoregion stratum (or globally when NULL / only 1 ecoregion)
+  strata_vals <- if (
+    !is.null(strata_col) &&
+      length(strata_col) == 1L &&
+      strata_col %in% names(uniq_plots)
+  ) {
     unique(stats::na.omit(as.character(uniq_plots[[strata_col]])))
   } else {
     character()
