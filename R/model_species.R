@@ -1552,6 +1552,8 @@ fit_structural_ensemble <- function(
   lower_bound = 0,
   upper_bound = NULL,
   exact_weight = 1.0,
+  exact_only = FALSE,
+  hurdle = FALSE,
   num_trees = 300L,
   seed = 2026L,
   num_threads = 4L
@@ -1564,8 +1566,17 @@ fit_structural_ensemble <- function(
   ))
   avail_preds <- intersect(predictor_cols, names(splits_obj$train))
 
+  has_exact <- "coord_precision" %in%
+    names(splits_obj$train) &&
+    any(splits_obj$train$coord_precision == "exact", na.rm = TRUE)
+  use_exact_only <- isTRUE(exact_only) && has_exact
+
   make_weights <- function(df) {
-    if (isTRUE(exact_weight != 1.0) && "coord_precision" %in% names(df)) {
+    if (
+      !use_exact_only &&
+        isTRUE(exact_weight != 1.0) &&
+        "coord_precision" %in% names(df)
+    ) {
       ifelse(df$coord_precision == "exact", as.numeric(exact_weight), 1.0)
     } else {
       NULL
@@ -1599,35 +1610,104 @@ fit_structural_ensemble <- function(
     tr <- rsample::analysis(sp)
     te <- rsample::assessment(sp)
     tr <- tr[!is.na(tr[[target_col]]), , drop = FALSE]
-    rec <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
-      recipes::step_impute_median(recipes::all_numeric_predictors()) |>
-      recipes::step_zv(recipes::all_predictors()) |>
-      recipes::prep(training = tr[, avail_preds, drop = FALSE])
-    xtr <- recipes::bake(rec, new_data = NULL)
-    xte <- recipes::bake(rec, new_data = te[, avail_preds, drop = FALSE])
-    y_tr <- as.numeric(tr[[target_col]])
-    w_tr <- make_weights(tr)
+    if (use_exact_only) {
+      tr <- tr[tr$coord_precision == "exact", , drop = FALSE]
+    }
 
     preds_i <- list()
     q_lo <- rep(NA_real_, nrow(te))
     q_hi <- rep(NA_real_, nrow(te))
 
-    for (eng in engines) {
-      fit_i <- fit_base_engine(
-        x_df = xtr,
-        y = y_tr,
-        task = "regression",
-        engine = eng,
-        num_trees = num_trees,
-        seed = seed + i * 10L,
-        num_threads = num_threads,
-        case_weights = w_tr
+    if (isTRUE(hurdle)) {
+      # Stage 1: binary presence P(target > 0)
+      y_s1 <- as.integer(as.numeric(tr[[target_col]]) > 0)
+      w_s1 <- make_weights(tr)
+      rec_s1 <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
+        recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+        recipes::step_zv(recipes::all_predictors()) |>
+        recipes::prep(training = tr[, avail_preds, drop = FALSE])
+      xtr_s1 <- recipes::bake(rec_s1, new_data = NULL)
+      xte_s1 <- recipes::bake(
+        rec_s1,
+        new_data = te[, avail_preds, drop = FALSE]
       )
-      preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_i, xte)
-      if (identical(eng, "ranger")) {
-        qm <- predict_base_engine(fit_i, xte, quantiles = c(0.05, 0.95))
-        q_lo <- as.numeric(qm[, 1])
-        q_hi <- as.numeric(qm[, 2])
+
+      for (eng in engines) {
+        fit_s1 <- fit_base_engine(
+          x_df = xtr_s1,
+          y = y_s1,
+          task = "binary",
+          engine = eng,
+          num_trees = num_trees,
+          seed = seed + i * 10L,
+          num_threads = num_threads,
+          case_weights = w_s1
+        )
+        preds_i[[paste0("s1_", eng)]] <- predict_base_engine(fit_s1, xte_s1)
+      }
+
+      # Stage 2: conditional regression E[target | target > 0]
+      tr_pos <- tr[as.numeric(tr[[target_col]]) > 0, , drop = FALSE]
+      y_s2 <- as.numeric(tr_pos[[target_col]])
+      w_s2 <- make_weights(tr_pos)
+      rec_s2 <- recipes::recipe(
+        ~.,
+        data = tr_pos[, avail_preds, drop = FALSE]
+      ) |>
+        recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+        recipes::step_zv(recipes::all_predictors()) |>
+        recipes::prep(training = tr_pos[, avail_preds, drop = FALSE])
+      xtr_s2 <- recipes::bake(rec_s2, new_data = NULL)
+      xte_s2 <- recipes::bake(
+        rec_s2,
+        new_data = te[, avail_preds, drop = FALSE]
+      )
+
+      for (eng in engines) {
+        fit_s2 <- fit_base_engine(
+          x_df = xtr_s2,
+          y = y_s2,
+          task = "regression",
+          engine = eng,
+          num_trees = num_trees,
+          seed = seed + i * 10L + 5L,
+          num_threads = num_threads,
+          case_weights = w_s2
+        )
+        preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_s2, xte_s2)
+        if (identical(eng, "ranger")) {
+          qm <- predict_base_engine(fit_s2, xte_s2, quantiles = c(0.05, 0.95))
+          q_lo <- as.numeric(qm[, 1])
+          q_hi <- as.numeric(qm[, 2])
+        }
+      }
+    } else {
+      rec <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
+        recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+        recipes::step_zv(recipes::all_predictors()) |>
+        recipes::prep(training = tr[, avail_preds, drop = FALSE])
+      xtr <- recipes::bake(rec, new_data = NULL)
+      xte <- recipes::bake(rec, new_data = te[, avail_preds, drop = FALSE])
+      y_tr <- as.numeric(tr[[target_col]])
+      w_tr <- make_weights(tr)
+
+      for (eng in engines) {
+        fit_i <- fit_base_engine(
+          x_df = xtr,
+          y = y_tr,
+          task = "regression",
+          engine = eng,
+          num_trees = num_trees,
+          seed = seed + i * 10L,
+          num_threads = num_threads,
+          case_weights = w_tr
+        )
+        preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_i, xte)
+        if (identical(eng, "ranger")) {
+          qm <- predict_base_engine(fit_i, xte, quantiles = c(0.05, 0.95))
+          q_lo <- as.numeric(qm[, 1])
+          q_hi <- as.numeric(qm[, 2])
+        }
       }
     }
 
@@ -1641,67 +1721,203 @@ fit_structural_ensemble <- function(
 
   cv_df <- dplyr::bind_rows(fold_dfs)
   p_cols <- paste0("pred_", engines)
-  cv_df$.pred_equal <- clamp_vals(rowMeans(as.matrix(cv_df[,
-    p_cols,
-    drop = FALSE
-  ])))
-  cv_df$.pred_stack <- NA_real_
-  cv_df$.pred <- NA_real_
-  cv_df$.pred_lower <- NA_real_
-  cv_df$.pred_upper <- NA_real_
+  s1_cols <- paste0("s1_", engines)
+  is_cal_row <- if (use_exact_only) {
+    !is.na(cv_df[[target_col]]) & cv_df$coord_precision == "exact"
+  } else {
+    !is.na(cv_df[[target_col]])
+  }
 
-  for (f in unique(cv_df$fold)) {
-    in_f <- cv_df$fold == f
-    ok_out <- !in_f & !is.na(cv_df[[target_col]])
-    w_f <- fit_convex_ensemble_weights(
-      cv_df[ok_out, p_cols, drop = FALSE],
-      cv_df[[target_col]][ok_out],
-      task = "regression"
-    )
-    p_stack_f <- clamp_vals(as.numeric(
-      as.matrix(cv_df[in_f, p_cols, drop = FALSE]) %*% w_f
-    ))
-    cv_df$.pred_stack[in_f] <- p_stack_f
+  if (isTRUE(hurdle)) {
+    cv_df$.pred_prob <- NA_real_
+    cv_df$.pred_equal <- NA_real_
+    cv_df$.pred_stack <- NA_real_
+    cv_df$.pred <- NA_real_
+    cv_df$.pred_lower <- NA_real_
+    cv_df$.pred_upper <- NA_real_
 
-    p_out <- if (identical(ensemble_method, "convex_stack")) {
-      clamp_vals(as.numeric(
-        as.matrix(cv_df[ok_out, p_cols, drop = FALSE]) %*% w_f
+    for (f in unique(cv_df$fold)) {
+      in_f <- cv_df$fold == f
+      ok_s1 <- !in_f & is_cal_row
+      ok_s2 <- ok_s1 & as.numeric(cv_df[[target_col]]) > 0
+
+      w1_f <- if (identical(ensemble_method, "convex_stack")) {
+        fit_convex_ensemble_weights(
+          cv_df[ok_s1, s1_cols, drop = FALSE],
+          as.integer(as.numeric(cv_df[[target_col]][ok_s1]) > 0),
+          task = "binary"
+        )
+      } else {
+        rep(1 / length(engines), length(engines))
+      }
+      p1_in <- pmin(
+        pmax(
+          as.numeric(as.matrix(cv_df[in_f, s1_cols, drop = FALSE]) %*% w1_f),
+          0
+        ),
+        1
+      )
+      p1_out <- pmin(
+        pmax(
+          as.numeric(as.matrix(cv_df[ok_s1, s1_cols, drop = FALSE]) %*% w1_f),
+          0
+        ),
+        1
+      )
+      cv_df$.pred_prob[in_f] <- p1_in
+
+      w2_f <- if (identical(ensemble_method, "convex_stack")) {
+        fit_convex_ensemble_weights(
+          cv_df[ok_s2, p_cols, drop = FALSE],
+          as.numeric(cv_df[[target_col]][ok_s2]),
+          task = "regression"
+        )
+      } else {
+        rep(1 / length(engines), length(engines))
+      }
+      p2_in_eq <- clamp_vals(rowMeans(as.matrix(cv_df[
+        in_f,
+        p_cols,
+        drop = FALSE
+      ])))
+      p2_in_st <- clamp_vals(as.numeric(
+        as.matrix(cv_df[in_f, p_cols, drop = FALSE]) %*% w2_f
       ))
-    } else {
-      cv_df$.pred_equal[ok_out]
-    }
-    p_in <- if (identical(ensemble_method, "convex_stack")) {
-      p_stack_f
-    } else {
-      cv_df$.pred_equal[in_f]
-    }
-    cv_df$.pred[in_f] <- p_in
-
-    resid_abs <- abs(cv_df[[target_col]][ok_out] - p_out)
-    has_rf_q <- all(
-      !is.na(cv_df$.rf_q05[ok_out]) & !is.na(cv_df$.rf_q95[ok_out])
-    )
-    if (has_rf_q) {
-      hw_out <- pmax((cv_df$.rf_q95[ok_out] - cv_df$.rf_q05[ok_out]) / 2, 0.25)
-      sc_90 <- as.numeric(stats::quantile(
-        resid_abs / hw_out,
-        probs = 0.90,
-        na.rm = TRUE
+      p2_out_st <- clamp_vals(as.numeric(
+        as.matrix(cv_df[ok_s1, p_cols, drop = FALSE]) %*% w2_f
       ))
-      hw_f <- pmax((cv_df$.rf_q95[in_f] - cv_df$.rf_q05[in_f]) / 2, 0.25) *
-        sc_90
-    } else {
-      hw_f <- rep(
-        as.numeric(stats::quantile(resid_abs, probs = 0.90, na.rm = TRUE)),
-        sum(in_f)
+      p1_eq_in <- pmin(
+        pmax(rowMeans(as.matrix(cv_df[in_f, s1_cols, drop = FALSE])), 0),
+        1
+      )
+      cv_df$.pred_equal[in_f] <- clamp_vals(p1_eq_in * p2_in_eq)
+      cv_df$.pred_stack[in_f] <- clamp_vals(p1_in * p2_in_st)
+
+      p_in <- if (identical(ensemble_method, "convex_stack")) {
+        cv_df$.pred_stack[in_f]
+      } else {
+        cv_df$.pred_equal[in_f]
+      }
+      p_out <- if (identical(ensemble_method, "convex_stack")) {
+        clamp_vals(p1_out * p2_out_st)
+      } else {
+        p1_eq_out <- pmin(
+          pmax(rowMeans(as.matrix(cv_df[ok_s1, s1_cols, drop = FALSE])), 0),
+          1
+        )
+        p2_eq_out <- clamp_vals(rowMeans(as.matrix(cv_df[
+          ok_s1,
+          p_cols,
+          drop = FALSE
+        ])))
+        clamp_vals(p1_eq_out * p2_eq_out)
+      }
+      cv_df$.pred[in_f] <- p_in
+
+      resid_abs <- abs(as.numeric(cv_df[[target_col]][ok_s1]) - p_out)
+      has_rf_q <- all(
+        !is.na(cv_df$.rf_q05[ok_s1]) & !is.na(cv_df$.rf_q95[ok_s1])
+      )
+      if (has_rf_q) {
+        hw_out <- pmax(
+          p1_out * (cv_df$.rf_q95[ok_s1] - cv_df$.rf_q05[ok_s1]) / 2,
+          0.25
+        )
+        sc_90 <- as.numeric(stats::quantile(
+          resid_abs / hw_out,
+          probs = 0.90,
+          na.rm = TRUE
+        ))
+        hw_f <- pmax(
+          p1_in * (cv_df$.rf_q95[in_f] - cv_df$.rf_q05[in_f]) / 2,
+          0.25
+        ) *
+          sc_90
+      } else {
+        hw_f <- rep(
+          as.numeric(stats::quantile(resid_abs, probs = 0.90, na.rm = TRUE)),
+          sum(in_f)
+        )
+      }
+      cv_df$.pred_lower[in_f] <- ifelse(
+        p1_in < 0.05,
+        0,
+        clamp_vals(p_in - hw_f)
+      )
+      cv_df$.pred_upper[in_f] <- clamp_vals(p_in + hw_f)
+    }
+    for (eng in engines) {
+      cv_df[[paste0("pred_", eng)]] <- clamp_vals(
+        cv_df[[paste0("s1_", eng)]] * cv_df[[paste0("pred_", eng)]]
       )
     }
-    cv_df$.pred_lower[in_f] <- clamp_vals(p_in - hw_f)
-    cv_df$.pred_upper[in_f] <- clamp_vals(p_in + hw_f)
+  } else {
+    cv_df$.pred_equal <- clamp_vals(rowMeans(as.matrix(cv_df[,
+      p_cols,
+      drop = FALSE
+    ])))
+    cv_df$.pred_stack <- NA_real_
+    cv_df$.pred <- NA_real_
+    cv_df$.pred_lower <- NA_real_
+    cv_df$.pred_upper <- NA_real_
+
+    for (f in unique(cv_df$fold)) {
+      in_f <- cv_df$fold == f
+      ok_out <- !in_f & is_cal_row
+      w_f <- fit_convex_ensemble_weights(
+        cv_df[ok_out, p_cols, drop = FALSE],
+        cv_df[[target_col]][ok_out],
+        task = "regression"
+      )
+      p_stack_f <- clamp_vals(as.numeric(
+        as.matrix(cv_df[in_f, p_cols, drop = FALSE]) %*% w_f
+      ))
+      cv_df$.pred_stack[in_f] <- p_stack_f
+
+      p_out <- if (identical(ensemble_method, "convex_stack")) {
+        clamp_vals(as.numeric(
+          as.matrix(cv_df[ok_out, p_cols, drop = FALSE]) %*% w_f
+        ))
+      } else {
+        cv_df$.pred_equal[ok_out]
+      }
+      p_in <- if (identical(ensemble_method, "convex_stack")) {
+        p_stack_f
+      } else {
+        cv_df$.pred_equal[in_f]
+      }
+      cv_df$.pred[in_f] <- p_in
+
+      resid_abs <- abs(cv_df[[target_col]][ok_out] - p_out)
+      has_rf_q <- all(
+        !is.na(cv_df$.rf_q05[ok_out]) & !is.na(cv_df$.rf_q95[ok_out])
+      )
+      if (has_rf_q) {
+        hw_out <- pmax(
+          (cv_df$.rf_q95[ok_out] - cv_df$.rf_q05[ok_out]) / 2,
+          0.25
+        )
+        sc_90 <- as.numeric(stats::quantile(
+          resid_abs / hw_out,
+          probs = 0.90,
+          na.rm = TRUE
+        ))
+        hw_f <- pmax((cv_df$.rf_q95[in_f] - cv_df$.rf_q05[in_f]) / 2, 0.25) *
+          sc_90
+      } else {
+        hw_f <- rep(
+          as.numeric(stats::quantile(resid_abs, probs = 0.90, na.rm = TRUE)),
+          sum(in_f)
+        )
+      }
+      cv_df$.pred_lower[in_f] <- clamp_vals(p_in - hw_f)
+      cv_df$.pred_upper[in_f] <- clamp_vals(p_in + hw_f)
+    }
   }
   cv_df$.pred_width <- cv_df$.pred_upper - cv_df$.pred_lower
 
   eval_df <- cv_df[!is.na(cv_df[[target_col]]), , drop = FALSE]
+  cal_df <- cv_df[is_cal_row, , drop = FALSE]
   cv_metrics <- evaluate_predictions(
     eval_df,
     truth_col = target_col,
@@ -1740,28 +1956,59 @@ fit_structural_ensemble <- function(
     convex_stack = ".pred_stack"
   )
   engine_comparison <- purrr::imap(methods, function(col_nm, m_nm) {
-    tmp <- eval_df
+    tmp <- cal_df
     tmp$.tmp <- clamp_vals(tmp[[col_nm]])
     evaluate_predictions(tmp, target_col, ".tmp") |>
       dplyr::mutate(model = m_nm, .before = 1L)
   }) |>
     dplyr::bind_rows()
 
-  weights <- if (identical(ensemble_method, "convex_stack")) {
-    w <- fit_convex_ensemble_weights(
-      eval_df[, p_cols, drop = FALSE],
-      eval_df[[target_col]],
-      task = "regression"
-    )
-    stats::setNames(as.numeric(w), engines)
+  stage1_weights <- NULL
+  if (isTRUE(hurdle)) {
+    stage1_weights <- if (identical(ensemble_method, "convex_stack")) {
+      w1 <- fit_convex_ensemble_weights(
+        cal_df[, s1_cols, drop = FALSE],
+        as.integer(as.numeric(cal_df[[target_col]]) > 0),
+        task = "binary"
+      )
+      stats::setNames(as.numeric(w1), engines)
+    } else {
+      stats::setNames(rep(1 / length(engines), length(engines)), engines)
+    }
+    pos_cal <- cal_df[as.numeric(cal_df[[target_col]]) > 0, , drop = FALSE]
+    weights <- if (identical(ensemble_method, "convex_stack")) {
+      # Recompute un-multiplied conditional predictions on positive rows
+      pos_mat <- sapply(engines, function(eng) {
+        s1_v <- pmax(pos_cal[[paste0("s1_", eng)]], 1e-6)
+        pos_cal[[paste0("pred_", eng)]] / s1_v
+      })
+      w2 <- fit_convex_ensemble_weights(
+        as.data.frame(pos_mat),
+        as.numeric(pos_cal[[target_col]]),
+        task = "regression"
+      )
+      stats::setNames(as.numeric(w2), engines)
+    } else {
+      stats::setNames(rep(1 / length(engines), length(engines)), engines)
+    }
   } else {
-    stats::setNames(rep(1 / length(engines), length(engines)), engines)
+    weights <- if (identical(ensemble_method, "convex_stack")) {
+      w <- fit_convex_ensemble_weights(
+        cal_df[, p_cols, drop = FALSE],
+        cal_df[[target_col]],
+        task = "regression"
+      )
+      stats::setNames(as.numeric(w), engines)
+    } else {
+      stats::setNames(rep(1 / length(engines), length(engines)), engines)
+    }
   }
 
-  resid_all <- abs(eval_df[[target_col]] - eval_df$.pred)
-  has_rf_all <- all(!is.na(eval_df$.rf_q05) & !is.na(eval_df$.rf_q95))
-  interval_cal <- if (has_rf_all && nrow(eval_df) > 0L) {
-    hw_all <- pmax((eval_df$.rf_q95 - eval_df$.rf_q05) / 2, 0.25)
+  resid_all <- abs(cal_df[[target_col]] - cal_df$.pred)
+  has_rf_all <- all(!is.na(cal_df$.rf_q05) & !is.na(cal_df$.rf_q95))
+  interval_cal <- if (has_rf_all && nrow(cal_df) > 0L) {
+    hw_scale <- if (isTRUE(hurdle)) cal_df$.pred_prob else 1.0
+    hw_all <- pmax(hw_scale * (cal_df$.rf_q95 - cal_df$.rf_q05) / 2, 0.25)
     list(
       mode = "rf_scaled",
       value = as.numeric(stats::quantile(
@@ -1779,16 +2026,64 @@ fit_structural_ensemble <- function(
 
   train_df <- sf::st_drop_geometry(splits_obj$train)
   tr_full <- train_df[!is.na(train_df[[target_col]]), , drop = FALSE]
-  rec_full <- recipes::recipe(
-    ~.,
-    data = tr_full[, avail_preds, drop = FALSE]
-  ) |>
-    recipes::step_impute_median(recipes::all_numeric_predictors()) |>
-    recipes::step_zv(recipes::all_predictors()) |>
-    recipes::prep(training = tr_full[, avail_preds, drop = FALSE])
-  x_full <- recipes::bake(rec_full, new_data = NULL)
-  y_full <- as.numeric(tr_full[[target_col]])
-  w_full <- make_weights(tr_full)
+  if (use_exact_only) {
+    tr_full <- tr_full[tr_full$coord_precision == "exact", , drop = FALSE]
+  }
+
+  final_stage1_recipe <- NULL
+  final_stage1_fits <- NULL
+  if (isTRUE(hurdle)) {
+    final_stage1_recipe <- recipes::recipe(
+      ~.,
+      data = tr_full[, avail_preds, drop = FALSE]
+    ) |>
+      recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+      recipes::step_zv(recipes::all_predictors()) |>
+      recipes::prep(training = tr_full[, avail_preds, drop = FALSE])
+    x_s1_full <- recipes::bake(final_stage1_recipe, new_data = NULL)
+    y_s1_full <- as.integer(as.numeric(tr_full[[target_col]]) > 0)
+    w_s1_full <- make_weights(tr_full)
+    final_stage1_fits <- purrr::map(engines, function(eng) {
+      fit_base_engine(
+        x_df = x_s1_full,
+        y = y_s1_full,
+        task = "binary",
+        engine = eng,
+        num_trees = num_trees,
+        seed = seed,
+        num_threads = num_threads,
+        case_weights = w_s1_full
+      )
+    })
+    names(final_stage1_fits) <- engines
+
+    tr_s2_full <- tr_full[
+      as.numeric(tr_full[[target_col]]) > 0,
+      ,
+      drop = FALSE
+    ]
+    rec_full <- recipes::recipe(
+      ~.,
+      data = tr_s2_full[, avail_preds, drop = FALSE]
+    ) |>
+      recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+      recipes::step_zv(recipes::all_predictors()) |>
+      recipes::prep(training = tr_s2_full[, avail_preds, drop = FALSE])
+    x_full <- recipes::bake(rec_full, new_data = NULL)
+    y_full <- as.numeric(tr_s2_full[[target_col]])
+    w_full <- make_weights(tr_s2_full)
+  } else {
+    rec_full <- recipes::recipe(
+      ~.,
+      data = tr_full[, avail_preds, drop = FALSE]
+    ) |>
+      recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+      recipes::step_zv(recipes::all_predictors()) |>
+      recipes::prep(training = tr_full[, avail_preds, drop = FALSE])
+    x_full <- recipes::bake(rec_full, new_data = NULL)
+    y_full <- as.numeric(tr_full[[target_col]])
+    w_full <- make_weights(tr_full)
+  }
 
   final_fits <- purrr::map(engines, function(eng) {
     fit_base_engine(
@@ -1797,7 +2092,7 @@ fit_structural_ensemble <- function(
       task = "regression",
       engine = eng,
       num_trees = num_trees,
-      seed = seed,
+      seed = seed + 5L,
       num_threads = num_threads,
       case_weights = w_full
     )
@@ -1821,9 +2116,12 @@ fit_structural_ensemble <- function(
     predictor_cols = avail_preds,
     engines = engines,
     ensemble_method = ensemble_method,
+    exact_only = use_exact_only,
+    hurdle = isTRUE(hurdle),
     lower_bound = lower_bound,
     upper_bound = upper_bound,
     block_size_m = splits_obj$block_size_m,
+    stage1_weights = stage1_weights,
     weights = weights,
     interval_cal = interval_cal,
     cv_metrics = cv_metrics,
@@ -1833,6 +2131,8 @@ fit_structural_ensemble <- function(
     cv_predictions = cv_df,
     temporal_predictions = tibble::tibble(),
     temporal_metrics = NULL,
+    final_stage1_recipe = final_stage1_recipe,
+    final_stage1_fits = final_stage1_fits,
     final_recipe = rec_full,
     final_fits = final_fits,
     variable_importance = vi
@@ -1871,21 +2171,9 @@ predict_structural_ensemble_df <- function(
   compute_intervals = TRUE,
   num_threads = NULL
 ) {
-  x_new <- fast_bake_recipe(
-    struct_model$final_recipe,
-    new_df[, struct_model$predictor_cols, drop = FALSE]
-  )
-  fits <- if (!is.null(hydrated)) hydrated else struct_model$final_fits
-  w <- struct_model$weights
-
-  p_ens <- numeric(nrow(x_new))
-  for (eng in names(w)) {
-    if (w[[eng]] > 0) {
-      p_ens <- p_ens +
-        w[[eng]] *
-          predict_base_engine(fits[[eng]], x_new, num_threads = num_threads)
-    }
-  }
+  preds_in <- new_df[, struct_model$predictor_cols, drop = FALSE]
+  is_hurdle <- isTRUE(struct_model$hurdle) &&
+    !is.null(struct_model$final_stage1_fits)
 
   clamp_vals <- function(x) {
     if (!is.null(struct_model$lower_bound)) {
@@ -1897,7 +2185,50 @@ predict_structural_ensemble_df <- function(
     x
   }
 
+  p1_ens <- NULL
+  if (is_hurdle) {
+    x_s1 <- fast_bake_recipe(struct_model$final_stage1_recipe, preds_in)
+    s1_fits <- if (!is.null(hydrated$stage1)) {
+      hydrated$stage1
+    } else {
+      struct_model$final_stage1_fits
+    }
+    w1 <- struct_model$stage1_weights
+    p1_ens <- numeric(nrow(x_s1))
+    for (eng in names(w1)) {
+      if (w1[[eng]] > 0) {
+        p1_ens <- p1_ens +
+          w1[[eng]] *
+            predict_base_engine(s1_fits[[eng]], x_s1, num_threads = num_threads)
+      }
+    }
+    p1_ens <- pmin(pmax(p1_ens, 0), 1)
+  }
+
+  x_new <- fast_bake_recipe(struct_model$final_recipe, preds_in)
+  fits <- if (is_hurdle && !is.null(hydrated$stage2)) {
+    hydrated$stage2
+  } else if (!is_hurdle && !is.null(hydrated)) {
+    hydrated
+  } else {
+    struct_model$final_fits
+  }
+  w <- struct_model$weights
+
+  p_ens <- numeric(nrow(x_new))
+  for (eng in names(w)) {
+    if (w[[eng]] > 0) {
+      p_ens <- p_ens +
+        w[[eng]] *
+          predict_base_engine(fits[[eng]], x_new, num_threads = num_threads)
+    }
+  }
+
   p_ens <- clamp_vals(p_ens)
+  if (is_hurdle) {
+    p_ens <- clamp_vals(p1_ens * p_ens)
+  }
+
   if (isTRUE(compute_intervals)) {
     cal <- struct_model$interval_cal
     hw <- if (identical(cal$mode, "rf_scaled") && "ranger" %in% names(fits)) {
@@ -1907,11 +2238,17 @@ predict_structural_ensemble_df <- function(
         quantiles = c(0.05, 0.95),
         num_threads = num_threads
       )
-      pmax((as.numeric(qm[, 2]) - as.numeric(qm[, 1])) / 2, 0.25) * cal$value
+      hw_sc <- if (is_hurdle) p1_ens else 1.0
+      pmax(hw_sc * (as.numeric(qm[, 2]) - as.numeric(qm[, 1])) / 2, 0.25) *
+        cal$value
     } else {
       rep(cal$value, nrow(x_new))
     }
-    p_lo <- clamp_vals(p_ens - hw)
+    p_lo <- if (is_hurdle) {
+      ifelse(p1_ens < 0.05, 0, clamp_vals(p_ens - hw))
+    } else {
+      clamp_vals(p_ens - hw)
+    }
     p_hi <- clamp_vals(p_ens + hw)
     p_w <- p_hi - p_lo
   } else {
@@ -1953,6 +2290,8 @@ fit_forest_mask_ensemble <- function(
   predictor_cols,
   engines = c("ranger", "lightgbm", "xgboost"),
   exact_weight = 3.0,
+  exact_only = FALSE,
+  cover_threshold = 0,
   num_trees = 300L,
   seed = 2026L,
   num_threads = 4L
@@ -1964,8 +2303,37 @@ fit_forest_mask_ensemble <- function(
   ))
   avail_preds <- intersect(predictor_cols, names(splits_obj$train))
 
+  has_exact <- "coord_precision" %in%
+    names(splits_obj$train) &&
+    any(splits_obj$train$coord_precision == "exact", na.rm = TRUE)
+  use_exact_only <- isTRUE(exact_only) && has_exact
+  use_cover_thresh <- isTRUE(as.numeric(cover_threshold) > 0) &&
+    "cover_tree_pct" %in% names(splits_obj$train)
+
+  extract_target <- function(df) {
+    if (use_cover_thresh) {
+      ok <- !is.na(df$cover_tree_pct)
+      list(
+        df = df[ok, , drop = FALSE],
+        y = as.integer(
+          as.numeric(df$cover_tree_pct[ok]) >= as.numeric(cover_threshold)
+        )
+      )
+    } else {
+      ok <- !is.na(df$dominant_tree_group)
+      list(
+        df = df[ok, , drop = FALSE],
+        y = as.integer(df$dominant_tree_group[ok] != "non_forest")
+      )
+    }
+  }
+
   make_weights <- function(df) {
-    if (isTRUE(exact_weight != 1.0) && "coord_precision" %in% names(df)) {
+    if (
+      !use_exact_only &&
+        isTRUE(exact_weight != 1.0) &&
+        "coord_precision" %in% names(df)
+    ) {
       ifelse(df$coord_precision == "exact", as.numeric(exact_weight), 1.0)
     } else {
       NULL
@@ -1978,12 +2346,17 @@ fit_forest_mask_ensemble <- function(
   )
 
   fold_dfs <- purrr::imap(splits_obj$resamples$splits, function(sp, i) {
-    tr <- rsample::analysis(sp)
-    te <- rsample::assessment(sp)
-    tr <- tr[!is.na(tr$dominant_tree_group), , drop = FALSE]
-    te <- te[!is.na(te$dominant_tree_group), , drop = FALSE]
-    y_tr <- as.integer(tr$dominant_tree_group != "non_forest")
-    y_te <- as.integer(te$dominant_tree_group != "non_forest")
+    tr_raw <- extract_target(rsample::analysis(sp))
+    te_raw <- extract_target(rsample::assessment(sp))
+    tr <- tr_raw$df
+    y_tr <- tr_raw$y
+    if (use_exact_only) {
+      keep_ex <- tr$coord_precision == "exact"
+      tr <- tr[keep_ex, , drop = FALSE]
+      y_tr <- y_tr[keep_ex]
+    }
+    te <- te_raw$df
+    y_te <- te_raw$y
     w_tr <- make_weights(tr)
 
     rec <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
@@ -2018,12 +2391,18 @@ fit_forest_mask_ensemble <- function(
   cv_df <- dplyr::bind_rows(fold_dfs)
   p_cols <- paste0("pred_", engines)
   cv_df$.pred_prob <- NA_real_
+  is_cal_row <- if (use_exact_only) {
+    cv_df$coord_precision == "exact"
+  } else {
+    rep(TRUE, nrow(cv_df))
+  }
 
   for (f in unique(cv_df$fold)) {
     in_f <- cv_df$fold == f
+    ok_out <- !in_f & is_cal_row
     w_f <- fit_convex_ensemble_weights(
-      cv_df[!in_f, p_cols, drop = FALSE],
-      cv_df$is_forest[!in_f],
+      cv_df[ok_out, p_cols, drop = FALSE],
+      cv_df$is_forest[ok_out],
       task = "binary"
     )
     cv_df$.pred_prob[in_f] <- pmin(
@@ -2034,8 +2413,8 @@ fit_forest_mask_ensemble <- function(
 
   weights <- stats::setNames(
     as.numeric(fit_convex_ensemble_weights(
-      cv_df[, p_cols, drop = FALSE],
-      cv_df$is_forest,
+      cv_df[is_cal_row, p_cols, drop = FALSE],
+      cv_df$is_forest[is_cal_row],
       task = "binary"
     )),
     engines
@@ -2075,8 +2454,14 @@ fit_forest_mask_ensemble <- function(
   }
 
   train_df <- sf::st_drop_geometry(splits_obj$train)
-  tr_full <- train_df[!is.na(train_df$dominant_tree_group), , drop = FALSE]
-  y_full <- as.integer(tr_full$dominant_tree_group != "non_forest")
+  tr_full_raw <- extract_target(train_df)
+  tr_full <- tr_full_raw$df
+  y_full <- tr_full_raw$y
+  if (use_exact_only) {
+    keep_ex <- tr_full$coord_precision == "exact"
+    tr_full <- tr_full[keep_ex, , drop = FALSE]
+    y_full <- y_full[keep_ex]
+  }
   w_full <- make_weights(tr_full)
 
   rec_full <- recipes::recipe(
@@ -2106,6 +2491,8 @@ fit_forest_mask_ensemble <- function(
     predictor_cols = avail_preds,
     engines = engines,
     exact_weight = exact_weight,
+    exact_only = use_exact_only,
+    cover_threshold = if (use_cover_thresh) as.numeric(cover_threshold) else 0,
     weights = weights,
     prob_threshold = prob_threshold,
     cv_metrics = cv_metrics,
@@ -2117,9 +2504,10 @@ fit_forest_mask_ensemble <- function(
   )
 
   test_df <- sf::st_drop_geometry(splits_obj$temporal_test)
-  t_eval <- test_df[!is.na(test_df$dominant_tree_group), , drop = FALSE]
+  t_raw <- extract_target(test_df)
+  t_eval <- t_raw$df
   if (nrow(t_eval) > 0L) {
-    t_eval$is_forest <- as.integer(t_eval$dominant_tree_group != "non_forest")
+    t_eval$is_forest <- t_raw$y
     t_eval$.pred_prob <- predict_forest_mask_df(out, t_eval)
     out$temporal_metrics <- evaluate_presence_predictions(
       t_eval,

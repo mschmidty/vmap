@@ -547,7 +547,20 @@ predict_tree_species_tile <- function(
     NULL
   }
   hydrated_cov <- if (!is.null(cover_tree_model)) {
-    purrr::map(cover_tree_model$final_fits, hydrate_base_engine)
+    if (
+      isTRUE(cover_tree_model$hurdle) &&
+        !is.null(cover_tree_model$final_stage1_fits)
+    ) {
+      list(
+        stage1 = purrr::map(
+          cover_tree_model$final_stage1_fits,
+          hydrate_base_engine
+        ),
+        stage2 = purrr::map(cover_tree_model$final_fits, hydrate_base_engine)
+      )
+    } else {
+      purrr::map(cover_tree_model$final_fits, hydrate_base_engine)
+    }
   } else {
     NULL
   }
@@ -883,32 +896,16 @@ predict_tree_species_tile <- function(
         )
       }
 
-      # Apply sharp 30 m forest/non-forest + water/barren gate
+      # Apply sharp 30 m forest/non-forest + water/barren ONE-WAY gate
+      # Never force a pixel that community_meta_model called non_forest back into forest.
       if (!is.null(p_forest)) {
-        is_for <- !is_wb & (p_forest >= fmask_thresh)
-        # Re-assign forest pixels that meta-model called non_forest to top forest species
-        flip_to_for <- is_for & (dom_id == 0L)
-        if (any(flip_to_for)) {
-          scores_f <- sp_p_sub[flip_to_for, , drop = FALSE]
-          if (
-            !is.null(community_meta_model) &&
-              isTRUE(community_meta_model$prior_adjust_alpha > 0) &&
-              all(group_ids %in% names(community_meta_model$class_priors))
-          ) {
-            pr_v <- community_meta_model$class_priors[
-              group_ids
-            ]^community_meta_model$prior_adjust_alpha
-            scores_f <- sweep(scores_f, 2L, pr_v, "/")
-          }
-          ti <- max.col(scores_f, ties.method = "first")
-          dom_id[flip_to_for] <- canon_ids[ti]
-          dom_prob[flip_to_for] <- sp_p_sub[flip_to_for, , drop = FALSE][cbind(
-            seq_len(sum(flip_to_for)),
-            ti
-          )]
-        }
+        is_for <- !is_wb & (dom_id != 0L) & (p_forest >= fmask_thresh)
         dom_id[!is_for] <- 0L
-        dom_prob[!is_for] <- 1 - p_forest[!is_for]
+        dom_prob[!is_for] <- ifelse(
+          is_wb[!is_for],
+          1.0,
+          pmax(1 - p_forest[!is_for], dom_prob[!is_for])
+        )
       } else {
         is_for <- !is_wb & (dom_id != 0L)
         dom_id[!is_for] <- 0L
@@ -918,7 +915,7 @@ predict_tree_species_tile <- function(
       if (write_struct) {
         s_col <- 1L
         if (!is.null(cov_pred)) {
-          cov_v <- ifelse(is_wb, 0.0, cov_pred$.pred)
+          cov_v <- ifelse(!is_for, 0.0, cov_pred$.pred)
           struct_mat[valid_idx, s_col] <- cov_v
           struct_mat[valid_idx, s_col + 1L] <- ifelse(
             is_wb,

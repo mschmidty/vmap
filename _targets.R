@@ -164,10 +164,16 @@ tree_predictor_cols <- c(
   "s1_vh_x_tcw"
 )
 
-# Full 151-predictor set (sharp 30 m + 33 multi-scale 250 m / 500 m focal features)
-# used for stand-scale species presence, basal area, and canopy height;
-# tree_sharp_predictor_cols (118 predictors) keeps 30 m canopy-cover edges sharp.
+# Full 175-predictor set (sharp 30 m + focal + 10-yr trajectory + GEDI) used for
+# stand-scale species presence, basal area, and canopy height;
+# tree_sharp_traj_predictor_cols (129 predictors: 118 sharp 30 m + 11 causal
+# 10-yr disturbance trajectory) keeps canopy-cover and forest-mask edges crisp
+# while catching recent stand-replacing wildfires.
 tree_sharp_predictor_cols <- tree_predictor_cols
+tree_sharp_traj_predictor_cols <- c(
+  tree_sharp_predictor_cols,
+  trajectory_feature_names()
+)
 tree_predictor_cols <- c(
   tree_sharp_predictor_cols,
   focal_feature_names(),
@@ -397,7 +403,7 @@ list(
     fit_structural_ensemble(
       splits_obj = tree_shared_splits,
       target_col = "cover_tree_pct",
-      predictor_cols = tree_sharp_predictor_cols,
+      predictor_cols = tree_sharp_traj_predictor_cols,
       engines = unlist(model_config$tree_species$engines),
       ensemble_method = model_config$tree_species$ensemble_method,
       lower_bound = 0,
@@ -405,6 +411,8 @@ list(
       exact_weight = as.numeric(
         model_config$tree_species$cover_exact_weight %||% 1.0
       ),
+      exact_only = isTRUE(model_config$tree_species$cover_exact_only),
+      hurdle = isTRUE(model_config$tree_species$cover_hurdle),
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,
       num_threads = 8L
@@ -414,10 +422,14 @@ list(
     model_forest_mask,
     fit_forest_mask_ensemble(
       splits_obj = tree_shared_splits,
-      predictor_cols = tree_sharp_predictor_cols,
+      predictor_cols = tree_sharp_traj_predictor_cols,
       engines = unlist(model_config$tree_species$engines),
       exact_weight = as.numeric(
         model_config$tree_species$forest_mask_exact_weight %||% 3.0
+      ),
+      exact_only = isTRUE(model_config$tree_species$forest_mask_exact_only),
+      cover_threshold = as.numeric(
+        model_config$tree_species$forest_mask_cover_threshold %||% 0
       ),
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,

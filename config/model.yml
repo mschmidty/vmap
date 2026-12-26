@@ -53,7 +53,11 @@ tree_species:
   num_trees: 300
   non_forest_prob_thresh: 0.25
   cover_exact_weight: 4.0
+  cover_exact_only: true
+  cover_hurdle: true
   forest_mask_exact_weight: 3.0
+  forest_mask_exact_only: true
+  forest_mask_cover_threshold: 10
   smooth_forest_probs: true
 
 registry:
@@ -61,7 +65,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "+ 30m Forest/Water Gate, Exact-Wt Cover & 3x3 Stand Smooth"
+  run_label: "+ Exact-Only >=10% One-Way Forest Mask & Hurdle Cover (129 Sharp+Traj)"
   max_versions: 10
 
 terra:

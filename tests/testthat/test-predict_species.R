@@ -68,7 +68,7 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     source = "fia",
     source_plot_id = sprintf("cn:%03d", seq_len(n)),
     obs_year = 2023L,
-    coord_precision = "fuzzed",
+    coord_precision = ifelse(seq_len(n) %% 2L == 0L, "exact", "fuzzed"),
     ecoregion_l3 = "Southern Rockies",
     elev_m = elev,
     ls_ndvi = ndvi,
@@ -78,7 +78,11 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     pres_ponderosa_jeffrey_pine = pres_b,
     ba_ponderosa_jeffrey_pine = ba_b,
     total_tree_ba_m2_ha = ba_a + ba_b,
-    cover_tree_pct = pmin(pmax(10 + 80 * ndvi, 0), 100),
+    cover_tree_pct = ifelse(
+      ba_a + ba_b == 0,
+      0.0,
+      pmin(pmax(10 + 80 * ndvi, 0), 100)
+    ),
     canopy_height_m = pmax(2 + 20 * ndvi, 0),
     dominant_tree_group = ifelse(
       ba_a + ba_b == 0,
@@ -153,6 +157,8 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     lower_bound = 0,
     upper_bound = 100,
     exact_weight = 3.0,
+    exact_only = TRUE,
+    hurdle = TRUE,
     num_trees = 40L,
     seed = 7L,
     num_threads = 2L
@@ -162,6 +168,8 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     predictor_cols = c("elev_m", "ls_ndvi"),
     engines = c("ranger", "lightgbm", "xgboost"),
     exact_weight = 3.0,
+    exact_only = TRUE,
+    cover_threshold = 10,
     num_trees = 40L,
     seed = 7L,
     num_threads = 2L
@@ -231,6 +239,16 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
       terra::values(r_struct[["cover_tree_pct"]]) <= 100
   ))
   expect_true(all(terra::values(r_struct[["canopy_height_m"]]) >= 0))
+  # Non-forest pixels must have zeroed tree cover & height
+  nf_px <- which(as.numeric(terra::values(r_comm[["dominant_group_id"]])) == 0)
+  if (length(nf_px) > 0L) {
+    expect_true(all(
+      as.numeric(terra::values(r_struct[["cover_tree_pct"]]))[nf_px] == 0
+    ))
+    expect_true(all(
+      as.numeric(terra::values(r_struct[["canopy_height_m"]]))[nf_px] == 0
+    ))
+  }
 
   expect_equal(names(r_prob), c("engelmann_spruce", "ponderosa_jeffrey_pine"))
   expect_true(all(terra::values(r_prob) >= 0 & terra::values(r_prob) <= 1))
