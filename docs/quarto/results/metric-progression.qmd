@@ -38,6 +38,7 @@ runs <- utils::read.csv(
       iter == 13 ~ "13. + Exact-Only Hurdle & >=10% Mask",
       iter == 14 ~ "14. + 50km Buffer AIM (+5,005 plots)",
       iter == 15 ~ "15. + BLM LMF & Riparian AIM (+1,649)",
+      iter == 16 ~ "16. Drop Riparian BA + 2x Exact-Wt",
       TRUE ~ paste0(iter, ". ", run_label)
     ),
     is_buffered = iter >= 14
@@ -102,7 +103,7 @@ Every `vmap` modeling experiment is logged automatically in `experiments/runs.cs
 
 This page plots how every accuracy, calibration, and uncertainty metric evolved across **all `r nrow(runs)` pilot iterations**, paired with a plain-English guide to what each metric measures, how to interpret it, and which modeling changes moved the needle most.
 
-> **Note on Iterations 14–15 (`+50 km Buffer` + `BLM LMF & Riparian AIM`):** Iterations 1–13 evaluate strictly on plots inside the Southern Rockies polygon (`N = 1,671` → `5,302`). Iterations 14–15 add exact-coordinate BLM TerrADat, LMF, and Riparian/Wetland AIM plots inside the Southern Rockies and a `+50 km` buffer ring (`N = 9,319` → `10,448` pre-2024 train plots). A dashed vertical divider marks that evaluation-set expansion on each chart, and red diamond markers show the **strictly inside Southern Rockies** core score on the latest iteration so apples-to-apples gains stay transparent.
+> **Note on Iterations 14–16 (`+50 km Buffer` + `BLM LMF & Riparian AIM` + `2× Exact-Wt`):** Iterations 1–13 evaluate strictly on plots inside the Southern Rockies polygon (`N = 1,671` → `5,302`). Iterations 14–16 add exact-coordinate BLM TerrADat, LMF, and Riparian/Wetland AIM plots inside the Southern Rockies and a `+50 km` buffer ring (`N = 9,319` → `10,448` pre-2024 train plots). A dashed vertical divider marks that evaluation-set expansion on each chart, and red diamond markers show the **strictly inside Southern Rockies** core score on the latest iteration so apples-to-apples gains stay transparent.
 
 ### Iteration Index
 
@@ -294,7 +295,7 @@ ggplot(comm_long, aes(x = iter, y = 100 * value, color = metric_label)) +
 
 ## 3. Basal Area Metrics (Conditional & Total Live Tree BA)
 
-Basal area (`m²/ha`, live stems) is measured on public FIA plots inside the Southern Rockies (plus 109 pre-2024 BLM Riparian/Wetland AIM exact plots added in Iter 15).
+Basal area (`m²/ha`, live stems) is measured strictly on public FIA and NEON forest plots inside the Southern Rockies (after confirming in Iter 15 that Riparian AIM's narrow-belt BA spikes were protocol-incompatible, Iter 16 excluded riparian BA and restored best reconciled Total BA RMSE **`11.74 m²/ha`**).
 
 ```{r ba-progression, fig.width=9.2, fig.height=4.4}
 ba_rmse <- runs |>

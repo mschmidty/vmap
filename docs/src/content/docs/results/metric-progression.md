@@ -15,14 +15,14 @@ cross-validation** (plus a `2024+` temporal holdout) so no remeasurement
 or nearby plot ever leaks between training and validation.
 
 This page plots how every accuracy, calibration, and uncertainty metric
-evolved across **all 15 pilot iterations**, paired with a plain-English
+evolved across **all 16 pilot iterations**, paired with a plain-English
 guide to what each metric measures, how to interpret it, and which
 modeling changes moved the needle most.
 
-> **Note on Iterations 14–15 (`+50 km Buffer` +
-> `BLM LMF & Riparian AIM`):** Iterations 1–13 evaluate strictly on
-> plots inside the Southern Rockies polygon (`N = 1,671` → `5,302`).
-> Iterations 14–15 add exact-coordinate BLM TerrADat, LMF, and
+> **Note on Iterations 14–16 (`+50 km Buffer` +
+> `BLM LMF & Riparian AIM` + `2× Exact-Wt`):** Iterations 1–13 evaluate
+> strictly on plots inside the Southern Rockies polygon (`N = 1,671` →
+> `5,302`). Iterations 14–16 add exact-coordinate BLM TerrADat, LMF, and
 > Riparian/Wetland AIM plots inside the Southern Rockies and a `+50 km`
 > buffer ring (`N = 9,319` → `10,448` pre-2024 train plots). A dashed
 > vertical divider marks that evaluation-set expansion on each chart,
@@ -49,6 +49,7 @@ modeling changes moved the needle most.
 | 13 | \+ Exact-Only \>=10% One-Way Forest Mask & Hurdle Cover (129 Sharp+Traj) | 5,302 | 175 | `a1e2f` |
 | 14 | \+ 50km Buffer AIM Plots (5,005 Exact Plots) | 9,319 | 175 | `10f33` |
 | 15 | \+ BLM LMF & Riparian AIM Exact Plots | 10,448 | 175 | `9e61e` |
+| 16 | Drop Riparian BA Outliers + Exact-Weighted Species & Meta (2x) | 10,448 | 175 | `5c2f7` |
 
 ------------------------------------------------------------------------
 
@@ -151,9 +152,11 @@ winning class at each plot against field inventory dominance.
 
 ## 3. Basal Area Metrics (Conditional & Total Live Tree BA)
 
-Basal area (`m²/ha`, live stems) is measured on public FIA plots inside
-the Southern Rockies (plus 109 pre-2024 BLM Riparian/Wetland AIM exact
-plots added in Iter 15).
+Basal area (`m²/ha`, live stems) is measured strictly on public FIA and
+NEON forest plots inside the Southern Rockies (after confirming in Iter
+15 that Riparian AIM’s narrow-belt BA spikes were protocol-incompatible,
+Iter 16 excluded riparian BA and restored best reconciled Total BA RMSE
+**`11.74 m²/ha`**).
 
 ![](metric-progression_files/figure-commonmark/ba-progression-1.png)
 
