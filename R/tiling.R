@@ -306,9 +306,10 @@ build_tile_mosaics <- function(
     if (length(tile_files) == 0L) {
       next
     }
+    tile_files <- normalizePath(tile_files, mustWork = TRUE)
     band_names <- names(terra::rast(tile_files[[1]]))
     vrt_name <- sprintf("%s_%d%s.vrt", stem, as.integer(year), tag_suffix)
-    vrt_path <- file.path(out_dir, vrt_name)
+    vrt_path <- file.path(out_dir_norm, vrt_name)
     if (file.exists(vrt_path)) {
       unlink(vrt_path)
     }
