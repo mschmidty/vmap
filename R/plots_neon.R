@@ -33,7 +33,11 @@ summarize_neon_woody <- function(apparent_ind, per_plot, mapping = NULL) {
       obs_date = max(.data$obs_date, na.rm = TRUE),
       .lat = mean(as.numeric(.data$decimalLatitude), na.rm = TRUE),
       .lon = mean(as.numeric(.data$decimalLongitude), na.rm = TRUE),
-      sampled_area_ha = max(.data$sampled_area_ha, na.rm = TRUE),
+      sampled_area_ha = if (any(!is.na(.data$sampled_area_ha))) {
+        max(.data$sampled_area_ha, na.rm = TRUE)
+      } else {
+        NA_real_
+      },
       .groups = "drop"
     ) |>
     dplyr::mutate(
@@ -71,7 +75,11 @@ summarize_neon_woody <- function(apparent_ind, per_plot, mapping = NULL) {
   }
 
   hgt_summary <- live |>
-    dplyr::filter(!is.na(.data$height_m)) |>
+    dplyr::filter(
+      !is.na(.data$height_m),
+      !is.na(.data$dbh_cm),
+      .data$dbh_cm > 0
+    ) |>
     dplyr::group_by(dplyr::across(dplyr::all_of(c("plotID", "obs_year")))) |>
     dplyr::summarise(
       canopy_height_m = unname(stats::quantile(
@@ -208,7 +216,11 @@ fetch_neon_plots <- function(
       httr2::req_retry(max_tries = 3) |>
       httr2::req_perform() |>
       httr2::resp_body_string()
-    utils::read.csv(text = txt, stringsAsFactors = FALSE)
+    utils::read.csv(
+      text = txt,
+      stringsAsFactors = FALSE,
+      colClasses = "character"
+    )
   }
 
   per_plot_list <- list()

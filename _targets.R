@@ -431,6 +431,7 @@ list(
       cover_threshold = as.numeric(
         model_config$tree_species$forest_mask_cover_threshold %||% 0
       ),
+      prob_threshold = model_config$tree_species$forest_mask_prob_threshold,
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,
       num_threads = 8L
@@ -498,6 +499,8 @@ list(
       exact_weight = as.numeric(
         model_config$tree_species$community_exact_weight %||% 1.0
       ),
+      forest_only = isTRUE(model_config$tree_species$community_forest_only),
+      forest_mask_model = model_forest_mask,
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,
       num_threads = 8L
@@ -521,7 +524,8 @@ list(
         tree_community_meta_model
       } else {
         NULL
-      }
+      },
+      forest_mask_model = model_forest_mask
     )
   ),
 

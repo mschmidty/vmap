@@ -448,7 +448,8 @@ assemble_training_table <- function(
         !is.na(cov_tree) &
         cov_tree <= 0 ~ 0.0,
       out$source %in% c("blm_aim", "blm_riparian") ~ NA_real_,
-      out$source == "fia" &
+      out$source %in%
+        c("fia", "neon") &
         is.na(out$canopy_height_m) &
         !is.na(tot_ba) &
         tot_ba <= 0 ~ 0.0,

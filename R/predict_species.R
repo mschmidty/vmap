@@ -898,14 +898,21 @@ predict_tree_species_tile <- function(
       }
 
       # Apply sharp 30 m forest/non-forest + water/barren ONE-WAY gate
-      # Never force a pixel that community_meta_model called non_forest back into forest.
+      # When community_meta_model is forest_only, forest_mask_model + water/barren
+      # solely own the forest/non-forest boundary while meta owns P(species | forest).
+      is_decoupled <- !is.null(community_meta_model) &&
+        isTRUE(community_meta_model$forest_only)
       if (!is.null(p_forest)) {
         is_for <- !is_wb & (dom_id != 0L) & (p_forest >= fmask_thresh)
         dom_id[!is_for] <- 0L
         dom_prob[!is_for] <- ifelse(
           is_wb[!is_for],
           1.0,
-          pmax(1 - p_forest[!is_for], dom_prob[!is_for])
+          if (is_decoupled) {
+            1 - p_forest[!is_for]
+          } else {
+            pmax(1 - p_forest[!is_for], dom_prob[!is_for])
+          }
         )
       } else {
         is_for <- !is_wb & (dom_id != 0L)

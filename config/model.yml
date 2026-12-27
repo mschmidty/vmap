@@ -49,6 +49,7 @@ tree_species:
   ba_transform: "sqrt"
   reconcile_total_ba: true
   community_meta_enabled: true
+  community_forest_only: true
   community_prior_adjust_alpha: 0.30
   species_exact_weight: 2.0
   community_exact_weight: 2.0
@@ -60,6 +61,7 @@ tree_species:
   forest_mask_exact_weight: 3.0
   forest_mask_exact_only: true
   forest_mask_cover_threshold: 10
+  forest_mask_prob_threshold: 0.50
   smooth_forest_probs: true
 
 registry:
@@ -67,7 +69,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "Drop Riparian BA Outliers + Exact-Weighted Species & Meta (2x)"
+  run_label: "+ NEON Exact Plots, Bayes 0.50 Forest Mask & Decoupled Species Meta"
   max_versions: 10
 
 terra:

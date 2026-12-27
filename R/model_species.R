@@ -2309,6 +2309,7 @@ fit_forest_mask_ensemble <- function(
   exact_weight = 3.0,
   exact_only = FALSE,
   cover_threshold = 0,
+  prob_threshold = NULL,
   num_trees = 300L,
   seed = 2026L,
   num_threads = 4L
@@ -2364,7 +2365,7 @@ fit_forest_mask_ensemble <- function(
 
   fold_dfs <- purrr::imap(splits_obj$resamples$splits, function(sp, i) {
     tr_raw <- extract_target(rsample::analysis(sp))
-    te_raw <- extract_target(rsample::assessment(sp))
+    te_all <- rsample::assessment(sp)
     tr <- tr_raw$df
     y_tr <- tr_raw$y
     if (use_exact_only) {
@@ -2372,8 +2373,21 @@ fit_forest_mask_ensemble <- function(
       tr <- tr[keep_ex, , drop = FALSE]
       y_tr <- y_tr[keep_ex]
     }
-    te <- te_raw$df
-    y_te <- te_raw$y
+    y_te <- if (use_cover_thresh) {
+      ifelse(
+        is.na(te_all$cover_tree_pct),
+        NA_integer_,
+        as.integer(
+          as.numeric(te_all$cover_tree_pct) >= as.numeric(cover_threshold)
+        )
+      )
+    } else {
+      ifelse(
+        is.na(te_all$dominant_tree_group),
+        NA_integer_,
+        as.integer(te_all$dominant_tree_group != "non_forest")
+      )
+    }
     w_tr <- make_weights(tr)
 
     rec <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
@@ -2381,7 +2395,7 @@ fit_forest_mask_ensemble <- function(
       recipes::step_zv(recipes::all_predictors()) |>
       recipes::prep(training = tr[, avail_preds, drop = FALSE])
     xtr <- recipes::bake(rec, new_data = NULL)
-    xte <- recipes::bake(rec, new_data = te[, avail_preds, drop = FALSE])
+    xte <- recipes::bake(rec, new_data = te_all[, avail_preds, drop = FALSE])
 
     preds_i <- list()
     for (eng in engines) {
@@ -2400,7 +2414,7 @@ fit_forest_mask_ensemble <- function(
 
     dplyr::bind_cols(
       tibble::tibble(fold = splits_obj$resamples$id[[i]], is_forest = y_te),
-      te[, id_cols, drop = FALSE],
+      te_all[, id_cols, drop = FALSE],
       tibble::as_tibble(preds_i)
     )
   })
@@ -2408,11 +2422,12 @@ fit_forest_mask_ensemble <- function(
   cv_df <- dplyr::bind_rows(fold_dfs)
   p_cols <- paste0("pred_", engines)
   cv_df$.pred_prob <- NA_real_
-  is_cal_row <- if (use_exact_only) {
-    cv_df$coord_precision == "exact"
-  } else {
-    rep(TRUE, nrow(cv_df))
-  }
+  is_cal_row <- !is.na(cv_df$is_forest) &
+    if (use_exact_only) {
+      cv_df$coord_precision == "exact"
+    } else {
+      rep(TRUE, nrow(cv_df))
+    }
 
   for (f in unique(cv_df$fold)) {
     in_f <- cv_df$fold == f
@@ -2437,19 +2452,30 @@ fit_forest_mask_ensemble <- function(
     engines
   )
 
-  # Choose threshold maximizing exact-coordinate TSS (or overall TSS if no exact plots)
-  th_df <- if (
-    "coord_precision" %in% names(cv_df) && any(cv_df$coord_precision == "exact")
+  # Choose threshold: explicit Bayes/fixed cutoff when supplied, else exact-coordinate TSS
+  if (
+    !is.null(prob_threshold) &&
+      is.finite(as.numeric(prob_threshold)) &&
+      as.numeric(prob_threshold) > 0 &&
+      as.numeric(prob_threshold) < 1
   ) {
-    cv_df[cv_df$coord_precision == "exact", , drop = FALSE]
+    prob_threshold <- as.numeric(prob_threshold)
   } else {
-    cv_df
-  }
-  th_eval <- evaluate_presence_predictions(th_df, "is_forest", ".pred_prob")
-  prob_threshold <- if (is.finite(th_eval$threshold[[1]])) {
-    as.numeric(th_eval$threshold[[1]])
-  } else {
-    0.5
+    th_df <- if (
+      "coord_precision" %in%
+        names(cv_df) &&
+        any(cv_df$coord_precision == "exact")
+    ) {
+      cv_df[cv_df$coord_precision == "exact", , drop = FALSE]
+    } else {
+      cv_df
+    }
+    th_eval <- evaluate_presence_predictions(th_df, "is_forest", ".pred_prob")
+    prob_threshold <- if (is.finite(th_eval$threshold[[1]])) {
+      as.numeric(th_eval$threshold[[1]])
+    } else {
+      0.5
+    }
   }
 
   cv_metrics <- evaluate_presence_predictions(
@@ -2757,6 +2783,13 @@ predict_multiclass_engine <- function(fit_obj, x_df, num_threads = NULL) {
 #'   accuracy and macro-F1). Defaults to `0.30`.
 #' @param exact_weight Numeric sample weight multiplier for
 #'   `coord_precision == "exact"` plots (`1.0` = unweighted). Defaults to `1.0`.
+#' @param forest_only Logical; when `TRUE`, trains strictly on forested plots
+#'   (`dominant_tree_group != "non_forest"`) so the meta-classifier models
+#'   conditional species identity `P(species | forest)` while `forest_mask_model`
+#'   owns the sharp 30 m forest/non-forest boundary. Defaults to `FALSE`.
+#' @param forest_mask_model Optional fitted object from
+#'   [fit_forest_mask_ensemble()], used for decoupled 12-class temporal holdout
+#'   evaluation when `forest_only = TRUE`.
 #' @param num_trees Integer trees / boosting rounds. Defaults to `300L`.
 #' @param seed Integer random seed. Defaults to `2026L`.
 #' @param num_threads Integer CPU threads. Defaults to `4L`.
@@ -2792,6 +2825,8 @@ fit_community_meta_classifier <- function(
   engines = c("ranger", "lightgbm", "xgboost"),
   prior_adjust_alpha = 0.30,
   exact_weight = 1.0,
+  forest_only = FALSE,
+  forest_mask_model = NULL,
   num_trees = 300L,
   seed = 2026L,
   num_threads = 4L
@@ -2875,7 +2910,17 @@ fit_community_meta_classifier <- function(
     names(meta_df)
   )
 
-  dom_df <- meta_df[!is.na(meta_df$dominant_tree_group), , drop = FALSE]
+  use_forest_only <- isTRUE(forest_only)
+  dom_df <- if (use_forest_only) {
+    meta_df[
+      !is.na(meta_df$dominant_tree_group) &
+        meta_df$dominant_tree_group != "non_forest",
+      ,
+      drop = FALSE
+    ]
+  } else {
+    meta_df[!is.na(meta_df$dominant_tree_group), , drop = FALSE]
+  }
   lvls <- sort(unique(dom_df$dominant_tree_group))
   k <- length(lvls)
 
@@ -2899,17 +2944,27 @@ fit_community_meta_classifier <- function(
     stats::setNames(pmax(cnt / sum(cnt), 1e-4), lvls)
   }
 
-  eng_probs <- stats::setNames(
+  # Predict strictly out-of-fold onto ALL meta_df rows when forest_only = TRUE
+  # so downstream decoupled forest-mask gating has OOF species preds everywhere
+  eval_oof_df <- if (use_forest_only) meta_df else dom_df
+  eng_probs_all <- stats::setNames(
     lapply(engines, function(e) {
-      matrix(0.0, nrow = nrow(dom_df), ncol = k, dimnames = list(NULL, lvls))
+      matrix(
+        0.0,
+        nrow = nrow(eval_oof_df),
+        ncol = k,
+        dimnames = list(NULL, lvls)
+      )
     }),
     engines
   )
 
-  for (f in unique(dom_df$fold)) {
-    in_f <- dom_df$fold == f
-    tr <- dom_df[!in_f, , drop = FALSE]
-    te <- dom_df[in_f, , drop = FALSE]
+  all_folds <- unique(dom_df$fold)
+  for (f in all_folds) {
+    in_tr <- dom_df$fold != f
+    in_te <- eval_oof_df$fold == f
+    tr <- dom_df[in_tr, , drop = FALSE]
+    te <- eval_oof_df[in_te, , drop = FALSE]
 
     rec <- recipes::recipe(~., data = tr[, meta_cols, drop = FALSE]) |>
       recipes::step_impute_median(recipes::all_numeric_predictors()) |>
@@ -2918,7 +2973,7 @@ fit_community_meta_classifier <- function(
     xtr <- recipes::bake(rec, new_data = NULL)
     xte <- recipes::bake(rec, new_data = te[, meta_cols, drop = FALSE])
     y_fct <- factor(tr$dominant_tree_group, levels = lvls)
-    w_tr <- if (!is.null(w_dom_all)) w_dom_all[!in_f] else NULL
+    w_tr <- if (!is.null(w_dom_all)) w_dom_all[in_tr] else NULL
 
     for (eng in engines) {
       fit_i <- fit_multiclass_engine(
@@ -2926,22 +2981,39 @@ fit_community_meta_classifier <- function(
         y_fct = y_fct,
         engine = eng,
         num_trees = num_trees,
-        seed = seed + match(f, unique(dom_df$fold)) * 10L,
+        seed = seed + match(f, all_folds) * 10L,
         num_threads = num_threads,
         case_weights = w_tr
       )
-      eng_probs[[eng]][in_f, ] <- predict_multiclass_engine(fit_i, xte)
+      eng_probs_all[[eng]][in_te, ] <- predict_multiclass_engine(fit_i, xte)
     }
   }
 
-  prob_ens <- Reduce(`+`, eng_probs) / length(engines)
+  prob_ens_all <- Reduce(`+`, eng_probs_all) / length(engines)
+  dom_mask_in_eval <- if (use_forest_only) {
+    !is.na(eval_oof_df$dominant_tree_group) &
+      eval_oof_df$dominant_tree_group != "non_forest"
+  } else {
+    rep(TRUE, nrow(eval_oof_df))
+  }
+  eng_probs <- lapply(eng_probs_all, function(m) {
+    m[dom_mask_in_eval, , drop = FALSE]
+  })
+  prob_ens <- prob_ens_all[dom_mask_in_eval, , drop = FALSE]
 
-  apply_prior_rule <- function(pmat, fold_vec, truth_vec, alpha) {
+  apply_prior_rule <- function(
+    pmat,
+    fold_vec,
+    truth_vec,
+    alpha,
+    ref_fold_vec = fold_vec
+  ) {
     pred_cls <- character(nrow(pmat))
     for (f in unique(fold_vec)) {
       in_f <- fold_vec == f
-      w_out <- if (!is.null(w_dom_all)) w_dom_all[!in_f] else NULL
-      pi_f <- as.numeric(calc_weighted_priors(truth_vec[!in_f], w_out))
+      out_ref <- ref_fold_vec != f
+      w_out <- if (!is.null(w_dom_all)) w_dom_all[out_ref] else NULL
+      pi_f <- as.numeric(calc_weighted_priors(truth_vec[out_ref], w_out))
       scores <- if (alpha > 0) {
         sweep(pmat[in_f, , drop = FALSE], 2L, pi_f^alpha, "/")
       } else {
@@ -2980,17 +3052,21 @@ fit_community_meta_classifier <- function(
     )
   }
 
-  pred_ens_cls <- apply_prior_rule(
-    prob_ens,
-    dom_df$fold,
+  pred_ens_all_cls <- apply_prior_rule(
+    prob_ens_all,
+    eval_oof_df$fold,
     dom_df$dominant_tree_group,
-    prior_adjust_alpha
+    prior_adjust_alpha,
+    ref_fold_vec = dom_df$fold
   )
-  dom_df$.pred_dom_meta <- pred_ens_cls
-  dom_df$.pred_dom_prob <- prob_ens[cbind(
-    seq_len(nrow(dom_df)),
-    match(pred_ens_cls, lvls)
+  eval_oof_df$.pred_dom_meta <- pred_ens_all_cls
+  eval_oof_df$.pred_dom_prob <- prob_ens_all[cbind(
+    seq_len(nrow(eval_oof_df)),
+    match(pred_ens_all_cls, lvls)
   )]
+  pred_ens_cls <- pred_ens_all_cls[dom_mask_in_eval]
+  dom_df$.pred_dom_meta <- pred_ens_cls
+  dom_df$.pred_dom_prob <- eval_oof_df$.pred_dom_prob[dom_mask_in_eval]
 
   cv_metrics <- eval_mc(dom_df$dominant_tree_group, pred_ens_cls, prob_ens)
   cv_by_prec <- if ("coord_precision" %in% names(dom_df)) {
@@ -3047,6 +3123,7 @@ fit_community_meta_classifier <- function(
     class_priors = class_priors,
     prior_adjust_alpha = prior_adjust_alpha,
     exact_weight = as.numeric(exact_weight),
+    forest_only = use_forest_only,
     meta_cols = meta_cols,
     anchor_cols = avail_anchors,
     group_ids = group_ids,
@@ -3054,7 +3131,7 @@ fit_community_meta_classifier <- function(
     cv_metrics = cv_metrics,
     cv_metrics_by_precision = cv_by_prec,
     engine_comparison = engine_comparison,
-    cv_predictions = dom_df[,
+    cv_predictions = eval_oof_df[,
       intersect(
         c(
           keys,
@@ -3063,11 +3140,12 @@ fit_community_meta_classifier <- function(
           ".pred_dom_meta",
           ".pred_dom_prob"
         ),
-        names(dom_df)
+        names(eval_oof_df)
       ),
       drop = FALSE
     ],
     temporal_metrics = NULL,
+    temporal_metrics_forest_only = NULL,
     final_recipe = rec_full,
     final_fits = final_fits
   )
@@ -3108,7 +3186,30 @@ fit_community_meta_classifier <- function(
     }
     t_pred <- predict_community_meta_df(out, t_meta)
     in_lvls <- t_sub$dominant_tree_group %in% lvls
-    if (any(in_lvls)) {
+    if (use_forest_only && !is.null(forest_mask_model)) {
+      p_for_t <- predict_forest_mask_df(forest_mask_model, t_sub)
+      fth_t <- as.numeric(forest_mask_model$prob_threshold %||% 0.5)
+      pred_full_t <- ifelse(
+        p_for_t < fth_t,
+        "non_forest",
+        t_pred$pred_dominant_group
+      )
+      in_full <- t_sub$dominant_tree_group %in% c("non_forest", lvls)
+      if (any(in_full)) {
+        out$temporal_metrics <- eval_mc(
+          t_sub$dominant_tree_group[in_full],
+          pred_full_t[in_full],
+          NULL
+        )
+      }
+      if (any(in_lvls)) {
+        out$temporal_metrics_forest_only <- eval_mc(
+          t_sub$dominant_tree_group[in_lvls],
+          t_pred$pred_dominant_group[in_lvls],
+          t_pred$prob_matrix[in_lvls, , drop = FALSE]
+        )
+      }
+    } else if (any(in_lvls)) {
       out$temporal_metrics <- eval_mc(
         t_sub$dominant_tree_group[in_lvls],
         t_pred$pred_dominant_group[in_lvls],
@@ -3200,7 +3301,8 @@ derive_community_predictions <- function(
   group_models,
   non_forest_prob_thresh = 0.25,
   total_ba_model = NULL,
-  community_meta_model = NULL
+  community_meta_model = NULL,
+  forest_mask_model = NULL
 ) {
   if (length(group_models) == 0L) {
     stop(
@@ -3278,7 +3380,32 @@ derive_community_predictions <- function(
         pred_dominant_prob = .data$.pred_dom_prob
       ) |>
       dplyr::select(-".pred_dom_meta", -".pred_dom_prob")
-    "meta_classifier"
+    if (
+      isTRUE(community_meta_model$forest_only) && !is.null(forest_mask_model)
+    ) {
+      fth <- as.numeric(forest_mask_model$prob_threshold %||% 0.5)
+      fmask_sub <- forest_mask_model$cv_predictions |>
+        dplyr::select(dplyr::all_of(c(keys, ".pred_prob"))) |>
+        dplyr::rename(.pred_fmask = ".pred_prob") |>
+        dplyr::distinct(dplyr::across(dplyr::all_of(keys)), .keep_all = TRUE)
+      comm_df <- dplyr::left_join(comm_df, fmask_sub, by = keys) |>
+        dplyr::mutate(
+          pred_dominant_group = dplyr::if_else(
+            !is.na(.data$.pred_fmask) & .data$.pred_fmask < fth,
+            "non_forest",
+            .data$pred_dominant_group
+          ),
+          pred_dominant_prob = dplyr::if_else(
+            !is.na(.data$.pred_fmask) & .data$.pred_fmask < fth,
+            1 - .data$.pred_fmask,
+            .data$pred_dominant_prob
+          )
+        ) |>
+        dplyr::select(-".pred_fmask")
+      "decoupled_forest_mask_meta"
+    } else {
+      "meta_classifier"
+    }
   } else {
     comm_df <- comm_df |>
       dplyr::mutate(

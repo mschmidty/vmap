@@ -236,4 +236,47 @@ test_that("fit_tree_hurdle_group trains 3-engine ensemble and derive_community_p
       comm$plot_community_preds$rel_ba_aspen[forested]
     expect_true(all(abs(shares - 1.0) < 1e-6))
   }
+
+  # Decoupled architecture: Bayes 0.50 forest mask + forest-only conditional species meta
+  m_fmask <- fit_forest_mask_ensemble(
+    sp,
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    exact_only = FALSE,
+    cover_threshold = 0,
+    prob_threshold = 0.50,
+    num_trees = 60L,
+    seed = 2026L,
+    num_threads = 2L
+  )
+  expect_equal(m_fmask$prob_threshold, 0.50)
+
+  m_meta_dec <- fit_community_meta_classifier(
+    splits_obj = sp,
+    group_models = list(m_spruce, m_aspen),
+    total_ba_model = m_tot,
+    cover_tree_model = m_cov,
+    canopy_height_model = m_hgt,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    prior_adjust_alpha = 0.25,
+    exact_weight = 2.0,
+    forest_only = TRUE,
+    forest_mask_model = m_fmask,
+    num_trees = 60L,
+    seed = 2026L,
+    num_threads = 2L
+  )
+  expect_true(isTRUE(m_meta_dec$forest_only))
+  expect_false("non_forest" %in% m_meta_dec$class_levels)
+  expect_false(is.null(m_meta_dec$temporal_metrics))
+
+  comm_dec <- derive_community_predictions(
+    list(m_spruce, m_aspen),
+    non_forest_prob_thresh = 0.25,
+    total_ba_model = m_tot,
+    community_meta_model = m_meta_dec,
+    forest_mask_model = m_fmask
+  )
+  expect_identical(comm_dec$dominant_method, "decoupled_forest_mask_meta")
+  expect_gt(comm_dec$dominant_metrics$accuracy, 0.55)
 })
