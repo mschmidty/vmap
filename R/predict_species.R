@@ -585,7 +585,20 @@ predict_tree_species_tile <- function(
     )
   })
   hydrated_tot_ba <- if (!is.null(total_ba_model)) {
-    purrr::map(total_ba_model$final_fits, hydrate_base_engine)
+    if (
+      isTRUE(total_ba_model$hurdle) &&
+        !is.null(total_ba_model$final_stage1_fits)
+    ) {
+      list(
+        stage1 = purrr::map(
+          total_ba_model$final_stage1_fits,
+          hydrate_base_engine
+        ),
+        stage2 = purrr::map(total_ba_model$final_fits, hydrate_base_engine)
+      )
+    } else {
+      purrr::map(total_ba_model$final_fits, hydrate_base_engine)
+    }
   } else {
     NULL
   }
@@ -608,7 +621,20 @@ predict_tree_species_tile <- function(
     NULL
   }
   hydrated_hgt <- if (!is.null(canopy_height_model)) {
-    purrr::map(canopy_height_model$final_fits, hydrate_base_engine)
+    if (
+      isTRUE(canopy_height_model$hurdle) &&
+        !is.null(canopy_height_model$final_stage1_fits)
+    ) {
+      list(
+        stage1 = purrr::map(
+          canopy_height_model$final_stage1_fits,
+          hydrate_base_engine
+        ),
+        stage2 = purrr::map(canopy_height_model$final_fits, hydrate_base_engine)
+      )
+    } else {
+      purrr::map(canopy_height_model$final_fits, hydrate_base_engine)
+    }
   } else {
     NULL
   }
@@ -962,10 +988,14 @@ predict_tree_species_tile <- function(
         dom_prob[is_wb] <- 1.0
       }
 
+      # Continuous structure & BA rasters are gated ONLY by the physical
+      # water/barren gate (`is_wb`) and their own P(Y > 0) hurdle probabilities,
+      # preserving nonzero cover, height, and BA in sparse 1%-9% woodlands while
+      # reserving the >=10% `forest_mask_model` strictly for categorical `dominant_group_id = 0`.
       if (write_struct) {
         s_col <- 1L
         if (!is.null(cov_pred)) {
-          cov_v <- ifelse(!is_for, 0.0, cov_pred$.pred)
+          cov_v <- ifelse(is_wb, 0.0, cov_pred$.pred)
           struct_mat[valid_idx, s_col] <- cov_v
           struct_mat[valid_idx, s_col + 1L] <- ifelse(
             is_wb,
@@ -975,7 +1005,7 @@ predict_tree_species_tile <- function(
           s_col <- s_col + 2L
         }
         if (!is.null(hgt_pred)) {
-          hgt_v <- ifelse(!is_for, 0.0, hgt_pred$.pred)
+          hgt_v <- ifelse(is_wb, 0.0, hgt_pred$.pred)
           struct_mat[valid_idx, s_col] <- hgt_v
           struct_mat[valid_idx, s_col + 1L] <- ifelse(
             is_wb,
@@ -986,16 +1016,16 @@ predict_tree_species_tile <- function(
       }
 
       if (!is.null(tot_ba_direct)) {
-        tot_ba_final <- ifelse(!is_for, 0, tot_ba_direct)
+        tot_ba_final <- ifelse(is_wb, 0.0, tot_ba_direct)
         scale_vec <- ifelse(
-          !is_for | tot_ba_sum <= 0,
-          0,
+          is_wb | tot_ba_sum <= 0,
+          0.0,
           tot_ba_final / tot_ba_sum
         )
         ba_mat[valid_idx, ] <- b_sub * scale_vec
       } else {
-        tot_ba_final <- ifelse(!is_for, 0, tot_ba_sum)
-        ba_mat[valid_idx, ] <- ifelse(is_for, b_sub, 0)
+        tot_ba_final <- ifelse(is_wb, 0.0, tot_ba_sum)
+        ba_mat[valid_idx, ] <- ifelse(is_wb, 0.0, b_sub)
       }
       mean_w <- if (isTRUE(compute_species_intervals)) {
         rowMeans(w_sub)

@@ -59,6 +59,8 @@ tree_species:
   cover_exact_weight: 4.0
   cover_exact_only: true
   cover_hurdle: true
+  height_hurdle: true
+  total_ba_hurdle: true
   forest_mask_exact_weight: 3.0
   forest_mask_exact_only: true
   forest_mask_cover_threshold: 10
@@ -73,7 +75,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "Step 1: Spruce-Fir & PJ Alliances, JUCO6 Clean-Up & Cottonwood Rescue"
+  run_label: "Step 2: Hurdle Total BA & Height + 1-9% Woodland Decoupling"
   max_versions: 10
 
 terra:

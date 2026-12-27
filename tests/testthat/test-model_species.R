@@ -155,18 +155,25 @@ test_that("fit_tree_hurdle_group trains 3-engine ensemble and derive_community_p
   expect_true(all(new_preds$.pred_prob >= 0 & new_preds$.pred_prob <= 1))
   expect_true(all(new_preds$.pred_ba_expected >= 0))
 
-  # Direct total tree BA ensemble & reconciled community evaluation
+  # Direct total tree BA hurdle ensemble & reconciled community evaluation
   m_tot <- fit_total_tree_ba(
     sp,
     predictor_cols = preds,
     engines = c("ranger", "lightgbm", "xgboost"),
     ba_transform = "sqrt",
+    hurdle = TRUE,
     num_trees = 60L,
     seed = 2026L,
     num_threads = 2L
   )
+  expect_true(isTRUE(m_tot$hurdle))
   expect_gt(m_tot$cv_metrics$rsq, 0.20)
   expect_equal(sum(m_tot$weights), 1.0, tolerance = 1e-8)
+  expect_equal(sum(m_tot$stage1_weights), 1.0, tolerance = 1e-8)
+  expect_true(all(
+    m_tot$cv_predictions$.pred_prob >= 0 & m_tot$cv_predictions$.pred_prob <= 1
+  ))
+  expect_true(all(m_tot$cv_predictions$.pred_total_ba >= 0))
 
   # Structural 3-engine ensemble + community multiclass meta-classifier
   m_cov <- fit_structural_ensemble(

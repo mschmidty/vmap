@@ -83,7 +83,7 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
       0.0,
       pmin(pmax(10 + 80 * ndvi, 0), 100)
     ),
-    canopy_height_m = pmax(2 + 20 * ndvi, 0),
+    canopy_height_m = ifelse(ba_a + ba_b == 0, 0.0, pmax(2 + 20 * ndvi, 0)),
     dominant_tree_group = ifelse(
       ba_a + ba_b == 0,
       "non_forest",
@@ -181,6 +181,7 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     engines = c("ranger", "lightgbm", "xgboost"),
     lower_bound = 0,
     upper_bound = NULL,
+    hurdle = TRUE,
     num_trees = 40L,
     seed = 7L,
     num_threads = 2L
@@ -239,16 +240,14 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
       terra::values(r_struct[["cover_tree_pct"]]) <= 100
   ))
   expect_true(all(terra::values(r_struct[["canopy_height_m"]]) >= 0))
-  # Non-forest pixels must have zeroed tree cover & height
-  nf_px <- which(as.numeric(terra::values(r_comm[["dominant_group_id"]])) == 0)
-  if (length(nf_px) > 0L) {
-    expect_true(all(
-      as.numeric(terra::values(r_struct[["cover_tree_pct"]]))[nf_px] == 0
-    ))
-    expect_true(all(
-      as.numeric(terra::values(r_struct[["canopy_height_m"]]))[nf_px] == 0
-    ))
-  }
+  # Continuous cover & height are gated only by water/barren + hurdle (not hard-zeroed by
+  # categorical dominant_group_id == 0 so sparse 1%-9% woodlands remain continuous)
+  expect_true(all(is.finite(as.numeric(terra::values(r_struct[[
+    "cover_tree_pct"
+  ]])))))
+  expect_true(all(is.finite(as.numeric(terra::values(r_struct[[
+    "canopy_height_m"
+  ]])))))
 
   expect_equal(names(r_prob), c("spruce_fir", "ponderosa_jeffrey_pine"))
   expect_true(all(terra::values(r_prob) >= 0 & terra::values(r_prob) <= 1))

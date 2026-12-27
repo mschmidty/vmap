@@ -478,6 +478,7 @@ list(
       ensemble_method = model_config$tree_species$ensemble_method,
       lower_bound = 0,
       upper_bound = NULL,
+      hurdle = isTRUE(model_config$tree_species$height_hurdle),
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,
       num_threads = 8L
@@ -527,6 +528,7 @@ list(
       engines = unlist(model_config$tree_species$engines),
       ensemble_method = model_config$tree_species$ensemble_method,
       ba_transform = model_config$tree_species$ba_transform,
+      hurdle = isTRUE(model_config$tree_species$total_ba_hurdle),
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,
       num_threads = 8L

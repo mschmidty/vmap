@@ -359,7 +359,8 @@ extract_landsat_points_stac <- function(
 assemble_training_table <- function(
   plots_sf,
   covariate_list,
-  use_fia_plot_topo = TRUE
+  use_fia_plot_topo = TRUE,
+  riparian_gallery_contrast_max = 0.35
 ) {
   keys <- c("source", "source_plot_id", "obs_year")
   out <- plots_sf
@@ -442,7 +443,23 @@ assemble_training_table <- function(
     } else {
       rep(NA_real_, nrow(out))
     }
+    has_naip_contrast <- "naip_crown_contrast" %in% names(out)
+    rip_overhang <- if (
+      has_naip_contrast &&
+        !is.null(riparian_gallery_contrast_max) &&
+        is.finite(as.numeric(riparian_gallery_contrast_max))
+    ) {
+      out$source == "blm_riparian" &
+        !is.na(cov_tree) &
+        cov_tree <= 0 &
+        !is.na(out$naip_crown_contrast) &
+        as.numeric(out$naip_crown_contrast) >
+          as.numeric(riparian_gallery_contrast_max)
+    } else {
+      rep(FALSE, nrow(out))
+    }
     out$tree_height_m <- dplyr::case_when(
+      rip_overhang ~ NA_real_,
       out$source %in%
         c("blm_aim", "blm_riparian") &
         !is.na(cov_tree) &
