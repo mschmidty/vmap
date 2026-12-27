@@ -17,6 +17,7 @@ groups:
     functional_class: conifer
     rollup: false
     species_codes: [PIPO, PIPOS, PIPOP, PIJE, PIEN2, PIAR5]
+    scientific_names: ["Pinus ponderosa", "Pinus jeffreyi", "Pinus engelmannii", "Pinus arizonica"]
     genera: []
     fia_w_spgrpcd: [11]
 
@@ -37,6 +38,7 @@ groups:
     functional_class: conifer
     rollup: false
     species_codes: [PICO, PICOC, PICOL, PICOM]
+    scientific_names: ["Pinus contorta"]
     genera: []
     fia_w_spgrpcd: [21]
 
@@ -47,6 +49,7 @@ groups:
     functional_class: conifer
     rollup: false
     species_codes: [PIEN, PIPU, PIBR]
+    scientific_names: ["Picea engelmannii", "Picea pungens", "Picea breweriana"]
     genera: []
     fia_w_spgrpcd: [18]
 
@@ -57,6 +60,7 @@ groups:
     functional_class: conifer
     rollup: false
     species_codes: [ABLA, ABLAA, ABLAL]
+    scientific_names: ["Abies lasiocarpa"]
     genera: []
     fia_w_spgrpcd: []
 
@@ -67,6 +71,7 @@ groups:
     functional_class: conifer
     rollup: false
     species_codes: [ABCO, ABGR]
+    scientific_names: ["Abies concolor", "Abies grandis"]
     genera: []
     fia_w_spgrpcd: []
 
@@ -87,6 +92,7 @@ groups:
     functional_class: conifer
     rollup: false
     species_codes: [PIFL2, PIAR, PIST3, PIAL, PILO, PIBA, PIMO3]
+    scientific_names: ["Pinus flexilis", "Pinus aristata", "Pinus strobiformis", "Pinus albicaulis", "Pinus longaeva", "Pinus balfouriana", "Pinus monticola"]
     genera: []
     fia_w_spgrpcd: [15]
 
@@ -97,6 +103,7 @@ groups:
     functional_class: conifer
     rollup: false
     species_codes: [PIED, PIMO, PICE, PIDI3, PIQU, PIMO2]
+    scientific_names: ["Pinus edulis", "Pinus monophylla", "Pinus cembroides", "Pinus discolor", "Pinus quadrifolia"]
     genera: []
     fia_w_spgrpcd: []
 
@@ -167,6 +174,7 @@ groups:
     functional_class: hardwood
     rollup: false
     species_codes: [POTR5]
+    scientific_names: ["Populus tremuloides"]
     genera: []
     fia_w_spgrpcd: []
 
@@ -177,6 +185,7 @@ groups:
     functional_class: hardwood
     rollup: false
     species_codes: [POAN3, POBAT, PODE3, POFR2, POBAC, POAC5]
+    scientific_names: ["Populus angustifolia", "Populus balsamifera", "Populus deltoides", "Populus fremontii", "Populus acuminata"]
     genera: []
     fia_w_spgrpcd: [44]
 

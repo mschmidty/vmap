@@ -63,6 +63,8 @@ tree_species:
   forest_mask_cover_threshold: 10
   forest_mask_prob_threshold: 0.50
   dominant_cover_threshold: 10
+  include_lfrdb: false
+  lfrdb_max_nbr_drop10: 0.20
   smooth_forest_probs: true
 
 registry:
@@ -70,7 +72,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "Milestone 2: + PRISM 800m CWD, 3DEP Hydro TWI/HAND & NAIP 1m Texture"
+  run_label: "Restore Milestone 2 Champion (Exclude 2000-2009 LFRDB)"
   max_versions: 10
 
 terra:

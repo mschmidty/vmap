@@ -104,6 +104,14 @@ data_sources:
     api_base: "https://data.neonscience.org/api/v0"
     woody_product: "DP1.10098.001"
     cover_product: "DP1.10058.001"
+  lfrdb:
+    sw_url: "https://www.landfire.gov/data-downloads/zip/LFRDBs_and_Photos/SW/SW_Public_LFRDB_LF2025.zip"
+    groups_config: "config/tree_species_groups.yml"
+    min_year: 2000
+    max_year: 2025
+    min_tree_cover: 10
+    extract_year_floor: 2022
+    raw_dir: "data/raw/lfrdb"
   fia:
     datamart_base: "https://apps.fs.usda.gov/fia/datamart/Databases"
     raw_dir: "data/raw/fia"

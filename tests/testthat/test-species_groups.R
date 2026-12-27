@@ -247,3 +247,103 @@ test_that("extract_fia_sqlite extracts owngrpcd, published topography, and W_SPG
   expect_equal(res$plots$plot_eastness, 0.0, tolerance = 1e-6)
   expect_equal(res$species$fia_w_spgrpcd, 18L)
 })
+
+test_that("assign_tree_species_groups matches binomial scientific names and fetch_lfrdb_plots filters cleanly", {
+  defs <- load_tree_species_groups(
+    testthat::test_path("..", "..", "config", "tree_species_groups.yml")
+  )
+
+  # Tier 1.5 binomial matching (e.g. LFRDB codes that differ from USDA PLANTS)
+  sp_sci <- tibble::tibble(
+    species_code = c("0122", "0093"),
+    scientific_name = c("PINUS PONDEROSA VAR. SCOPULORUM", "Picea engelmannii"),
+    presence = 1L,
+    cover_pct = c(40, 25),
+    basal_area_m2_ha = NA_real_
+  )
+  mapped <- assign_tree_species_groups(sp_sci, defs)
+  expect_equal(mapped$group_id, c("ponderosa_jeffrey_pine", "engelmann_spruce"))
+
+  # Synthetic LFRDB CSV fixture testing 1e18 rescaling, MTBS burn filter, and JUCO6 exclusion
+  tmp_dir <- tempfile("lfrdb_test_")
+  dir.create(tmp_dir, recursive = TRUE)
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+
+  pl_df <- data.frame(
+    event_id = c("E1", "E2"),
+    obs_year = c(2004L, 2004L),
+    obs_month = c(7L, 7L),
+    obs_day = c(15L, 15L),
+    agency = c("NPS", "USFS"),
+    lat = c(40.05, 40.06),
+    lon = c(-105.58, -105.59),
+    cover_tree_pct = c(45, 50),
+    stringsAsFactors = FALSE
+  )
+  sp_df <- data.frame(
+    event_id = c("E1", "E1", "E1", "E2", "E2"),
+    species_code = c("0093", "JUCO6", "ARTR2", "0122", "ARTR2"),
+    scientific_name = c(
+      "Picea engelmannii",
+      "Juniperus communis",
+      "Artemisia tridentata",
+      "Pinus ponderosa",
+      "Artemisia tridentata"
+    ),
+    lifeform = c("T", "S", "S", "T", "S"),
+    cover_pct = c(40, 5e17, 10, 50, 15),
+    stringsAsFactors = FALSE
+  )
+  gz1 <- gzfile(file.path(tmp_dir, "sr_lfrdb_plots_raw.csv.gz"), "wt")
+  utils::write.csv(pl_df, gz1, row.names = FALSE)
+  close(gz1)
+  gz2 <- gzfile(file.path(tmp_dir, "sr_lfrdb_species_raw.csv.gz"), "wt")
+  utils::write.csv(sp_df, gz2, row.names = FALSE)
+  close(gz2)
+
+  aoi <- sf::st_sf(
+    ecoregion_l3_code = "21",
+    ecoregion_l3 = "Southern Rockies",
+    geometry = sf::st_sfc(
+      sf::st_polygon(list(rbind(
+        c(-106.0, 39.5),
+        c(-105.0, 39.5),
+        c(-105.0, 40.5),
+        c(-106.0, 40.5),
+        c(-106.0, 39.5)
+      ))),
+      crs = 4326
+    )
+  ) |>
+    sf::st_transform("EPSG:5070")
+
+  # Burn polygon covers E2 in 2018 (> 2004 survey), leaves E1 unburned
+  mtbs <- sf::st_sf(
+    fire_year = 2018L,
+    geometry = sf::st_sfc(
+      sf::st_polygon(list(rbind(
+        c(-105.60, 40.055),
+        c(-105.585, 40.055),
+        c(-105.585, 40.065),
+        c(-105.60, 40.065),
+        c(-105.60, 40.055)
+      ))),
+      crs = 4326
+    )
+  ) |>
+    sf::st_transform("EPSG:5070")
+
+  res <- fetch_lfrdb_plots(
+    aoi = aoi,
+    mtbs_perims = mtbs,
+    group_defs = defs,
+    raw_dir = tmp_dir
+  )
+  expect_equal(nrow(res$plots), 1L)
+  expect_equal(res$plots$source_plot_id, "E1")
+  expect_equal(res$plots$obs_year, 2022L)
+  expect_true(is.na(res$plots$cover_tree_pct))
+  expect_true(is.na(res$plots$canopy_height_m))
+  expect_equal(nrow(res$species), 1L)
+  expect_equal(res$species$scientific_name, "Picea engelmannii")
+})

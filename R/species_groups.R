@@ -27,6 +27,9 @@ load_tree_species_groups <- function(path = "config/tree_species_groups.yml") {
       functional_class = as.character(g$functional_class),
       is_rollup = isTRUE(g$rollup),
       species_codes = list(toupper(as.character(unlist(g$species_codes)))),
+      scientific_names = list(tolower(as.character(unlist(
+        g$scientific_names
+      )))),
       genera = list(tolower(as.character(unlist(g$genera)))),
       fia_w_spgrpcd = list(as.integer(unlist(g$fia_w_spgrpcd)))
     )
@@ -74,6 +77,23 @@ assign_tree_species_groups <- function(species_tbl, group_defs) {
     dplyr::bind_rows() |>
     dplyr::distinct(.data$code_key, .keep_all = TRUE)
 
+  binom_lu <- if ("scientific_names" %in% names(group_defs)) {
+    purrr::map2(
+      group_defs$group_id,
+      group_defs$scientific_names,
+      function(gid, bns) {
+        if (length(bns) == 0L) {
+          return(NULL)
+        }
+        tibble::tibble(binom_key = bns, gid_binom = gid)
+      }
+    ) |>
+      dplyr::bind_rows() |>
+      dplyr::distinct(.data$binom_key, .keep_all = TRUE)
+  } else {
+    tibble::tibble(binom_key = character(), gid_binom = character())
+  }
+
   genus_lu <- purrr::map2(
     group_defs$group_id,
     group_defs$genera,
@@ -105,6 +125,17 @@ assign_tree_species_groups <- function(species_tbl, group_defs) {
   out <- species_tbl |>
     dplyr::mutate(
       code_key = toupper(trimws(as.character(.data$species_code))),
+      binom_key = tolower(sub(
+        "^\\s*([A-Za-z]+\\s+[A-Za-z]+).*$",
+        "\\1",
+        trimws(as.character(.data$scientific_name))
+      )),
+      binom_key = ifelse(
+        is.na(.data$scientific_name) |
+          !grepl("^[a-z]+ [a-z]+$", .data$binom_key),
+        NA_character_,
+        .data$binom_key
+      ),
       genus_key = tolower(sub(
         "^\\s*([A-Za-z]+).*$",
         "\\1",
@@ -122,20 +153,24 @@ assign_tree_species_groups <- function(species_tbl, group_defs) {
       }
     ) |>
     dplyr::left_join(code_lu, by = "code_key") |>
+    dplyr::left_join(binom_lu, by = "binom_key") |>
     dplyr::left_join(genus_lu, by = "genus_key") |>
     dplyr::left_join(spgrp_lu, by = "spgrp_key") |>
     dplyr::mutate(
       group_id = dplyr::coalesce(
         .data$gid_code,
+        .data$gid_binom,
         .data$gid_genus,
         .data$gid_spgrp
       )
     ) |>
     dplyr::select(
       -"code_key",
+      -"binom_key",
       -"genus_key",
       -"spgrp_key",
       -"gid_code",
+      -"gid_binom",
       -"gid_genus",
       -"gid_spgrp"
     ) |>

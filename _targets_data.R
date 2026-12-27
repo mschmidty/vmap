@@ -223,16 +223,40 @@ list(
     format = "file"
   ),
   tar_target(
+    staged_lfrdb_data,
+    stage_if_missing(
+      file.path(data_config$processed_dir, "lfrdb_data.qs2"),
+      function() {
+        fetch_lfrdb_plots(
+          aoi = stage_read(staged_pilot_aoi),
+          mtbs_perims = stage_read(staged_mtbs_perims),
+          group_defs = load_tree_species_groups(
+            data_config$data_sources$lfrdb$groups_config
+          ),
+          sw_url = data_config$data_sources$lfrdb$sw_url,
+          min_year = data_config$data_sources$lfrdb$min_year,
+          max_year = data_config$data_sources$lfrdb$max_year,
+          min_tree_cover = data_config$data_sources$lfrdb$min_tree_cover,
+          extract_year_floor = data_config$data_sources$lfrdb$extract_year_floor,
+          crs = data_config$grid$crs,
+          raw_dir = data_config$data_sources$lfrdb$raw_dir
+        )
+      }
+    ),
+    format = "file"
+  ),
+  tar_target(
     staged_harmonized_plots,
     {
       aim_p <- stage_read(staged_aim_plots)
       aim_s <- stage_read(staged_aim_species)
       rip_p <- stage_read(staged_aim_riparian)
       neon <- stage_read(staged_neon_data)
+      lfrdb <- stage_read(staged_lfrdb_data)
       fia <- stage_read(staged_fia_data)
       h <- harmonize_plots(
-        plot_list = list(aim_p, rip_p, neon$plots, fia$plots),
-        species_list = list(aim_s, neon$species, fia$species),
+        plot_list = list(aim_p, rip_p, neon$plots, lfrdb$plots, fia$plots),
+        species_list = list(aim_s, neon$species, lfrdb$species, fia$species),
         aoi = stage_read(staged_pilot_aoi),
         crs = data_config$grid$crs
       )

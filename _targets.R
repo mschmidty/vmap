@@ -348,12 +348,18 @@ list(
   ),
   tar_target(
     tree_pilot_plots,
-    filter_fia_ownership(
-      pilot_model_plots,
-      fia_ownership_groups = unlist(
-        model_config$tree_species$fia_ownership_groups
+    {
+      pts <- filter_fia_ownership(
+        pilot_model_plots,
+        fia_ownership_groups = unlist(
+          model_config$tree_species$fia_ownership_groups
+        )
       )
-    )
+      if (!isTRUE(model_config$tree_species$include_lfrdb)) {
+        pts <- pts[pts$source != "lfrdb", , drop = FALSE]
+      }
+      pts
+    }
   ),
   tar_target(
     tree_group_targets,
@@ -379,7 +385,7 @@ list(
     tree_training_table,
     {
       opt_covs <- purrr::map(optional_seasonal_cov_manifest$path, stage_read)
-      assemble_training_table(
+      tbl <- assemble_training_table(
         tree_pilot_plots,
         c(
           list(
@@ -394,6 +400,17 @@ list(
         ),
         use_fia_plot_topo = isTRUE(model_config$tree_species$use_fia_plot_topo)
       )
+      nbr_max <- model_config$tree_species$lfrdb_max_nbr_drop10
+      if (!is.null(nbr_max) && "ls_traj_nbr_drop10" %in% names(tbl)) {
+        keep <- tbl$source != "lfrdb" |
+          (!is.na(tbl$ls_traj_nbr_drop10) &
+            tbl$ls_traj_nbr_drop10 <= as.numeric(nbr_max) &
+            (!"ls_ndvi" %in% names(tbl) |
+              is.na(tbl$ls_ndvi) |
+              tbl$ls_ndvi >= 0.20))
+        tbl <- tbl[keep, , drop = FALSE]
+      }
+      tbl
     }
   ),
   tar_target(
