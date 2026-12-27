@@ -168,7 +168,8 @@ tree_predictor_cols <- c(
   "prism_ppt_anom",
   "prism_tmean_anom",
   "prism_vpdmax_anom",
-  "naip_crown_x_ndvi"
+  "naip_crown_x_ndvi",
+  "ls_spring_snow_masked"
 )
 
 # Full 175-predictor set (sharp 30 m + focal + 10-yr trajectory + GEDI) used for

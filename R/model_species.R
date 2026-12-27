@@ -190,6 +190,226 @@ fit_convex_ensemble_weights <- function(
   stats::setNames(as.numeric(w), nms)
 }
 
+#' Fit non-negative convex simplex weights minimizing multiclass log-loss
+#'
+#' @param prob_list Named list of `N x K` class probability matrices.
+#' @param truth_vec Character or factor vector of true class labels.
+#' @param class_levels Character vector of column levels matching `prob_list`.
+#'
+#' @return Named numeric vector of convex weights summing to `1`.
+#' @keywords internal
+fit_convex_multiclass_weights <- function(prob_list, truth_vec, class_levels) {
+  m <- length(prob_list)
+  nms <- names(prob_list)
+  if (is.null(nms)) {
+    nms <- paste0("m", seq_len(m))
+  }
+  if (m == 1L) {
+    return(stats::setNames(1.0, nms))
+  }
+  y_idx <- match(as.character(truth_vec), class_levels)
+  ok <- !is.na(y_idx)
+  if (sum(ok) < 10L) {
+    return(stats::setNames(rep(1 / m, m), nms))
+  }
+  row_pos <- which(ok)
+  col_pos <- y_idx[ok]
+  p_true_mat <- vapply(
+    prob_list,
+    function(pm) as.numeric(pm[cbind(row_pos, col_pos)]),
+    numeric(length(row_pos))
+  )
+  softmax <- function(theta) {
+    z <- theta - max(theta)
+    ez <- exp(z)
+    ez / sum(ez)
+  }
+  obj <- function(theta) {
+    w <- softmax(theta)
+    p <- pmin(pmax(as.numeric(p_true_mat %*% w), 1e-6), 1 - 1e-6)
+    -mean(log(p)) + 1e-4 * sum(theta^2)
+  }
+  opt <- tryCatch(
+    stats::optim(rep(0, m), obj, method = "BFGS"),
+    error = function(e) NULL
+  )
+  w <- if (is.null(opt)) rep(1 / m, m) else softmax(opt$par)
+  stats::setNames(as.numeric(w), nms)
+}
+
+#' Map unique `plot_id` values to integer outer spatial fold IDs
+#'
+#' @keywords internal
+extract_spatial_fold_map <- function(splits_obj) {
+  if (
+    is.null(splits_obj$resamples) ||
+      length(splits_obj$resamples$splits) < 2L ||
+      !"plot_id" %in% names(splits_obj$train)
+  ) {
+    return(NULL)
+  }
+  pairs <- purrr::imap(splits_obj$resamples$splits, function(sp, i) {
+    pids <- unique(as.character(rsample::assessment(sp)$plot_id))
+    stats::setNames(rep(as.integer(i), length(pids)), pids)
+  })
+  out <- unlist(pairs, use.names = TRUE)
+  out[!duplicated(names(out))]
+}
+
+#' Select leak-free spatially disjoint validation indices for GBDT early stopping
+#'
+#' When `val_groups` carries spatial fold IDs (`2..10` unique groups), holds out
+#' one complete spatial fold deterministically. When `val_groups` carries
+#' higher-cardinality group IDs (e.g. `plot_id`), holds out ~15% of unique
+#' groups so no physical plot ever straddles train and validation.
+#'
+#' @keywords internal
+select_spatial_es_val_idx <- function(
+  n_obs,
+  y_vec = NULL,
+  task = c("regression", "binary", "multiclass"),
+  val_groups = NULL,
+  seed = 2026L
+) {
+  task <- match.arg(task)
+  if (!is.null(val_groups) && length(val_groups) == n_obs) {
+    vg <- as.character(val_groups)
+    u_g <- sort(unique(vg[!is.na(vg)]))
+    if (length(u_g) >= 2L) {
+      if (length(u_g) <= 10L) {
+        cands <- u_g
+        if (identical(task, "binary") && !is.null(y_vec)) {
+          valid_c <- vapply(
+            cands,
+            function(g) {
+              v_i <- vg == g
+              t_i <- !v_i
+              any(y_vec[v_i] == 1) &&
+                any(y_vec[v_i] == 0) &&
+                any(y_vec[t_i] == 1) &&
+                any(y_vec[t_i] == 0)
+            },
+            logical(1)
+          )
+          if (any(valid_c)) {
+            cands <- cands[valid_c]
+          }
+        } else if (identical(task, "multiclass") && !is.null(y_vec)) {
+          n_cls <- length(unique(y_vec))
+          valid_c <- vapply(
+            cands,
+            function(g) {
+              t_i <- vg != g
+              length(unique(y_vec[t_i])) == n_cls && sum(vg == g) >= 10L
+            },
+            logical(1)
+          )
+          if (any(valid_c)) {
+            cands <- cands[valid_c]
+          }
+        }
+        chosen <- withr::with_seed(
+          as.integer(seed) + 777L,
+          sample(cands, 1L)
+        )
+        val_idx <- which(!is.na(vg) & vg == chosen)
+        if (length(val_idx) >= 1L && length(val_idx) < n_obs) {
+          return(val_idx)
+        }
+      } else {
+        # Stratified plot_id-grouped 15% holdout: zero remeasurement leakage +
+        # balanced class/target prevalence across train and validation.
+        val_idx <- withr::with_seed(as.integer(seed) + 777L, {
+          if (identical(task, "binary") && !is.null(y_vec)) {
+            u_df <- tibble::tibble(g = vg, y = as.numeric(y_vec)) |>
+              dplyr::filter(!is.na(.data$g)) |>
+              dplyr::group_by(.data$g) |>
+              dplyr::summarise(
+                yg = max(.data$y, na.rm = TRUE),
+                .groups = "drop"
+              )
+            g1 <- u_df$g[u_df$yg >= 1]
+            g0 <- u_df$g[u_df$yg < 1]
+            picked <- c(
+              if (length(g1) > 0L) {
+                sample(g1, max(1L, as.integer(round(length(g1) * 0.15))))
+              },
+              if (length(g0) > 0L) {
+                sample(g0, max(1L, as.integer(round(length(g0) * 0.15))))
+              }
+            )
+            which(!is.na(vg) & vg %in% picked)
+          } else if (identical(task, "multiclass") && !is.null(y_vec)) {
+            u_df <- tibble::tibble(g = vg, y = as.character(y_vec)) |>
+              dplyr::filter(!is.na(.data$g)) |>
+              dplyr::distinct(.data$g, .keep_all = TRUE)
+            picked <- unlist(lapply(unique(u_df$y), function(cl) {
+              gc <- u_df$g[u_df$y == cl]
+              if (length(gc) <= 1L) {
+                return(character())
+              }
+              sample(gc, max(1L, as.integer(round(length(gc) * 0.15))))
+            }))
+            which(!is.na(vg) & vg %in% picked)
+          } else if (!is.null(y_vec) && length(u_g) >= 20L) {
+            u_df <- tibble::tibble(g = vg, y = as.numeric(y_vec)) |>
+              dplyr::filter(!is.na(.data$g)) |>
+              dplyr::group_by(.data$g) |>
+              dplyr::summarise(
+                yg = mean(.data$y, na.rm = TRUE),
+                .groups = "drop"
+              )
+            qs <- unique(stats::quantile(
+              u_df$yg,
+              probs = seq(0, 1, length.out = 6L),
+              na.rm = TRUE
+            ))
+            bins <- if (length(qs) >= 3L) {
+              cut(u_df$yg, breaks = qs, include.lowest = TRUE)
+            } else {
+              rep(1L, nrow(u_df))
+            }
+            picked <- unlist(lapply(unique(bins), function(b) {
+              gb <- u_df$g[bins == b]
+              sample(gb, max(1L, as.integer(round(length(gb) * 0.15))))
+            }))
+            which(!is.na(vg) & vg %in% picked)
+          } else {
+            n_pick <- max(1L, as.integer(round(length(u_g) * 0.15)))
+            picked <- sample(u_g, n_pick)
+            which(!is.na(vg) & vg %in% picked)
+          }
+        })
+        if (length(val_idx) >= 1L && length(val_idx) < n_obs) {
+          return(val_idx)
+        }
+      }
+    }
+  }
+
+  withr::with_seed(as.integer(seed) + 777L, {
+    if (identical(task, "binary") && !is.null(y_vec)) {
+      i1 <- which(y_vec == 1)
+      i0 <- which(y_vec == 0)
+      c(
+        sample(i1, max(1L, as.integer(round(length(i1) * 0.15)))),
+        sample(i0, max(1L, as.integer(round(length(i0) * 0.15))))
+      )
+    } else if (identical(task, "multiclass") && !is.null(y_vec)) {
+      lv <- unique(y_vec)
+      unlist(lapply(lv, function(cl) {
+        idx_c <- which(y_vec == cl)
+        if (length(idx_c) <= 1L) {
+          return(integer())
+        }
+        sample(idx_c, max(1L, as.integer(round(length(idx_c) * 0.15))))
+      }))
+    } else {
+      sample(seq_len(n_obs), max(1L, as.integer(round(n_obs * 0.15))))
+    }
+  })
+}
+
 #' Fit a portable single base learner (`ranger`, `lightgbm`, or `xgboost`)
 #'
 #' Serializes C++ booster backends (`lightgbm` string, `xgboost` raw UBJ) so
@@ -212,7 +432,8 @@ fit_base_engine <- function(
   num_trees = 300L,
   seed = 2026L,
   num_threads = 4L,
-  case_weights = NULL
+  case_weights = NULL,
+  val_groups = NULL
 ) {
   task <- match.arg(task)
   engine <- match.arg(engine)
@@ -257,24 +478,19 @@ fit_base_engine <- function(
   is_reg <- identical(task, "regression")
   y_num <- as.numeric(y)
 
-  # Deterministic internal validation split for leak-free early stopping on larger folds
+  # Deterministic stratified plot_id-grouped / spatial validation split for early stopping
   use_es <- n_obs >= 300L
   if (use_es) {
-    val_idx <- withr::with_seed(as.integer(seed) + 777L, {
-      if (identical(task, "binary")) {
-        i1 <- which(y_num == 1)
-        i0 <- which(y_num == 0)
-        c(
-          sample(i1, max(1L, as.integer(round(length(i1) * 0.15)))),
-          sample(i0, max(1L, as.integer(round(length(i0) * 0.15))))
-        )
-      } else {
-        sample(seq_len(n_obs), as.integer(round(n_obs * 0.15)))
-      }
-    })
+    val_idx <- select_spatial_es_val_idx(
+      n_obs = n_obs,
+      y_vec = y_num,
+      task = task,
+      val_groups = val_groups,
+      seed = seed
+    )
     tr_idx <- setdiff(seq_len(n_obs), val_idx)
     max_rounds <- if (n_obs >= 1500L) 600L else 400L
-    es_rounds <- 30L
+    es_rounds <- 40L
   } else {
     max_rounds <- min(as.integer(num_trees), if (is_reg) 150L else 250L)
   }
@@ -315,8 +531,8 @@ fit_base_engine <- function(
         -1L
       },
       min_data_in_leaf = min_leaf,
-      lambda_l2 = if (is_reg) 3.0 else 1.0,
-      feature_fraction = 0.7,
+      lambda_l2 = 3.0,
+      feature_fraction = 0.6,
       bagging_fraction = 0.8,
       bagging_freq = 1L,
       num_threads = as.integer(num_threads),
@@ -346,9 +562,9 @@ fit_base_engine <- function(
       )
       best_it <- as.integer(bst_es$best_iter)
       nrounds_fit <- if (is.finite(best_it) && best_it > 10L) {
-        min(max_rounds, as.integer(round(best_it * 1.05)))
+        min(max_rounds, as.integer(round(best_it * 1.15)))
       } else {
-        min(max_rounds, 150L)
+        min(max_rounds, 180L)
       }
     }
     dtrain <- lightgbm::lgb.Dataset(
@@ -393,7 +609,7 @@ fit_base_engine <- function(
       5L
     },
     subsample = 0.8,
-    colsample_bytree = 0.7,
+    colsample_bytree = 0.6,
     min_child_weight = if (is_large) {
       if (is_reg) 10 else 5
     } else if (is_reg) {
@@ -401,7 +617,7 @@ fit_base_engine <- function(
     } else {
       max(1, min(5, floor(n_obs * 0.02)))
     },
-    reg_lambda = if (is_reg) 3.0 else 1.5,
+    reg_lambda = 3.0,
     nthread = as.integer(num_threads),
     seed = as.integer(seed)
   )
@@ -439,9 +655,9 @@ fit_base_engine <- function(
       )
     }
     nrounds_fit <- if (is.finite(best_it) && best_it > 10L) {
-      min(max_rounds, as.integer(round(best_it * 1.05)))
+      min(max_rounds, as.integer(round(best_it * 1.15)))
     } else {
-      min(max_rounds, 150L)
+      min(max_rounds, 180L)
     }
   }
   dtrain <- if (!is.null(case_weights)) {
@@ -683,6 +899,10 @@ fit_tree_hurdle_group <- function(
     )
   }
 
+  get_val_groups <- function(df) {
+    if ("plot_id" %in% names(df)) as.character(df$plot_id) else NULL
+  }
+
   prep_features <- function(train_df, test_df) {
     rec <- recipes::recipe(
       ~.,
@@ -700,6 +920,16 @@ fit_tree_hurdle_group <- function(
       x_test = recipes::bake(
         prepped,
         new_data = test_df[, avail_preds, drop = FALSE]
+      ),
+      x_train_raw = fast_bake_recipe(
+        prepped,
+        train_df[, avail_preds, drop = FALSE],
+        impute = FALSE
+      ),
+      x_test_raw = fast_bake_recipe(
+        prepped,
+        test_df[, avail_preds, drop = FALSE],
+        impute = FALSE
       )
     )
   }
@@ -760,19 +990,31 @@ fit_tree_hurdle_group <- function(
     s1_feat <- prep_features(tr_s1, te_all)
     y_s1 <- as.integer(tr_s1[[pres_col]])
     w_s1 <- make_s1_weights(tr_s1)
+    vg_s1 <- get_val_groups(tr_s1)
 
     s1_preds <- purrr::map(engines, function(eng) {
+      xtr_e <- if (identical(eng, "ranger")) {
+        s1_feat$x_train
+      } else {
+        s1_feat$x_train_raw
+      }
+      xte_e <- if (identical(eng, "ranger")) {
+        s1_feat$x_test
+      } else {
+        s1_feat$x_test_raw
+      }
       fit_i <- fit_base_engine(
-        x_df = s1_feat$x_train,
+        x_df = xtr_e,
         y = y_s1,
         task = "binary",
         engine = eng,
         num_trees = num_trees,
         seed = seed + i * 10L,
         num_threads = num_threads,
-        case_weights = w_s1
+        case_weights = w_s1,
+        val_groups = vg_s1
       )
-      predict_base_engine(fit_i, s1_feat$x_test)
+      predict_base_engine(fit_i, xte_e)
     })
     names(s1_preds) <- paste0("prob_", engines)
 
@@ -783,29 +1025,38 @@ fit_tree_hurdle_group <- function(
     s2_feat <- prep_features(tr_s2, te_all)
     y_s2 <- ba_forward_transform(tr_s2_ba[s2_keep], ba_transform)
     te_s2_ba <- get_s2_ba_vec(te_all)
+    vg_s2 <- get_val_groups(tr_s2)
 
     s2_preds <- list()
     q_lo_tr <- rep(NA_real_, nrow(te_all))
     q_hi_tr <- rep(NA_real_, nrow(te_all))
 
     for (eng in engines) {
+      xtr_e <- if (identical(eng, "ranger")) {
+        s2_feat$x_train
+      } else {
+        s2_feat$x_train_raw
+      }
+      xte_e <- if (identical(eng, "ranger")) {
+        s2_feat$x_test
+      } else {
+        s2_feat$x_test_raw
+      }
       fit_i <- fit_base_engine(
-        x_df = s2_feat$x_train,
+        x_df = xtr_e,
         y = y_s2,
         task = "regression",
         engine = eng,
         num_trees = num_trees,
         seed = seed + i * 10L + 1L,
-        num_threads = num_threads
+        num_threads = num_threads,
+        val_groups = vg_s2
       )
-      s2_preds[[paste0("trba_", eng)]] <- predict_base_engine(
-        fit_i,
-        s2_feat$x_test
-      )
+      s2_preds[[paste0("trba_", eng)]] <- predict_base_engine(fit_i, xte_e)
       if (identical(eng, "ranger")) {
         qm <- predict_base_engine(
           fit_i,
-          s2_feat$x_test,
+          xte_e,
           quantiles = c(0.05, 0.95)
         )
         q_lo_tr <- as.numeric(qm[, 1])
@@ -1189,18 +1440,25 @@ fit_tree_hurdle_group <- function(
     recipes::step_zv(recipes::all_predictors()) |>
     recipes::prep(training = tr_s1_full[, avail_preds, drop = FALSE])
   x_s1_full <- recipes::bake(s1_rec, new_data = NULL)
+  x_s1_full_raw <- fast_bake_recipe(
+    s1_rec,
+    tr_s1_full[, avail_preds, drop = FALSE],
+    impute = FALSE
+  )
   w_s1_full <- make_s1_weights(tr_s1_full)
+  vg_s1_full <- get_val_groups(tr_s1_full)
 
   final_s1_fits <- purrr::map(engines, function(eng) {
     fit_base_engine(
-      x_df = x_s1_full,
+      x_df = if (identical(eng, "ranger")) x_s1_full else x_s1_full_raw,
       y = as.integer(tr_s1_full[[pres_col]]),
       task = "binary",
       engine = eng,
       num_trees = num_trees,
       seed = seed,
       num_threads = num_threads,
-      case_weights = w_s1_full
+      case_weights = w_s1_full,
+      val_groups = vg_s1_full
     )
   })
   names(final_s1_fits) <- engines
@@ -1216,16 +1474,23 @@ fit_tree_hurdle_group <- function(
     recipes::step_zv(recipes::all_predictors()) |>
     recipes::prep(training = tr_s2_full[, avail_preds, drop = FALSE])
   x_s2_full <- recipes::bake(s2_rec, new_data = NULL)
+  x_s2_full_raw <- fast_bake_recipe(
+    s2_rec,
+    tr_s2_full[, avail_preds, drop = FALSE],
+    impute = FALSE
+  )
+  vg_s2_full <- get_val_groups(tr_s2_full)
 
   final_s2_fits <- purrr::map(engines, function(eng) {
     fit_base_engine(
-      x_df = x_s2_full,
+      x_df = if (identical(eng, "ranger")) x_s2_full else x_s2_full_raw,
       y = ba_forward_transform(tr_s2_ba_full[s2_full_keep], ba_transform),
       task = "regression",
       engine = eng,
       num_trees = num_trees,
       seed = seed + 1L,
-      num_threads = num_threads
+      num_threads = num_threads,
+      val_groups = vg_s2_full
     )
   })
   names(final_s2_fits) <- engines
@@ -1262,6 +1527,7 @@ fit_tree_hurdle_group <- function(
     ba_transform = ba_transform,
     ba_bias_corr = ba_bias_corr,
     stage2_ba_fallback = use_ba_fallback,
+    native_gbdt_na = TRUE,
     exact_weight = as.numeric(exact_weight),
     block_size_m = splits_obj$block_size_m,
     opt_threshold = opt_threshold,
@@ -1341,7 +1607,7 @@ fit_tree_hurdle_group <- function(
 #' tiled raster inference while reproducing `recipes::bake()` identically.
 #'
 #' @keywords internal
-fast_bake_recipe <- function(prepped_rec, new_df) {
+fast_bake_recipe <- function(prepped_rec, new_df, impute = TRUE) {
   keep_cols <- prepped_rec$var_info$variable[
     prepped_rec$var_info$role == "predictor"
   ]
@@ -1356,7 +1622,7 @@ fast_bake_recipe <- function(prepped_rec, new_df) {
   }
   out_cols <- setdiff(keep_cols, removed)
   res <- new_df[, out_cols, drop = FALSE]
-  if (!is.null(meds)) {
+  if (isTRUE(impute) && !is.null(meds)) {
     for (nm in intersect(out_cols, names(meds))) {
       v <- res[[nm]]
       na_idx <- is.na(v)
@@ -1390,8 +1656,18 @@ predict_tree_hurdle_group_df <- function(
   num_threads = NULL
 ) {
   preds_in <- new_df[, group_model$predictor_cols, drop = FALSE]
+  native_na <- isTRUE(group_model$native_gbdt_na)
 
-  x_s1 <- fast_bake_recipe(group_model$final_stage1_recipe, preds_in)
+  x_s1 <- fast_bake_recipe(
+    group_model$final_stage1_recipe,
+    preds_in,
+    impute = TRUE
+  )
+  x_s1_raw <- if (native_na) {
+    fast_bake_recipe(group_model$final_stage1_recipe, preds_in, impute = FALSE)
+  } else {
+    x_s1
+  }
   s1_fits <- if (!is.null(hydrated$stage1)) {
     hydrated$stage1
   } else {
@@ -1402,14 +1678,24 @@ predict_tree_hurdle_group_df <- function(
   p_ens <- numeric(nrow(x_s1))
   for (eng in names(w1)) {
     if (w1[[eng]] > 0) {
+      x_e <- if (identical(eng, "ranger")) x_s1 else x_s1_raw
       p_ens <- p_ens +
         w1[[eng]] *
-          predict_base_engine(s1_fits[[eng]], x_s1, num_threads = num_threads)
+          predict_base_engine(s1_fits[[eng]], x_e, num_threads = num_threads)
     }
   }
   p_ens <- pmin(pmax(p_ens, 0), 1)
 
-  x_s2 <- fast_bake_recipe(group_model$final_stage2_recipe, preds_in)
+  x_s2 <- fast_bake_recipe(
+    group_model$final_stage2_recipe,
+    preds_in,
+    impute = TRUE
+  )
+  x_s2_raw <- if (native_na) {
+    fast_bake_recipe(group_model$final_stage2_recipe, preds_in, impute = FALSE)
+  } else {
+    x_s2
+  }
   s2_fits <- if (!is.null(hydrated$stage2)) {
     hydrated$stage2
   } else {
@@ -1420,9 +1706,10 @@ predict_tree_hurdle_group_df <- function(
   trba_ens <- numeric(nrow(x_s2))
   for (eng in names(w2)) {
     if (w2[[eng]] > 0) {
+      x_e <- if (identical(eng, "ranger")) x_s2 else x_s2_raw
       trba_ens <- trba_ens +
         w2[[eng]] *
-          predict_base_engine(s2_fits[[eng]], x_s2, num_threads = num_threads)
+          predict_base_engine(s2_fits[[eng]], x_e, num_threads = num_threads)
     }
   }
 
@@ -1546,6 +1833,9 @@ fit_total_tree_ba <- function(
   use_hurdle <- isTRUE(hurdle) &&
     any(y_all_tr <= 0) &&
     sum(y_all_tr > 0) >= 20L
+  get_val_groups <- function(df) {
+    if ("plot_id" %in% names(df)) as.character(df$plot_id) else NULL
+  }
 
   fold_dfs <- purrr::imap(splits_obj$resamples$splits, function(sp, i) {
     tr <- rsample::analysis(sp)
@@ -1556,6 +1846,7 @@ fit_total_tree_ba <- function(
     if (use_hurdle) {
       # Stage 1: P(total_ba > 0) across all BA-measured plots
       y_s1 <- as.integer(as.numeric(tr[[target_col]]) > 0)
+      vg_s1 <- get_val_groups(tr)
       rec_s1 <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
         recipes::step_impute_median(recipes::all_numeric_predictors()) |>
         recipes::step_zv(recipes::all_predictors()) |>
@@ -1565,21 +1856,35 @@ fit_total_tree_ba <- function(
         rec_s1,
         new_data = te[, avail_preds, drop = FALSE]
       )
+      xtr_s1_raw <- fast_bake_recipe(
+        rec_s1,
+        tr[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
+      xte_s1_raw <- fast_bake_recipe(
+        rec_s1,
+        te[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
       for (eng in engines) {
+        xtr_e <- if (identical(eng, "ranger")) xtr_s1 else xtr_s1_raw
+        xte_e <- if (identical(eng, "ranger")) xte_s1 else xte_s1_raw
         fit_s1 <- fit_base_engine(
-          x_df = xtr_s1,
+          x_df = xtr_e,
           y = y_s1,
           task = "binary",
           engine = eng,
           num_trees = num_trees,
           seed = seed + i * 10L,
-          num_threads = num_threads
+          num_threads = num_threads,
+          val_groups = vg_s1
         )
-        preds_i[[paste0("s1_", eng)]] <- predict_base_engine(fit_s1, xte_s1)
+        preds_i[[paste0("s1_", eng)]] <- predict_base_engine(fit_s1, xte_e)
       }
 
       # Stage 2: E[total_ba | total_ba > 0] on positive BA plots
       tr_pos <- tr[as.numeric(tr[[target_col]]) > 0, , drop = FALSE]
+      vg_s2 <- get_val_groups(tr_pos)
       rec_s2 <- recipes::recipe(
         ~.,
         data = tr_pos[, avail_preds, drop = FALSE]
@@ -1592,39 +1897,66 @@ fit_total_tree_ba <- function(
         rec_s2,
         new_data = te[, avail_preds, drop = FALSE]
       )
+      xtr_s2_raw <- fast_bake_recipe(
+        rec_s2,
+        tr_pos[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
+      xte_s2_raw <- fast_bake_recipe(
+        rec_s2,
+        te[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
       y_tr <- ba_forward_transform(tr_pos[[target_col]], ba_transform)
       for (eng in engines) {
+        xtr_e <- if (identical(eng, "ranger")) xtr_s2 else xtr_s2_raw
+        xte_e <- if (identical(eng, "ranger")) xte_s2 else xte_s2_raw
         fit_s2 <- fit_base_engine(
-          x_df = xtr_s2,
+          x_df = xtr_e,
           y = y_tr,
           task = "regression",
           engine = eng,
           num_trees = num_trees,
           seed = seed + i * 10L + 5L,
-          num_threads = num_threads
+          num_threads = num_threads,
+          val_groups = vg_s2
         )
-        preds_i[[paste0("tr_", eng)]] <- predict_base_engine(fit_s2, xte_s2)
+        preds_i[[paste0("tr_", eng)]] <- predict_base_engine(fit_s2, xte_e)
       }
     } else {
+      vg_tr <- get_val_groups(tr)
       rec <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
         recipes::step_impute_median(recipes::all_numeric_predictors()) |>
         recipes::step_zv(recipes::all_predictors()) |>
         recipes::prep(training = tr[, avail_preds, drop = FALSE])
       xtr <- recipes::bake(rec, new_data = NULL)
       xte <- recipes::bake(rec, new_data = te[, avail_preds, drop = FALSE])
+      xtr_raw <- fast_bake_recipe(
+        rec,
+        tr[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
+      xte_raw <- fast_bake_recipe(
+        rec,
+        te[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
       y_tr <- ba_forward_transform(tr[[target_col]], ba_transform)
 
       for (eng in engines) {
+        xtr_e <- if (identical(eng, "ranger")) xtr else xtr_raw
+        xte_e <- if (identical(eng, "ranger")) xte else xte_raw
         fit_i <- fit_base_engine(
-          x_df = xtr,
+          x_df = xtr_e,
           y = y_tr,
           task = "regression",
           engine = eng,
           num_trees = num_trees,
           seed = seed + i * 10L,
-          num_threads = num_threads
+          num_threads = num_threads,
+          val_groups = vg_tr
         )
-        preds_i[[paste0("tr_", eng)]] <- predict_base_engine(fit_i, xte)
+        preds_i[[paste0("tr_", eng)]] <- predict_base_engine(fit_i, xte_e)
       }
     }
 
@@ -1821,16 +2153,23 @@ fit_total_tree_ba <- function(
       recipes::step_zv(recipes::all_predictors()) |>
       recipes::prep(training = tr_full[, avail_preds, drop = FALSE])
     x_s1_full <- recipes::bake(final_stage1_recipe, new_data = NULL)
+    x_s1_full_raw <- fast_bake_recipe(
+      final_stage1_recipe,
+      tr_full[, avail_preds, drop = FALSE],
+      impute = FALSE
+    )
     y_s1_full <- as.integer(as.numeric(tr_full[[target_col]]) > 0)
+    vg_s1_full <- get_val_groups(tr_full)
     final_stage1_fits <- purrr::map(engines, function(eng) {
       fit_base_engine(
-        x_df = x_s1_full,
+        x_df = if (identical(eng, "ranger")) x_s1_full else x_s1_full_raw,
         y = y_s1_full,
         task = "binary",
         engine = eng,
         num_trees = num_trees,
         seed = seed,
-        num_threads = num_threads
+        num_threads = num_threads,
+        val_groups = vg_s1_full
       )
     })
     names(final_stage1_fits) <- engines
@@ -1852,17 +2191,24 @@ fit_total_tree_ba <- function(
     recipes::step_zv(recipes::all_predictors()) |>
     recipes::prep(training = tr_s2_full[, avail_preds, drop = FALSE])
   x_full <- recipes::bake(rec_full, new_data = NULL)
+  x_full_raw <- fast_bake_recipe(
+    rec_full,
+    tr_s2_full[, avail_preds, drop = FALSE],
+    impute = FALSE
+  )
   y_full <- ba_forward_transform(tr_s2_full[[target_col]], ba_transform)
+  vg_s2_full <- get_val_groups(tr_s2_full)
 
   final_fits <- purrr::map(engines, function(eng) {
     fit_base_engine(
-      x_df = x_full,
+      x_df = if (identical(eng, "ranger")) x_full else x_full_raw,
       y = y_full,
       task = "regression",
       engine = eng,
       num_trees = num_trees,
       seed = seed + 5L,
-      num_threads = num_threads
+      num_threads = num_threads,
+      val_groups = vg_s2_full
     )
   })
   names(final_fits) <- engines
@@ -1874,6 +2220,7 @@ fit_total_tree_ba <- function(
     ensemble_method = ensemble_method,
     ba_transform = ba_transform,
     hurdle = use_hurdle,
+    native_gbdt_na = TRUE,
     ba_bias_corr = ba_bias_corr,
     stage1_weights = stage1_weights,
     weights = weights,
@@ -1929,12 +2276,26 @@ predict_total_tree_ba_df <- function(
   num_threads = NULL
 ) {
   preds_in <- new_df[, total_ba_model$predictor_cols, drop = FALSE]
+  native_na <- isTRUE(total_ba_model$native_gbdt_na)
   is_hurdle <- isTRUE(total_ba_model$hurdle) &&
     !is.null(total_ba_model$final_stage1_fits)
 
   p1_ens <- rep(1.0, nrow(preds_in))
   if (is_hurdle) {
-    x_s1 <- fast_bake_recipe(total_ba_model$final_stage1_recipe, preds_in)
+    x_s1 <- fast_bake_recipe(
+      total_ba_model$final_stage1_recipe,
+      preds_in,
+      impute = TRUE
+    )
+    x_s1_raw <- if (native_na) {
+      fast_bake_recipe(
+        total_ba_model$final_stage1_recipe,
+        preds_in,
+        impute = FALSE
+      )
+    } else {
+      x_s1
+    }
     s1_fits <- if (!is.null(hydrated$stage1)) {
       hydrated$stage1
     } else {
@@ -1944,15 +2305,25 @@ predict_total_tree_ba_df <- function(
     p1_ens <- numeric(nrow(x_s1))
     for (eng in names(w1)) {
       if (w1[[eng]] > 0) {
+        x_e <- if (identical(eng, "ranger")) x_s1 else x_s1_raw
         p1_ens <- p1_ens +
           w1[[eng]] *
-            predict_base_engine(s1_fits[[eng]], x_s1, num_threads = num_threads)
+            predict_base_engine(s1_fits[[eng]], x_e, num_threads = num_threads)
       }
     }
     p1_ens <- pmin(pmax(p1_ens, 0), 1)
   }
 
-  x_new <- fast_bake_recipe(total_ba_model$final_recipe, preds_in)
+  x_new <- fast_bake_recipe(
+    total_ba_model$final_recipe,
+    preds_in,
+    impute = TRUE
+  )
+  x_new_raw <- if (native_na) {
+    fast_bake_recipe(total_ba_model$final_recipe, preds_in, impute = FALSE)
+  } else {
+    x_new
+  }
   fits <- if (is_hurdle && !is.null(hydrated$stage2)) {
     hydrated$stage2
   } else if (!is_hurdle && !is.null(hydrated)) {
@@ -1964,9 +2335,10 @@ predict_total_tree_ba_df <- function(
   tr_pred <- numeric(nrow(x_new))
   for (eng in names(w)) {
     if (w[[eng]] > 0) {
+      x_e <- if (identical(eng, "ranger")) x_new else x_new_raw
       tr_pred <- tr_pred +
         w[[eng]] *
-          predict_base_engine(fits[[eng]], x_new, num_threads = num_threads)
+          predict_base_engine(fits[[eng]], x_e, num_threads = num_threads)
     }
   }
   ba_cond <- ba_back_transform(
@@ -2040,6 +2412,9 @@ fit_structural_ensemble <- function(
       NULL
     }
   }
+  get_val_groups <- function(df) {
+    if ("plot_id" %in% names(df)) as.character(df$plot_id) else NULL
+  }
 
   clamp_vals <- function(x) {
     if (!is.null(lower_bound)) {
@@ -2064,6 +2439,9 @@ fit_structural_ensemble <- function(
     ),
     names(splits_obj$train)
   )
+  get_val_groups <- function(df) {
+    if ("plot_id" %in% names(df)) as.character(df$plot_id) else NULL
+  }
 
   fold_dfs <- purrr::imap(splits_obj$resamples$splits, function(sp, i) {
     tr <- rsample::analysis(sp)
@@ -2081,6 +2459,7 @@ fit_structural_ensemble <- function(
       # Stage 1: binary presence P(target > 0)
       y_s1 <- as.integer(as.numeric(tr[[target_col]]) > 0)
       w_s1 <- make_weights(tr)
+      vg_s1 <- get_val_groups(tr)
       rec_s1 <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
         recipes::step_impute_median(recipes::all_numeric_predictors()) |>
         recipes::step_zv(recipes::all_predictors()) |>
@@ -2090,25 +2469,39 @@ fit_structural_ensemble <- function(
         rec_s1,
         new_data = te[, avail_preds, drop = FALSE]
       )
+      xtr_s1_raw <- fast_bake_recipe(
+        rec_s1,
+        tr[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
+      xte_s1_raw <- fast_bake_recipe(
+        rec_s1,
+        te[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
 
       for (eng in engines) {
+        xtr_e <- if (identical(eng, "ranger")) xtr_s1 else xtr_s1_raw
+        xte_e <- if (identical(eng, "ranger")) xte_s1 else xte_s1_raw
         fit_s1 <- fit_base_engine(
-          x_df = xtr_s1,
+          x_df = xtr_e,
           y = y_s1,
           task = "binary",
           engine = eng,
           num_trees = num_trees,
           seed = seed + i * 10L,
           num_threads = num_threads,
-          case_weights = w_s1
+          case_weights = w_s1,
+          val_groups = vg_s1
         )
-        preds_i[[paste0("s1_", eng)]] <- predict_base_engine(fit_s1, xte_s1)
+        preds_i[[paste0("s1_", eng)]] <- predict_base_engine(fit_s1, xte_e)
       }
 
       # Stage 2: conditional regression E[target | target > 0]
       tr_pos <- tr[as.numeric(tr[[target_col]]) > 0, , drop = FALSE]
       y_s2 <- as.numeric(tr_pos[[target_col]])
       w_s2 <- make_weights(tr_pos)
+      vg_s2 <- get_val_groups(tr_pos)
       rec_s2 <- recipes::recipe(
         ~.,
         data = tr_pos[, avail_preds, drop = FALSE]
@@ -2121,49 +2514,76 @@ fit_structural_ensemble <- function(
         rec_s2,
         new_data = te[, avail_preds, drop = FALSE]
       )
+      xtr_s2_raw <- fast_bake_recipe(
+        rec_s2,
+        tr_pos[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
+      xte_s2_raw <- fast_bake_recipe(
+        rec_s2,
+        te[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
 
       for (eng in engines) {
+        xtr_e <- if (identical(eng, "ranger")) xtr_s2 else xtr_s2_raw
+        xte_e <- if (identical(eng, "ranger")) xte_s2 else xte_s2_raw
         fit_s2 <- fit_base_engine(
-          x_df = xtr_s2,
+          x_df = xtr_e,
           y = y_s2,
           task = "regression",
           engine = eng,
           num_trees = num_trees,
           seed = seed + i * 10L + 5L,
           num_threads = num_threads,
-          case_weights = w_s2
+          case_weights = w_s2,
+          val_groups = vg_s2
         )
-        preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_s2, xte_s2)
+        preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_s2, xte_e)
         if (identical(eng, "ranger")) {
-          qm <- predict_base_engine(fit_s2, xte_s2, quantiles = c(0.05, 0.95))
+          qm <- predict_base_engine(fit_s2, xte_e, quantiles = c(0.05, 0.95))
           q_lo <- as.numeric(qm[, 1])
           q_hi <- as.numeric(qm[, 2])
         }
       }
     } else {
+      vg_tr <- get_val_groups(tr)
       rec <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
         recipes::step_impute_median(recipes::all_numeric_predictors()) |>
         recipes::step_zv(recipes::all_predictors()) |>
         recipes::prep(training = tr[, avail_preds, drop = FALSE])
       xtr <- recipes::bake(rec, new_data = NULL)
       xte <- recipes::bake(rec, new_data = te[, avail_preds, drop = FALSE])
+      xtr_raw <- fast_bake_recipe(
+        rec,
+        tr[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
+      xte_raw <- fast_bake_recipe(
+        rec,
+        te[, avail_preds, drop = FALSE],
+        impute = FALSE
+      )
       y_tr <- as.numeric(tr[[target_col]])
       w_tr <- make_weights(tr)
 
       for (eng in engines) {
+        xtr_e <- if (identical(eng, "ranger")) xtr else xtr_raw
+        xte_e <- if (identical(eng, "ranger")) xte else xte_raw
         fit_i <- fit_base_engine(
-          x_df = xtr,
+          x_df = xtr_e,
           y = y_tr,
           task = "regression",
           engine = eng,
           num_trees = num_trees,
           seed = seed + i * 10L,
           num_threads = num_threads,
-          case_weights = w_tr
+          case_weights = w_tr,
+          val_groups = vg_tr
         )
-        preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_i, xte)
+        preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_i, xte_e)
         if (identical(eng, "ranger")) {
-          qm <- predict_base_engine(fit_i, xte, quantiles = c(0.05, 0.95))
+          qm <- predict_base_engine(fit_i, xte_e, quantiles = c(0.05, 0.95))
           q_lo <- as.numeric(qm[, 1])
           q_hi <- as.numeric(qm[, 2])
         }
@@ -2534,18 +2954,25 @@ fit_structural_ensemble <- function(
       recipes::step_zv(recipes::all_predictors()) |>
       recipes::prep(training = tr_full[, avail_preds, drop = FALSE])
     x_s1_full <- recipes::bake(final_stage1_recipe, new_data = NULL)
+    x_s1_full_raw <- fast_bake_recipe(
+      final_stage1_recipe,
+      tr_full[, avail_preds, drop = FALSE],
+      impute = FALSE
+    )
     y_s1_full <- as.integer(as.numeric(tr_full[[target_col]]) > 0)
     w_s1_full <- make_weights(tr_full)
+    vg_s1_full <- get_val_groups(tr_full)
     final_stage1_fits <- purrr::map(engines, function(eng) {
       fit_base_engine(
-        x_df = x_s1_full,
+        x_df = if (identical(eng, "ranger")) x_s1_full else x_s1_full_raw,
         y = y_s1_full,
         task = "binary",
         engine = eng,
         num_trees = num_trees,
         seed = seed,
         num_threads = num_threads,
-        case_weights = w_s1_full
+        case_weights = w_s1_full,
+        val_groups = vg_s1_full
       )
     })
     names(final_stage1_fits) <- engines
@@ -2563,8 +2990,14 @@ fit_structural_ensemble <- function(
       recipes::step_zv(recipes::all_predictors()) |>
       recipes::prep(training = tr_s2_full[, avail_preds, drop = FALSE])
     x_full <- recipes::bake(rec_full, new_data = NULL)
+    x_full_raw <- fast_bake_recipe(
+      rec_full,
+      tr_s2_full[, avail_preds, drop = FALSE],
+      impute = FALSE
+    )
     y_full <- as.numeric(tr_s2_full[[target_col]])
     w_full <- make_weights(tr_s2_full)
+    vg_full <- get_val_groups(tr_s2_full)
   } else {
     rec_full <- recipes::recipe(
       ~.,
@@ -2574,20 +3007,27 @@ fit_structural_ensemble <- function(
       recipes::step_zv(recipes::all_predictors()) |>
       recipes::prep(training = tr_full[, avail_preds, drop = FALSE])
     x_full <- recipes::bake(rec_full, new_data = NULL)
+    x_full_raw <- fast_bake_recipe(
+      rec_full,
+      tr_full[, avail_preds, drop = FALSE],
+      impute = FALSE
+    )
     y_full <- as.numeric(tr_full[[target_col]])
     w_full <- make_weights(tr_full)
+    vg_full <- get_val_groups(tr_full)
   }
 
   final_fits <- purrr::map(engines, function(eng) {
     fit_base_engine(
-      x_df = x_full,
+      x_df = if (identical(eng, "ranger")) x_full else x_full_raw,
       y = y_full,
       task = "regression",
       engine = eng,
       num_trees = num_trees,
       seed = seed + 5L,
       num_threads = num_threads,
-      case_weights = w_full
+      case_weights = w_full,
+      val_groups = vg_full
     )
   })
   names(final_fits) <- engines
@@ -2611,6 +3051,7 @@ fit_structural_ensemble <- function(
     ensemble_method = ensemble_method,
     exact_only = use_exact_only,
     hurdle = isTRUE(hurdle),
+    native_gbdt_na = TRUE,
     lower_bound = lower_bound,
     upper_bound = upper_bound,
     block_size_m = splits_obj$block_size_m,
@@ -2681,6 +3122,7 @@ predict_structural_ensemble_df <- function(
   num_threads = NULL
 ) {
   preds_in <- new_df[, struct_model$predictor_cols, drop = FALSE]
+  native_na <- isTRUE(struct_model$native_gbdt_na)
   is_hurdle <- isTRUE(struct_model$hurdle) &&
     !is.null(struct_model$final_stage1_fits)
 
@@ -2696,7 +3138,20 @@ predict_structural_ensemble_df <- function(
 
   p1_ens <- NULL
   if (is_hurdle) {
-    x_s1 <- fast_bake_recipe(struct_model$final_stage1_recipe, preds_in)
+    x_s1 <- fast_bake_recipe(
+      struct_model$final_stage1_recipe,
+      preds_in,
+      impute = TRUE
+    )
+    x_s1_raw <- if (native_na) {
+      fast_bake_recipe(
+        struct_model$final_stage1_recipe,
+        preds_in,
+        impute = FALSE
+      )
+    } else {
+      x_s1
+    }
     s1_fits <- if (!is.null(hydrated$stage1)) {
       hydrated$stage1
     } else {
@@ -2706,15 +3161,21 @@ predict_structural_ensemble_df <- function(
     p1_ens <- numeric(nrow(x_s1))
     for (eng in names(w1)) {
       if (w1[[eng]] > 0) {
+        x_e <- if (identical(eng, "ranger")) x_s1 else x_s1_raw
         p1_ens <- p1_ens +
           w1[[eng]] *
-            predict_base_engine(s1_fits[[eng]], x_s1, num_threads = num_threads)
+            predict_base_engine(s1_fits[[eng]], x_e, num_threads = num_threads)
       }
     }
     p1_ens <- pmin(pmax(p1_ens, 0), 1)
   }
 
-  x_new <- fast_bake_recipe(struct_model$final_recipe, preds_in)
+  x_new <- fast_bake_recipe(struct_model$final_recipe, preds_in, impute = TRUE)
+  x_new_raw <- if (native_na) {
+    fast_bake_recipe(struct_model$final_recipe, preds_in, impute = FALSE)
+  } else {
+    x_new
+  }
   fits <- if (is_hurdle && !is.null(hydrated$stage2)) {
     hydrated$stage2
   } else if (!is_hurdle && !is.null(hydrated)) {
@@ -2727,9 +3188,10 @@ predict_structural_ensemble_df <- function(
   p_ens <- numeric(nrow(x_new))
   for (eng in names(w)) {
     if (w[[eng]] > 0) {
+      x_e <- if (identical(eng, "ranger")) x_new else x_new_raw
       p_ens <- p_ens +
         w[[eng]] *
-          predict_base_engine(fits[[eng]], x_new, num_threads = num_threads)
+          predict_base_engine(fits[[eng]], x_e, num_threads = num_threads)
     }
   }
 
@@ -2849,6 +3311,9 @@ fit_forest_mask_ensemble <- function(
       NULL
     }
   }
+  get_val_groups <- function(df) {
+    if ("plot_id" %in% names(df)) as.character(df$plot_id) else NULL
+  }
 
   id_cols <- intersect(
     c(
@@ -2888,6 +3353,7 @@ fit_forest_mask_ensemble <- function(
       )
     }
     w_tr <- make_weights(tr)
+    vg_tr <- get_val_groups(tr)
 
     rec <- recipes::recipe(~., data = tr[, avail_preds, drop = FALSE]) |>
       recipes::step_impute_median(recipes::all_numeric_predictors()) |>
@@ -2895,20 +3361,33 @@ fit_forest_mask_ensemble <- function(
       recipes::prep(training = tr[, avail_preds, drop = FALSE])
     xtr <- recipes::bake(rec, new_data = NULL)
     xte <- recipes::bake(rec, new_data = te_all[, avail_preds, drop = FALSE])
+    xtr_raw <- fast_bake_recipe(
+      rec,
+      tr[, avail_preds, drop = FALSE],
+      impute = FALSE
+    )
+    xte_raw <- fast_bake_recipe(
+      rec,
+      te_all[, avail_preds, drop = FALSE],
+      impute = FALSE
+    )
 
     preds_i <- list()
     for (eng in engines) {
+      xtr_e <- if (identical(eng, "ranger")) xtr else xtr_raw
+      xte_e <- if (identical(eng, "ranger")) xte else xte_raw
       fit_i <- fit_base_engine(
-        x_df = xtr,
+        x_df = xtr_e,
         y = y_tr,
         task = "binary",
         engine = eng,
         num_trees = num_trees,
         seed = seed + i * 10L,
         num_threads = num_threads,
-        case_weights = w_tr
+        case_weights = w_tr,
+        val_groups = vg_tr
       )
-      preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_i, xte)
+      preds_i[[paste0("pred_", eng)]] <- predict_base_engine(fit_i, xte_e)
     }
 
     dplyr::bind_cols(
@@ -3019,6 +3498,7 @@ fit_forest_mask_ensemble <- function(
     y_full <- y_full[keep_ex]
   }
   w_full <- make_weights(tr_full)
+  vg_full <- get_val_groups(tr_full)
 
   rec_full <- recipes::recipe(
     ~.,
@@ -3028,17 +3508,23 @@ fit_forest_mask_ensemble <- function(
     recipes::step_zv(recipes::all_predictors()) |>
     recipes::prep(training = tr_full[, avail_preds, drop = FALSE])
   x_full <- recipes::bake(rec_full, new_data = NULL)
+  x_full_raw <- fast_bake_recipe(
+    rec_full,
+    tr_full[, avail_preds, drop = FALSE],
+    impute = FALSE
+  )
 
   final_fits <- purrr::map(engines, function(eng) {
     fit_base_engine(
-      x_df = x_full,
+      x_df = if (identical(eng, "ranger")) x_full else x_full_raw,
       y = y_full,
       task = "binary",
       engine = eng,
       num_trees = num_trees,
       seed = seed,
       num_threads = num_threads,
-      case_weights = w_full
+      case_weights = w_full,
+      val_groups = vg_full
     )
   })
   names(final_fits) <- engines
@@ -3048,6 +3534,7 @@ fit_forest_mask_ensemble <- function(
     engines = engines,
     exact_weight = exact_weight,
     exact_only = use_exact_only,
+    native_gbdt_na = TRUE,
     cover_threshold = if (use_cover_thresh) as.numeric(cover_threshold) else 0,
     weights = weights,
     prob_threshold = prob_threshold,
@@ -3104,18 +3591,23 @@ predict_forest_mask_df <- function(
   hydrated = NULL,
   num_threads = NULL
 ) {
-  x_new <- fast_bake_recipe(
-    mask_model$final_recipe,
-    new_df[, mask_model$predictor_cols, drop = FALSE]
-  )
+  preds_in <- new_df[, mask_model$predictor_cols, drop = FALSE]
+  native_na <- isTRUE(mask_model$native_gbdt_na)
+  x_new <- fast_bake_recipe(mask_model$final_recipe, preds_in, impute = TRUE)
+  x_new_raw <- if (native_na) {
+    fast_bake_recipe(mask_model$final_recipe, preds_in, impute = FALSE)
+  } else {
+    x_new
+  }
   fits <- if (!is.null(hydrated)) hydrated else mask_model$final_fits
   w <- mask_model$weights
   p_ens <- numeric(nrow(x_new))
   for (eng in names(w)) {
     if (w[[eng]] > 0) {
+      x_e <- if (identical(eng, "ranger")) x_new else x_new_raw
       p_ens <- p_ens +
         w[[eng]] *
-          predict_base_engine(fits[[eng]], x_new, num_threads = num_threads)
+          predict_base_engine(fits[[eng]], x_e, num_threads = num_threads)
     }
   }
   pmin(pmax(p_ens, 0), 1)
@@ -3131,7 +3623,8 @@ fit_multiclass_engine <- function(
   num_trees = 300L,
   seed = 2026L,
   num_threads = 4L,
-  case_weights = NULL
+  case_weights = NULL,
+  val_groups = NULL
 ) {
   engine <- match.arg(engine)
   feat_names <- names(x_df)
@@ -3161,17 +3654,19 @@ fit_multiclass_engine <- function(
   x_mat <- as.matrix(x_df)
   storage.mode(x_mat) <- "double"
   y_int <- as.integer(y_fct) - 1L
-  use_es <- n_obs >= 500L && all(tabulate(as.integer(y_fct), nbins = k) >= 10L)
+  cls_cnt <- tabulate(as.integer(y_fct), nbins = k)
+  use_es <- n_obs >= 500L && sum(cls_cnt >= 10L) >= max(2L, k - 1L)
   max_rounds <- if (use_es) 400L else min(as.integer(num_trees), 180L)
   es_rounds <- 25L
 
   if (use_es) {
-    val_idx <- withr::with_seed(as.integer(seed) + 888L, {
-      unlist(lapply(seq_len(k), function(cl) {
-        idx_c <- which(as.integer(y_fct) == cl)
-        sample(idx_c, max(1L, as.integer(round(length(idx_c) * 0.15))))
-      }))
-    })
+    val_idx <- select_spatial_es_val_idx(
+      n_obs = n_obs,
+      y_vec = as.integer(y_fct),
+      task = "multiclass",
+      val_groups = val_groups,
+      seed = seed + 111L
+    )
     tr_idx <- setdiff(seq_len(n_obs), val_idx)
   }
 
@@ -3418,6 +3913,17 @@ fit_community_meta_classifier <- function(
     "prism_ppt",
     "prism_vpdmax_summer",
     "climate_aridity",
+    "prism800_cwd_mm",
+    "prism800_tmin_jan",
+    "prism800_ppt_winter_frac",
+    "hli",
+    "northness",
+    "hand_250m",
+    "valley_depth_1000m",
+    "twi_30m",
+    "naip_crown_contrast",
+    "s2_cire",
+    "ls_winter_ndvi",
     "ls_ndvi",
     "ls_d_ndvi_sum_fall",
     "ls_tc_wet",
@@ -3586,24 +4092,37 @@ fit_community_meta_classifier <- function(
       recipes::prep(training = tr[, meta_cols, drop = FALSE])
     xtr <- recipes::bake(rec, new_data = NULL)
     xte <- recipes::bake(rec, new_data = te[, meta_cols, drop = FALSE])
+    xtr_raw <- fast_bake_recipe(
+      rec,
+      tr[, meta_cols, drop = FALSE],
+      impute = FALSE
+    )
+    xte_raw <- fast_bake_recipe(
+      rec,
+      te[, meta_cols, drop = FALSE],
+      impute = FALSE
+    )
     y_fct <- factor(tr$dominant_tree_group, levels = lvls)
     w_tr <- if (!is.null(w_dom_all)) w_dom_all[in_tr] else NULL
+    vg_tr <- tr$fold
 
     for (eng in engines) {
+      xtr_e <- if (identical(eng, "ranger")) xtr else xtr_raw
+      xte_e <- if (identical(eng, "ranger")) xte else xte_raw
       fit_i <- fit_multiclass_engine(
-        x_df = xtr,
+        x_df = xtr_e,
         y_fct = y_fct,
         engine = eng,
         num_trees = num_trees,
         seed = seed + match(f, all_folds) * 10L,
         num_threads = num_threads,
-        case_weights = w_tr
+        case_weights = w_tr,
+        val_groups = vg_tr
       )
-      eng_probs_all[[eng]][in_te, ] <- predict_multiclass_engine(fit_i, xte)
+      eng_probs_all[[eng]][in_te, ] <- predict_multiclass_engine(fit_i, xte_e)
     }
   }
 
-  prob_ens_all <- Reduce(`+`, eng_probs_all) / length(engines)
   dom_mask_in_eval <- if (use_forest_only) {
     !is.na(eval_oof_df$dominant_tree_group) &
       eval_oof_df$dominant_tree_group != "non_forest"
@@ -3613,7 +4132,54 @@ fit_community_meta_classifier <- function(
   eng_probs <- lapply(eng_probs_all, function(m) {
     m[dom_mask_in_eval, , drop = FALSE]
   })
+
+  # Nested-OOF multiclass log-loss convex simplex weights across engines
+  prob_ens_all <- matrix(
+    0.0,
+    nrow = nrow(eval_oof_df),
+    ncol = k,
+    dimnames = list(NULL, lvls)
+  )
+  for (f in unique(eval_oof_df$fold)) {
+    in_f <- eval_oof_df$fold == f
+    out_dom <- dom_df$fold != f
+    w_f <- fit_convex_multiclass_weights(
+      lapply(eng_probs, function(m) m[out_dom, , drop = FALSE]),
+      dom_df$dominant_tree_group[out_dom],
+      lvls
+    )
+    blended_f <- matrix(
+      0.0,
+      nrow = sum(in_f),
+      ncol = k,
+      dimnames = list(NULL, lvls)
+    )
+    for (eng in engines) {
+      if (w_f[[eng]] > 0) {
+        blended_f <- blended_f +
+          w_f[[eng]] * eng_probs_all[[eng]][in_f, , drop = FALSE]
+      }
+    }
+    prob_ens_all[in_f, ] <- blended_f
+  }
   prob_ens <- prob_ens_all[dom_mask_in_eval, , drop = FALSE]
+  meta_weights <- fit_convex_multiclass_weights(
+    eng_probs,
+    dom_df$dominant_tree_group,
+    lvls
+  )
+
+  # Compute class_priors strictly on in_pilot_aoi == TRUE when available so
+  # +50 km buffer rangeland skew does not inflate priors inside the pilot AOI.
+  sr_prior_mask <- if (
+    "in_pilot_aoi" %in%
+      names(dom_df) &&
+      any(!is.na(dom_df$in_pilot_aoi) & dom_df$in_pilot_aoi)
+  ) {
+    !is.na(dom_df$in_pilot_aoi) & dom_df$in_pilot_aoi
+  } else {
+    rep(TRUE, nrow(dom_df))
+  }
 
   apply_prior_rule <- function(
     pmat,
@@ -3625,7 +4191,10 @@ fit_community_meta_classifier <- function(
     pred_cls <- character(nrow(pmat))
     for (f in unique(fold_vec)) {
       in_f <- fold_vec == f
-      out_ref <- ref_fold_vec != f
+      out_ref <- (ref_fold_vec != f) & sr_prior_mask
+      if (!any(out_ref)) {
+        out_ref <- ref_fold_vec != f
+      }
       w_out <- if (!is.null(w_dom_all)) w_dom_all[out_ref] else NULL
       pi_f <- as.numeric(calc_weighted_priors(truth_vec[out_ref], w_out))
       scores <- if (alpha > 0) {
@@ -3716,18 +4285,28 @@ fit_community_meta_classifier <- function(
     recipes::step_zv(recipes::all_predictors()) |>
     recipes::prep(training = dom_df[, meta_cols, drop = FALSE])
   x_full <- recipes::bake(rec_full, new_data = NULL)
+  x_full_raw <- fast_bake_recipe(
+    rec_full,
+    dom_df[, meta_cols, drop = FALSE],
+    impute = FALSE
+  )
   y_full <- factor(dom_df$dominant_tree_group, levels = lvls)
-  class_priors <- calc_weighted_priors(dom_df$dominant_tree_group, w_dom_all)
+  w_prior_sr <- if (!is.null(w_dom_all)) w_dom_all[sr_prior_mask] else NULL
+  class_priors <- calc_weighted_priors(
+    dom_df$dominant_tree_group[sr_prior_mask],
+    w_prior_sr
+  )
 
   final_fits <- purrr::map(engines, function(eng) {
     fit_multiclass_engine(
-      x_df = x_full,
+      x_df = if (identical(eng, "ranger")) x_full else x_full_raw,
       y_fct = y_full,
       engine = eng,
       num_trees = num_trees,
       seed = seed,
       num_threads = num_threads,
-      case_weights = w_dom_all
+      case_weights = w_dom_all,
+      val_groups = dom_df$fold
     )
   })
   names(final_fits) <- engines
@@ -3738,6 +4317,8 @@ fit_community_meta_classifier <- function(
     prior_adjust_alpha = prior_adjust_alpha,
     exact_weight = as.numeric(exact_weight),
     forest_only = use_forest_only,
+    native_gbdt_na = TRUE,
+    weights = meta_weights,
     meta_cols = meta_cols,
     anchor_cols = avail_anchors,
     group_ids = group_ids,
@@ -3871,18 +4452,41 @@ predict_community_meta_df <- function(
   hydrated = NULL,
   num_threads = NULL
 ) {
-  x_new <- fast_bake_recipe(
-    meta_model$final_recipe,
-    meta_df[, meta_model$meta_cols, drop = FALSE]
-  )
+  preds_in <- meta_df[, meta_model$meta_cols, drop = FALSE]
+  native_na <- isTRUE(meta_model$native_gbdt_na)
+  x_new <- fast_bake_recipe(meta_model$final_recipe, preds_in, impute = TRUE)
+  x_new_raw <- if (native_na) {
+    fast_bake_recipe(meta_model$final_recipe, preds_in, impute = FALSE)
+  } else {
+    x_new
+  }
   fits <- if (!is.null(hydrated)) hydrated else meta_model$final_fits
-  prob_list <- purrr::map(
-    fits,
-    predict_multiclass_engine,
-    x_df = x_new,
-    num_threads = num_threads
-  )
-  prob_ens <- Reduce(`+`, prob_list) / length(prob_list)
+  eng_names <- names(fits)
+  prob_list <- purrr::map(eng_names, function(eng) {
+    x_e <- if (identical(eng, "ranger")) x_new else x_new_raw
+    predict_multiclass_engine(
+      fits[[eng]],
+      x_df = x_e,
+      num_threads = num_threads
+    )
+  })
+  names(prob_list) <- eng_names
+  w <- meta_model$weights
+  if (!is.null(w) && all(eng_names %in% names(w))) {
+    prob_ens <- matrix(
+      0.0,
+      nrow = nrow(x_new),
+      ncol = length(meta_model$class_levels),
+      dimnames = list(NULL, meta_model$class_levels)
+    )
+    for (eng in eng_names) {
+      if (w[[eng]] > 0) {
+        prob_ens <- prob_ens + w[[eng]] * prob_list[[eng]]
+      }
+    }
+  } else {
+    prob_ens <- Reduce(`+`, prob_list) / length(prob_list)
+  }
 
   lvls <- meta_model$class_levels
   alpha <- if (!is.null(meta_model$prior_adjust_alpha)) {

@@ -216,13 +216,18 @@ test_that("assemble_training_table harmonizes tree_height_m and computes all 15 
     prism800_tmean = 3.5,
     prism800_vpdmax = 16.5,
     naip_crown_contrast = 1.2,
-    naip_ndvi_mean = 0.55
+    naip_ndvi_mean = 0.55,
+    ls_spring_ndvi = c(NA_real_, 0.25, 0.30, NA_real_, 0.40),
+    mtbs_years_since_fire = c(NA_real_, 4.0, NA_real_, 12.0, NA_real_)
   )
 
   tbl <- assemble_training_table(plots, list(covs), use_fia_plot_topo = FALSE)
 
   # Harmonized tree_height_m: treed FIA & NEON preserved, treeless FIA/AIM = 0, treed AIM = NA
   expect_equal(tbl$tree_height_m, c(18.5, 0.0, 0.0, NA_real_, 22.0))
+  # Unburned MTBS NA becomes monotonic ceiling 100; spring snow-masked flag tracks NA
+  expect_equal(tbl$mtbs_years_since_fire, c(100.0, 4.0, 100.0, 12.0, 100.0))
+  expect_equal(tbl$ls_spring_snow_masked, c(1, 0, 0, 1, 0))
 
   # All 15 derived ecological features present and finite
   expect_true(all(ecological_feature_names() %in% names(tbl)))

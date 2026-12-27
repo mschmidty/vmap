@@ -294,4 +294,47 @@ test_that("fit_tree_hurdle_group trains 3-engine ensemble and derive_community_p
   expect_false(is.null(m_cov$cv_metrics_sr))
   expect_false(is.null(m_hgt$temporal_metrics_unseen))
   expect_false(is.null(m_meta_dec$temporal_metrics_unseen))
+  expect_equal(sum(m_meta_dec$weights), 1.0, tolerance = 1e-8)
+  expect_true(isTRUE(m_meta_dec$native_gbdt_na))
+})
+
+test_that("Step 3 spatial early-stop splitting, native NA baking, and multiclass stacking work cleanly", {
+  # Disjoint spatial fold holdout never shares a fold or plot_id across train & val
+  folds <- rep(1:4, each = 50L)
+  y_bin <- rep(c(0L, 1L), length.out = 200L)
+  val_idx <- select_spatial_es_val_idx(
+    n_obs = 200L,
+    y_vec = y_bin,
+    task = "binary",
+    val_groups = folds,
+    seed = 42L
+  )
+  tr_idx <- setdiff(seq_len(200L), val_idx)
+  expect_length(intersect(unique(folds[val_idx]), unique(folds[tr_idx])), 0L)
+  expect_equal(length(val_idx), 50L)
+
+  # fast_bake_recipe preserves NAs when impute = FALSE and imputes when impute = TRUE
+  df_tr <- tibble::tibble(a = c(1, 2, NA, 4, 5), b = c(10, 20, 30, NA, 50))
+  rec <- recipes::recipe(~., data = df_tr) |>
+    recipes::step_impute_median(recipes::all_numeric_predictors()) |>
+    recipes::step_zv(recipes::all_predictors()) |>
+    recipes::prep(training = df_tr)
+  b_imp <- fast_bake_recipe(rec, df_tr, impute = TRUE)
+  b_raw <- fast_bake_recipe(rec, df_tr, impute = FALSE)
+  expect_false(anyNA(b_imp))
+  expect_true(is.na(b_raw$a[[3]]) && is.na(b_raw$b[[4]]))
+
+  # Multiclass convex weights favor calibrated model over uniform noise
+  lvls <- c("a", "b", "c")
+  truth <- rep(lvls, each = 40L)
+  p_good <- matrix(0.1, nrow = 120L, ncol = 3L, dimnames = list(NULL, lvls))
+  p_good[cbind(seq_len(120L), match(truth, lvls))] <- 0.8
+  p_bad <- matrix(1 / 3, nrow = 120L, ncol = 3L, dimnames = list(NULL, lvls))
+  w_mc <- fit_convex_multiclass_weights(
+    list(good = p_good, bad = p_bad),
+    truth,
+    lvls
+  )
+  expect_equal(sum(w_mc), 1.0, tolerance = 1e-8)
+  expect_gt(w_mc[["good"]], 0.9)
 })

@@ -506,7 +506,8 @@ ecological_feature_names <- function() {
     "prism_ppt_anom",
     "prism_tmean_anom",
     "prism_vpdmax_anom",
-    "naip_crown_x_ndvi"
+    "naip_crown_x_ndvi",
+    "ls_spring_snow_masked"
   )
 }
 
@@ -651,6 +652,14 @@ compute_ecological_features <- function(x) {
   if (all(c("naip_crown_contrast", "naip_ndvi_mean") %in% nm)) {
     x$naip_crown_x_ndvi <- as.numeric(x$naip_crown_contrast) *
       as.numeric(x$naip_ndvi_mean)
+  }
+  if ("mtbs_years_since_fire" %in% nm) {
+    ysf <- as.numeric(x$mtbs_years_since_fire)
+    ysf[is.na(ysf)] <- 100.0
+    x$mtbs_years_since_fire <- ysf
+  }
+  if ("ls_spring_ndvi" %in% nm) {
+    x$ls_spring_snow_masked <- as.numeric(is.na(x$ls_spring_ndvi))
   }
 
   x
