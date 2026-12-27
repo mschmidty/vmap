@@ -15,22 +15,32 @@ cross-validation** (plus a `2024+` temporal holdout) so no remeasurement
 or nearby plot ever leaks between training and validation.
 
 This page plots how every accuracy, calibration, and uncertainty metric
-evolved across **all 17 pilot iterations**, paired with a plain-English
+evolved across **all 21 pilot iterations**, paired with a plain-English
 guide to what each metric measures, how to interpret it, and which
 modeling changes moved the needle most.
 
-> **Note on Iterations 14–17 (`+50 km Buffer` + `BLM LMF/Riparian` +
-> `NEON` + `Bayes 0.50 Decoupled Mask`):** Iterations 1–13 evaluate
-> strictly on plots inside the Southern Rockies polygon (`N = 1,671` →
-> `5,302`). Iterations 14–17 add exact-coordinate BLM TerrADat, LMF,
-> Riparian AIM, and NEON woody plots (`N = 11,023` pre-2024 train
-> plots). At Iteration 17, switching to a **Bayes `0.50` USFS `≥10%`
-> exact-only 30 m forest mask + decoupled 11-class conditional species
-> meta-classifier** cuts green-meadow false positives in half
-> (`19.9% → 9.5%`) and lifts consistent-USFS (`≥10%`) exact accuracy to
-> **`80.1%`** (`75.4%` strict SR), while ledger `dom_acc` appears lower
-> only because `946` sparse `1–9%` cover plots retain tree labels in the
-> legacy `>0%` target column.
+> **Note on Iterations 14–21 (`+50 km Buffer`, `NEON`, and
+> `Milestones 1–3`):** Iterations 1–13 evaluate strictly on plots inside
+> the Southern Rockies polygon (`N = 1,671` → `5,302`). Iterations 14–17
+> add exact-coordinate BLM TerrADat, LMF, Riparian AIM, and NEON woody
+> plots (`N = 11,044` pre-2024 train plots) and switch to a **Bayes
+> `0.50` USFS `≥10%` exact-only 30 m forest mask + decoupled 11-class
+> conditional species meta-classifier**. **Iteration 18 (Milestone 1)**
+> aligns sparse `1–9%` AIM dominant labels to USFS `≥10%` and adds
+> adaptive early-stopped `lightgbm`/`xgboost` tuning, jumping 12-class
+> temporal holdout accuracy to `76.7%`. **Iteration 19 (Milestone 2)**
+> adds 32 biophysical predictors (800 m PRISM CWD, 3DEP hydrologic
+> TWI/HAND, and 1.2 m NAIP crown-shadow texture), driving strict
+> Southern Rockies exact cover RMSE below `9%` (`8.99%`), forest mask
+> ROC-AUC to `0.9807`, 12-class temporal accuracy to **`78.4%`**, and
+> 11-class within-forest temporal accuracy to **`66.9%` (`0.576`
+> Macro-F1)**. **Iteration 20 (Milestone 3 ablation)** tested ingesting
+> `1,386` historical (`2000–2009`) NPS/USFS LFRDB plots, which degraded
+> untouched `>=2024` temporal holdout accuracy (`78.4% → 77.7%`;
+> forest-only `66.9% → 65.3%`) because `79%` clustered in two National
+> Parks (`RMNP` + `Curecanti`) surveyed before Colorado’s `2005–2011`
+> bark-beetle epidemic; **Iteration 21** cleanly disables historical
+> LFRDB (`include_lfrdb: false`) to restore the Milestone 2 champion.
 
 ### Iteration Index
 
@@ -53,6 +63,10 @@ modeling changes moved the needle most.
 | 15 | \+ BLM LMF & Riparian AIM Exact Plots | 10,448 | 175 | `9e61e` |
 | 16 | Drop Riparian BA Outliers + Exact-Weighted Species & Meta (2x) | 10,448 | 175 | `5c2f7` |
 | 17 | \+ NEON Exact Plots, Bayes 0.50 Forest Mask & Decoupled Species Meta | 11,023 | 175 | `360c7` |
+| 18 | Milestone 1: USFS \>=10% Label Alignment + Tuned Early-Stopped Boosters | 11,044 | 175 | `19efd` |
+| 19 | Milestone 2: + PRISM 800m CWD, 3DEP Hydro TWI/HAND & NAIP 1m Texture | 11,044 | 207 | `56f8d` |
+| 20 | Milestone 3: + Undisturbed Exact LFRDB NPS/USFS Forest Plots | 12,392 | 207 | `000dc` |
+| 21 | Restore Milestone 2 Champion (Exclude 2000-2009 LFRDB) | 11,044 | 207 | `a3627` |
 
 ------------------------------------------------------------------------
 
