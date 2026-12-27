@@ -605,6 +605,43 @@ list(
     format = "file"
   ),
 
+  # Milestone 2 high-signal biophysical covariates (incremental)
+  tar_target(
+    staged_cov_prism800,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_prism800.qs2"),
+      extract_fn = extract_prism800_at_plots
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_3dep_hydro,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_3dep_hydro.qs2"),
+      extract_fn = extract_3dep_hydro_at_plots,
+      workers = 8L,
+      stac_url = data_config$data_sources$dem_3dep$stac_url,
+      collection = data_config$data_sources$dem_3dep$collection,
+      gsd = data_config$data_sources$dem_3dep$gsd
+    ),
+    format = "file"
+  ),
+  tar_target(
+    staged_cov_naip,
+    extract_incremental_covariate(
+      plots_sf = extract_target_plots,
+      out_path = file.path(data_config$processed_dir, "cov_naip.qs2"),
+      extract_fn = extract_naip_texture_at_plots,
+      min_year = 2019L,
+      max_year = 2025L,
+      overview_level = 1L,
+      workers = 12L
+    ),
+    format = "file"
+  ),
+
   # 9x9 km aligned 30m smoke-tile covariate COG stack for prediction verification
   tar_target(
     smoke_cov_stack_2024,

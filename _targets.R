@@ -161,7 +161,14 @@ tree_predictor_cols <- c(
   "ls_d_tc_wet_sum_fall",
   "s1_vh_x_ndvi",
   "s1_rvi_x_cire",
-  "s1_vh_x_tcw"
+  "s1_vh_x_tcw",
+  prism800_feature_names(),
+  hydro_feature_names(),
+  naip_feature_names(),
+  "prism_ppt_anom",
+  "prism_tmean_anom",
+  "prism_vpdmax_anom",
+  "naip_crown_x_ndvi"
 )
 
 # Full 175-predictor set (sharp 30 m + focal + 10-yr trajectory + GEDI) used for
@@ -249,7 +256,10 @@ list(
           "cov_s1_summer_focal.qs2",
           "cov_3dep_focal.qs2",
           "cov_landsat_trajectory.qs2",
-          "cov_gedi.qs2"
+          "cov_gedi.qs2",
+          "cov_prism800.qs2",
+          "cov_3dep_hydro.qs2",
+          "cov_naip.qs2"
         )
       )
       present <- paths[file.exists(paths)]

@@ -210,7 +210,13 @@ test_that("assemble_training_table harmonizes tree_height_m and computes all 15 
     s1_vh_db_f500 = -13.5,
     gedi_rh50_mean = 10.0,
     gedi_rh98_mean = 20.0,
-    gedi_cover_mean = 0.65
+    gedi_cover_mean = 0.65,
+    prism_vpdmax = 18.0,
+    prism800_ppt = 550.0,
+    prism800_tmean = 3.5,
+    prism800_vpdmax = 16.5,
+    naip_crown_contrast = 1.2,
+    naip_ndvi_mean = 0.55
   )
 
   tbl <- assemble_training_table(plots, list(covs), use_fia_plot_topo = FALSE)

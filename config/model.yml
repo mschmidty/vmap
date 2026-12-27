@@ -70,7 +70,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "Milestone 1: USFS >=10% Label Alignment + Tuned Early-Stopped Boosters"
+  run_label: "Milestone 2: + PRISM 800m CWD, 3DEP Hydro TWI/HAND & NAIP 1m Texture"
   max_versions: 10
 
 terra:

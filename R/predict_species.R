@@ -366,6 +366,48 @@ build_covariate_stack_tile <- function(
     paths <- c(paths, gedi = gedi_path)
   }
 
+  prism800_target <- file.path(out_dir, "prism800_normals.tif")
+  prism800_ok <- file.exists(prism800_target) &&
+    all(prism800_feature_names() %in% names(terra::rast(prism800_target)))
+  prism800_path <- if (prism800_ok) {
+    prism800_target
+  } else {
+    build_prism800_raster_stack(
+      template_grid = template_grid,
+      out_path = prism800_target
+    )
+  }
+  paths <- c(paths, prism800 = prism800_path)
+
+  hydro_target <- file.path(out_dir, "dem_hydro_30m.tif")
+  hydro_ok <- file.exists(hydro_target) &&
+    all(hydro_feature_names() %in% names(terra::rast(hydro_target)))
+  hydro_path <- if (hydro_ok) {
+    hydro_target
+  } else {
+    build_3dep_hydro_raster_stack(
+      template_grid = template_grid,
+      out_path = hydro_target,
+      stac_url = config$data_sources$dem_3dep$stac_url,
+      collection = config$data_sources$dem_3dep$collection,
+      gsd = config$data_sources$dem_3dep$gsd
+    )
+  }
+  paths <- c(paths, hydro = hydro_path)
+
+  naip_target <- file.path(out_dir, "naip_texture_30m.tif")
+  naip_ok <- file.exists(naip_target) &&
+    all(naip_feature_names() %in% names(terra::rast(naip_target)))
+  naip_path <- if (naip_ok) {
+    naip_target
+  } else {
+    build_naip_texture_tile(
+      template_grid = template_grid,
+      out_path = naip_target
+    )
+  }
+  paths <- c(paths, naip = naip_path)
+
   purrr::walk(paths, function(p) {
     assert_grid_aligned(terra::rast(p), template_grid, check_extent = TRUE)
   })

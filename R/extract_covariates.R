@@ -485,7 +485,11 @@ ecological_feature_names <- function() {
     "ls_d_tc_wet_sum_fall_f500",
     "s1_vh_x_tcw_f500",
     "gedi_canopy_ratio",
-    "gedi_rh98_x_cover"
+    "gedi_rh98_x_cover",
+    "prism_ppt_anom",
+    "prism_tmean_anom",
+    "prism_vpdmax_anom",
+    "naip_crown_x_ndvi"
   )
 }
 
@@ -615,6 +619,21 @@ compute_ecological_features <- function(x) {
   if (all(c("gedi_rh98_mean", "gedi_cover_mean") %in% nm)) {
     x$gedi_rh98_x_cover <- as.numeric(x$gedi_rh98_mean) *
       as.numeric(x$gedi_cover_mean)
+  }
+  if (all(c("prism_ppt", "prism800_ppt") %in% nm)) {
+    x$prism_ppt_anom <- as.numeric(x$prism_ppt) - as.numeric(x$prism800_ppt)
+  }
+  if (all(c("prism_tmean", "prism800_tmean") %in% nm)) {
+    x$prism_tmean_anom <- as.numeric(x$prism_tmean) -
+      as.numeric(x$prism800_tmean)
+  }
+  if (all(c("prism_vpdmax", "prism800_vpdmax") %in% nm)) {
+    x$prism_vpdmax_anom <- as.numeric(x$prism_vpdmax) -
+      as.numeric(x$prism800_vpdmax)
+  }
+  if (all(c("naip_crown_contrast", "naip_ndvi_mean") %in% nm)) {
+    x$naip_crown_x_ndvi <- as.numeric(x$naip_crown_contrast) *
+      as.numeric(x$naip_ndvi_mean)
   }
 
   x
