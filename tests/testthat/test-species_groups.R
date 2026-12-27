@@ -4,50 +4,79 @@ test_that("assign_tree_species_groups maps codes, varieties, genera, FIA groups,
   )
 
   sp <- tibble::tibble(
-    plot_id = paste0("p:", 1:7),
-    source = c("fia", "fia", "blm_aim", "blm_aim", "fia", "fia", "blm_aim"),
-    source_plot_id = paste0("sp:", 1:7),
+    plot_id = paste0("p:", 1:11),
+    source = c(
+      "fia",
+      "fia",
+      "blm_aim",
+      "blm_aim",
+      "fia",
+      "fia",
+      "blm_aim",
+      "blm_aim",
+      "blm_aim",
+      "blm_aim",
+      "blm_aim"
+    ),
+    source_plot_id = paste0("sp:", 1:11),
     obs_year = 2023L,
     species_code = c(
       "ABLA",
       "ABLAA",
       "PIED",
       "ARTR2",
-      "UNKN1",
+      "JUSC2",
       "UNKN2",
-      "BRTE"
+      "BRTE",
+      "JUCO6",
+      "PRVI",
+      "QUTU2",
+      "QUGAG"
     ),
     scientific_name = c(
       "Abies lasiocarpa",
       "Abies lasiocarpa",
       "Pinus edulis",
       "Artemisia tridentata",
-      "Juniperus mystery",
+      "Juniperus scopulorum",
       "Mystery hardwood",
-      "Bromus tectorum"
+      "Bromus tectorum",
+      "Juniperus communis",
+      "Prunus virginiana",
+      "Quercus turbinella",
+      "Quercus gambelii var. gambelii"
     ),
     presence = 1L,
-    cover_pct = c(NA, NA, 15, 30, NA, NA, 20),
-    basal_area_m2_ha = c(5, 4, NA, NA, 3, 2, NA),
+    cover_pct = c(NA, NA, 15, 30, NA, NA, 20, 12, 8, 10, 18),
+    basal_area_m2_ha = c(5, 4, NA, NA, 3, 2, NA, NA, NA, NA, NA),
     fia_w_spgrpcd = c(
       12L,
       12L,
       NA_integer_,
       NA_integer_,
-      NA_integer_,
+      23L,
       47L,
+      NA_integer_,
+      NA_integer_,
+      NA_integer_,
+      NA_integer_,
       NA_integer_
     )
   )
 
   out <- assign_tree_species_groups(sp, defs)
 
-  expect_equal(out$group_id[1:2], c("subalpine_fir", "subalpine_fir"))
-  expect_equal(out$group_id[[3]], "pinyon_pine")
+  expect_equal(out$group_id[1:2], c("spruce_fir", "spruce_fir"))
+  expect_equal(out$group_id[[3]], "pinyon_juniper")
   expect_true(is.na(out$group_id[[4]]))
-  expect_equal(out$group_id[[5]], "juniper")
+  expect_equal(out$group_id[[5]], "pinyon_juniper")
   expect_equal(out$group_id[[6]], "other_western_hardwood")
   expect_true(is.na(out$group_id[[7]]))
+  # Prostrate/shrub taxa excluded from tree groups; tree-form QUGAG retained
+  expect_true(is.na(out$group_id[[8]]))
+  expect_true(is.na(out$group_id[[9]]))
+  expect_true(is.na(out$group_id[[10]]))
+  expect_equal(out$group_id[[11]], "western_oak")
 })
 
 test_that("build_tree_group_targets handles AIM LPI non-hits, zero-tree plots, and rare rollup", {
@@ -93,7 +122,7 @@ test_that("build_tree_group_targets handles AIM LPI non-hits, zero-tree plots, a
     fia_w_spgrpcd = c(18L, 18L, 18L, 21L, NA_integer_, NA_integer_)
   )
 
-  # Require >= 2 presence & >= 2 BA plots -> engelmann_spruce survives, lodgepole_pine rolls up
+  # Require >= 2 presence & >= 2 BA plots -> spruce_fir survives, lodgepole_pine rolls up
   res <- build_tree_group_targets(
     plots_sf,
     sp,
@@ -103,25 +132,25 @@ test_that("build_tree_group_targets handles AIM LPI non-hits, zero-tree plots, a
     aim_treed_nonhit_as_na = TRUE
   )
 
-  expect_equal(res$active_groups$group_id, "engelmann_spruce")
+  expect_equal(res$active_groups$group_id, "spruce_fir")
   expect_true("lodgepole_pine" %in% res$rolled_up_groups)
 
   pt <- res$plot_targets
   # FIA zero-tree plot f4 has pres = 0, ba = 0, dominant = non_forest
   f4 <- pt[pt$source_plot_id == "f4", ]
-  expect_equal(f4$pres_engelmann_spruce, 0L)
-  expect_equal(f4$ba_engelmann_spruce, 0.0)
+  expect_equal(f4$pres_spruce_fir, 0L)
+  expect_equal(f4$ba_spruce_fir, 0.0)
   expect_equal(f4$dominant_tree_group, "non_forest")
 
-  # Treed AIM plot a1 (non-hit for engelmann_spruce) has NA presence & NA BA
+  # Treed AIM plot a1 (non-hit for spruce_fir) has NA presence & NA BA
   a1 <- pt[pt$source_plot_id == "a1", ]
-  expect_true(is.na(a1$pres_engelmann_spruce))
-  expect_true(is.na(a1$ba_engelmann_spruce))
+  expect_true(is.na(a1$pres_spruce_fir))
+  expect_true(is.na(a1$ba_spruce_fir))
 
   # Treeless AIM plot a2 has 0 presence, NA BA, dominant = non_forest
   a2 <- pt[pt$source_plot_id == "a2", ]
-  expect_equal(a2$pres_engelmann_spruce, 0L)
-  expect_true(is.na(a2$ba_engelmann_spruce))
+  expect_equal(a2$pres_spruce_fir, 0L)
+  expect_true(is.na(a2$ba_spruce_fir))
   expect_equal(a2$dominant_tree_group, "non_forest")
 
   # Riparian AIM excludes narrow-belt BA spikes from total_tree_ba_m2_ha
@@ -151,10 +180,68 @@ test_that("build_tree_group_targets handles AIM LPI non-hits, zero-tree plots, a
   r1 <- pt_r[pt_r$source_plot_id == "r1", ]
   r2 <- pt_r[pt_r$source_plot_id == "r2", ]
   expect_true(is.na(r1$total_tree_ba_m2_ha))
-  expect_true(is.na(r1$pres_engelmann_spruce))
+  expect_true(is.na(r1$pres_spruce_fir))
   expect_true(is.na(r2$total_tree_ba_m2_ha))
-  expect_equal(r2$pres_engelmann_spruce, 0L)
+  expect_equal(r2$pres_spruce_fir, 0L)
   expect_equal(r2$dominant_tree_group, "non_forest")
+
+  # Presence fallback rescues cottonwood_riparian with stage2_ba_fallback = TRUE,
+  # and dominant_cover_threshold = 10 applies to FIA sparse (<10%) and regenerating stands
+  cw_plots <- tibble::tibble(
+    plot_id = c("aim:c1", "aim:c2", "fia:sparse", "fia:regen"),
+    source = c("blm_aim", "blm_aim", "fia", "fia"),
+    source_plot_id = c("c1", "c2", "fs1", "fr1"),
+    obs_year = 2023L,
+    owngrpcd = c(NA_integer_, NA_integer_, 10L, 10L),
+    cover_tree_pct = c(30, 25, 5, 25),
+    x = seq(-806000, -803000, length.out = 4),
+    y = rep(1928000, 4)
+  ) |>
+    sf::st_as_sf(coords = c("x", "y"), crs = "EPSG:5070")
+
+  cw_sp <- tibble::tibble(
+    plot_id = c("aim:c1", "aim:c2", "fia:sparse", "fia:regen"),
+    source = c("blm_aim", "blm_aim", "fia", "fia"),
+    source_plot_id = c("c1", "c2", "fs1", "fr1"),
+    obs_year = 2023L,
+    species_code = c("POAN3", "PODE3", "PIEN", "PIEN"),
+    scientific_name = c(
+      "Populus angustifolia",
+      "Populus deltoides",
+      "Picea engelmannii",
+      "Picea engelmannii"
+    ),
+    presence = 1L,
+    cover_pct = c(25, 20, NA_real_, 100.0),
+    basal_area_m2_ha = c(NA_real_, NA_real_, 3.0, 0.0),
+    fia_w_spgrpcd = c(NA_integer_, NA_integer_, 18L, 18L)
+  )
+
+  res_fb <- build_tree_group_targets(
+    dplyr::bind_rows(plots_sf, cw_plots),
+    dplyr::bind_rows(sp, cw_sp),
+    defs,
+    min_plots_presence = 3L,
+    min_plots_ba = 3L,
+    min_plots_presence_fallback = 2L,
+    dominant_cover_threshold = 10
+  )
+  expect_true("cottonwood_riparian" %in% res_fb$active_groups$group_id)
+  cw_row <- res_fb$active_groups[
+    res_fb$active_groups$group_id == "cottonwood_riparian",
+  ]
+  expect_true(cw_row$stage2_ba_fallback)
+  pt_fb <- res_fb$plot_targets
+  # Sparse FIA (<10% cover, nonzero BA) gets dominant = non_forest but keeps pres=1 & BA=3
+  fs1 <- pt_fb[pt_fb$source_plot_id == "fs1", ]
+  expect_equal(fs1$dominant_tree_group, "non_forest")
+  expect_equal(fs1$pres_spruce_fir, 1L)
+  expect_equal(fs1$ba_spruce_fir, 3.0)
+  # Regenerating FIA (>=10% cover, 0 TREE BA, seedling stem share) gets spruce_fir dominant
+  fr1 <- pt_fb[pt_fb$source_plot_id == "fr1", ]
+  expect_equal(fr1$dominant_tree_group, "spruce_fir")
+  expect_equal(fr1$pres_spruce_fir, 1L)
+  expect_equal(fr1$total_tree_ba_m2_ha, 0.0)
 })
 
 test_that("extract_fia_sqlite extracts owngrpcd, published topography, and W_SPGRPCD", {
@@ -262,7 +349,7 @@ test_that("assign_tree_species_groups matches binomial scientific names and fetc
     basal_area_m2_ha = NA_real_
   )
   mapped <- assign_tree_species_groups(sp_sci, defs)
-  expect_equal(mapped$group_id, c("ponderosa_jeffrey_pine", "engelmann_spruce"))
+  expect_equal(mapped$group_id, c("ponderosa_jeffrey_pine", "spruce_fir"))
 
   # Synthetic LFRDB CSV fixture testing 1e18 rescaling, MTBS burn filter, and JUCO6 exclusion
   tmp_dir <- tempfile("lfrdb_test_")

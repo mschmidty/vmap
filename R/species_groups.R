@@ -31,6 +31,9 @@ load_tree_species_groups <- function(path = "config/tree_species_groups.yml") {
         g$scientific_names
       )))),
       genera = list(tolower(as.character(unlist(g$genera)))),
+      exclude_species_codes = list(toupper(as.character(unlist(
+        g$exclude_species_codes
+      )))),
       fia_w_spgrpcd = list(as.integer(unlist(g$fia_w_spgrpcd)))
     )
   }) |>
@@ -120,6 +123,12 @@ assign_tree_species_groups <- function(species_tbl, group_defs) {
     dplyr::bind_rows() |>
     dplyr::distinct(.data$spgrp_key, .keep_all = TRUE)
 
+  excl_codes <- if ("exclude_species_codes" %in% names(group_defs)) {
+    unique(toupper(trimws(unlist(group_defs$exclude_species_codes))))
+  } else {
+    character()
+  }
+
   has_spgrp <- "fia_w_spgrpcd" %in% names(species_tbl)
 
   out <- species_tbl |>
@@ -157,11 +166,15 @@ assign_tree_species_groups <- function(species_tbl, group_defs) {
     dplyr::left_join(genus_lu, by = "genus_key") |>
     dplyr::left_join(spgrp_lu, by = "spgrp_key") |>
     dplyr::mutate(
-      group_id = dplyr::coalesce(
-        .data$gid_code,
-        .data$gid_binom,
-        .data$gid_genus,
-        .data$gid_spgrp
+      group_id = dplyr::if_else(
+        !is.na(.data$code_key) & .data$code_key %in% excl_codes,
+        NA_character_,
+        dplyr::coalesce(
+          .data$gid_code,
+          .data$gid_binom,
+          .data$gid_genus,
+          .data$gid_spgrp
+        )
       )
     ) |>
     dplyr::select(
@@ -250,6 +263,7 @@ build_tree_group_targets <- function(
   group_defs,
   min_plots_presence = 40L,
   min_plots_ba = 30L,
+  min_plots_presence_fallback = NULL,
   aim_treed_nonhit_as_na = TRUE,
   dominant_cover_threshold = 0
 ) {
@@ -311,11 +325,21 @@ build_tree_group_targets <- function(
       by = "group_id"
     )
 
+  use_fallback <- !is.null(min_plots_presence_fallback) &&
+    is.finite(as.numeric(min_plots_presence_fallback)) &&
+    as.numeric(min_plots_presence_fallback) > 0
+  fb_min_pres <- if (use_fallback) {
+    as.integer(min_plots_presence_fallback)
+  } else {
+    Inf
+  }
+
   rare_groups <- group_counts |>
     dplyr::filter(
       !.data$is_rollup,
-      .data$n_plots_presence < as.integer(min_plots_presence) |
-        .data$n_plots_ba < as.integer(min_plots_ba)
+      !((.data$n_plots_presence >= as.integer(min_plots_presence) &
+        .data$n_plots_ba >= as.integer(min_plots_ba)) |
+        (use_fallback & .data$n_plots_presence >= fb_min_pres))
     ) |>
     dplyr::pull("group_id")
 
@@ -334,7 +358,8 @@ build_tree_group_targets <- function(
       )
   }
 
-  # Recompute final active groups (retain rollup catch-alls only if they also meet minimum counts)
+  # Recompute final active groups (retain rollup catch-alls only if they also meet minimum counts;
+  # non-rollup groups meeting min_plots_presence_fallback stay active with stage2_ba_fallback = TRUE)
   final_counts <- assigned |>
     dplyr::group_by(.data$group_id) |>
     dplyr::summarise(
@@ -359,10 +384,6 @@ build_tree_group_targets <- function(
       ),
       .groups = "drop"
     ) |>
-    dplyr::filter(
-      .data$n_plots_presence >= as.integer(min_plots_presence),
-      .data$n_plots_ba >= as.integer(min_plots_ba)
-    ) |>
     dplyr::left_join(
       group_defs |>
         dplyr::select(
@@ -372,6 +393,16 @@ build_tree_group_targets <- function(
           "is_rollup"
         ),
       by = "group_id"
+    ) |>
+    dplyr::filter(
+      (.data$n_plots_presence >= as.integer(min_plots_presence) &
+        .data$n_plots_ba >= as.integer(min_plots_ba)) |
+        (!.data$is_rollup &
+          use_fallback &
+          .data$n_plots_presence >= fb_min_pres)
+    ) |>
+    dplyr::mutate(
+      stage2_ba_fallback = .data$n_plots_ba < as.integer(min_plots_ba)
     ) |>
     dplyr::arrange(dplyr::desc(.data$n_plots_ba), .data$group_id)
 
@@ -408,11 +439,12 @@ build_tree_group_targets <- function(
       .groups = "drop"
     )
 
-  # Dominant tree group per visit (max BA on BA-measured sources, max cover on AIM)
+  # Dominant tree group per visit (max BA on BA-measured sources when BA > 0,
+  # falling back to relative cover/seedling stem share on AIM & regenerating FIA stands)
   dom_df <- visit_grp |>
     dplyr::mutate(
       rank_val = dplyr::if_else(
-        .data$source %in% ba_sources,
+        .data$source %in% ba_sources & !is.na(.data$ba_sum) & .data$ba_sum > 0,
         .data$ba_sum,
         .data$cover_sum
       )
@@ -445,7 +477,7 @@ build_tree_group_targets <- function(
         !is.na(.data$cover_tree_pct) &
         .data$cover_tree_pct <= 0,
       is_below_forest_cover = isTRUE(as.numeric(dominant_cover_threshold) > 0) &
-        .data$source %in% c("blm_aim", "blm_riparian") &
+        .data$source %in% c("blm_aim", "blm_riparian", "fia") &
         !is.na(.data$cover_tree_pct) &
         .data$cover_tree_pct < as.numeric(dominant_cover_threshold),
       total_tree_ba_m2_ha = dplyr::case_when(

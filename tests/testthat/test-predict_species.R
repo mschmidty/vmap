@@ -73,8 +73,8 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     elev_m = elev,
     ls_ndvi = ndvi,
     ls_ndvi_f500 = ndvi * 0.9 + 0.05,
-    pres_engelmann_spruce = pres_a,
-    ba_engelmann_spruce = ba_a,
+    pres_spruce_fir = pres_a,
+    ba_spruce_fir = ba_a,
     pres_ponderosa_jeffrey_pine = pres_b,
     ba_ponderosa_jeffrey_pine = ba_b,
     total_tree_ba_m2_ha = ba_a + ba_b,
@@ -87,7 +87,7 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     dominant_tree_group = ifelse(
       ba_a + ba_b == 0,
       "non_forest",
-      ifelse(ba_a >= ba_b, "engelmann_spruce", "ponderosa_jeffrey_pine")
+      ifelse(ba_a >= ba_b, "spruce_fir", "ponderosa_jeffrey_pine")
     ),
     px = runif(n, -950000, -850000),
     py = runif(n, 1700000, 1900000)
@@ -107,7 +107,7 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
   preds <- c("elev_m", "ls_ndvi", "lat_deg", "elev_lat_adj_m", "ls_ndvi_f500")
   m_spruce <- fit_tree_hurdle_group(
     sp,
-    group_id = "engelmann_spruce",
+    group_id = "spruce_fir",
     predictor_cols = preds,
     engines = c("ranger", "lightgbm", "xgboost"),
     num_trees = 40L,
@@ -250,7 +250,7 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
     ))
   }
 
-  expect_equal(names(r_prob), c("engelmann_spruce", "ponderosa_jeffrey_pine"))
+  expect_equal(names(r_prob), c("spruce_fir", "ponderosa_jeffrey_pine"))
   expect_true(all(terra::values(r_prob) >= 0 & terra::values(r_prob) <= 1))
   expect_true(all(terra::values(r_ba) >= 0))
   # Reconciled per-group expected BAs sum identically to total_ba_m2_ha
@@ -260,10 +260,10 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
   expect_equal(lu$dominant_group_id, c(0L, 1L, 4L))
   expect_equal(
     lu$group_id,
-    c("non_forest", "ponderosa_jeffrey_pine", "engelmann_spruce")
+    c("non_forest", "ponderosa_jeffrey_pine", "spruce_fir")
   )
   expect_true(file.exists(out_files[["community_qml"]]))
   qml_txt <- paste(readLines(out_files[["community_qml"]]), collapse = "\n")
   expect_true(grepl('value="4"', qml_txt, fixed = TRUE))
-  expect_true(grepl("Engelmann / blue spruce", qml_txt, fixed = TRUE))
+  expect_true(grepl("Engelmann spruce / subalpine fir", qml_txt, fixed = TRUE))
 })

@@ -42,27 +42,16 @@ groups:
     genera: []
     fia_w_spgrpcd: [21]
 
-  - id: engelmann_spruce
+  - id: spruce_fir
     code: 4
     color: "#1b4332"
-    label: "Engelmann / blue spruce"
+    label: "Engelmann spruce / subalpine fir"
     functional_class: conifer
     rollup: false
-    species_codes: [PIEN, PIPU, PIBR]
-    scientific_names: ["Picea engelmannii", "Picea pungens", "Picea breweriana"]
+    species_codes: [PIEN, PIPU, PIBR, ABLA, ABLAA, ABLAL]
+    scientific_names: ["Picea engelmannii", "Picea pungens", "Picea breweriana", "Abies lasiocarpa"]
     genera: []
     fia_w_spgrpcd: [18]
-
-  - id: subalpine_fir
-    code: 5
-    color: "#2d6a4f"
-    label: "Subalpine fir"
-    functional_class: conifer
-    rollup: false
-    species_codes: [ABLA, ABLAA, ABLAL]
-    scientific_names: ["Abies lasiocarpa"]
-    genera: []
-    fia_w_spgrpcd: []
 
   - id: white_grand_fir
     code: 6
@@ -96,25 +85,32 @@ groups:
     genera: []
     fia_w_spgrpcd: [15]
 
-  - id: pinyon_pine
+  - id: pinyon_juniper
     code: 9
     color: "#65a30d"
-    label: "Pinyon pine"
+    label: "Pinyon / western juniper"
     functional_class: conifer
     rollup: false
-    species_codes: [PIED, PIMO, PICE, PIDI3, PIQU, PIMO2]
-    scientific_names: ["Pinus edulis", "Pinus monophylla", "Pinus cembroides", "Pinus discolor", "Pinus quadrifolia"]
+    species_codes: [PIED, PIMO, PICE, PIDI3, PIQU, PIMO2, JUSC2, JUOS, JUMO, JUOC, JUDE2, JUCA7, JUCO11, JUAS, JUPI]
+    scientific_names:
+      [
+        "Pinus edulis",
+        "Pinus monophylla",
+        "Pinus cembroides",
+        "Pinus discolor",
+        "Pinus quadrifolia",
+        "Juniperus scopulorum",
+        "Juniperus osteosperma",
+        "Juniperus monosperma",
+        "Juniperus occidentalis",
+        "Juniperus deppeana",
+        "Juniperus californica",
+        "Juniperus coahuilensis",
+        "Juniperus ashei",
+        "Juniperus pinchotii",
+      ]
     genera: []
-    fia_w_spgrpcd: []
-
-  - id: juniper
-    code: 10
-    color: "#84a98c"
-    label: "Western juniper"
-    functional_class: conifer
-    rollup: false
-    species_codes: [JUSC2, JUOS, JUMO, JUOC, JUDE2, JUCA7, JUCO11, JUAS, JUPI]
-    genera: [Juniperus]
+    exclude_species_codes: [JUCO6, JUCOD, JUCOM, JUCOS2, JUHO2]
     fia_w_spgrpcd: [23]
 
   - id: western_hemlock
@@ -195,8 +191,26 @@ groups:
     label: "Western oak"
     functional_class: hardwood
     rollup: false
-    species_codes: [QUGA, QUGA4, QUGR3, QUAR, QUKE, QUDO, QUAG, QUCH2, QUWI2, QULO, QUEM, QUOB, QUHY, QUTU2, QURU4]
-    genera: [Quercus]
+    species_codes: [QUGA, QUGAG, QUGA4, QUGR3, QUAR, QUKE, QUDO, QUAG, QUCH2, QUWI2, QULO, QUEM, QUOB, QUHY, QURU4]
+    scientific_names:
+      [
+        "Quercus gambelii",
+        "Quercus garryana",
+        "Quercus grisea",
+        "Quercus arizonica",
+        "Quercus kelloggii",
+        "Quercus douglasii",
+        "Quercus agrifolia",
+        "Quercus chrysolepis",
+        "Quercus wislizeni",
+        "Quercus lobata",
+        "Quercus emoryi",
+        "Quercus oblongifolia",
+        "Quercus hypoleucoides",
+        "Quercus rugosa",
+      ]
+    genera: []
+    exclude_species_codes: [QUTU2, QUPA4, QUHA3, QUHAT, QUBE5, QUTO2]
     fia_w_spgrpcd: [46]
 
   - id: red_alder
@@ -225,6 +239,7 @@ groups:
     label: "Other western hardwoods"
     functional_class: hardwood
     rollup: true
-    species_codes: [ACNE2, ACGL, BEOC2, BEPA, LIDE3, NODE3, ARME, UMCA, CHCH7, PLRA, FRLA, CELE3, PRVI, PRVE, PRGL2]
+    species_codes: [ACNE2, ACGL, BEOC2, BEPA, LIDE3, NODE3, ARME, UMCA, CHCH7, PLRA, FRLA, CELE3, PRVE, PRGL2]
     genera: []
+    exclude_species_codes: [PRVI]
     fia_w_spgrpcd: [47, 48, 55]

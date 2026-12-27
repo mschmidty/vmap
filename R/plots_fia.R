@@ -357,6 +357,86 @@ extract_fia_sqlite <- function(
         fia_w_spgrpcd = as.integer(.data$W_SPGRPCD)
       )
 
+    # Regenerating stands with LIVE_CANOPY_CVR_PCT >= 10% and zero live TREE BA:
+    # populate presence and relative seedling stem share from SEEDLING so they
+    # receive their regenerating dominant group instead of "non_forest".
+    if ("SEEDLING" %in% DBI::dbListTables(con)) {
+      regen_cns <- cond_df$plt_cn[
+        !is.na(cond_df$cover_tree_pct) &
+          cond_df$cover_tree_pct >= 10.0 &
+          !(cond_df$plt_cn %in% unique(sp_df$source_plot_id))
+      ]
+      if (length(regen_cns) > 0L) {
+        seed_sql <- "
+          SELECT
+            CAST(s.PLT_CN AS TEXT) AS plt_cn,
+            s.SPCD,
+            s.TPA_UNADJ
+          FROM SEEDLING s
+          INNER JOIN PLOT p ON p.CN = s.PLT_CN
+          WHERE p.PLOT_STATUS_CD IN (1, 2)
+            AND p.MEASYEAR >= ?
+            AND p.LAT BETWEEN ? AND ?
+            AND p.LON BETWEEN ? AND ?
+            AND s.TPA_UNADJ > 0
+        "
+        seed_raw <- DBI::dbGetQuery(
+          con,
+          seed_sql,
+          params = list(
+            as.integer(min_year),
+            bbox_4326[["ymin"]],
+            bbox_4326[["ymax"]],
+            bbox_4326[["xmin"]],
+            bbox_4326[["xmax"]]
+          )
+        )
+        seed_sub <- seed_raw[
+          seed_raw$plt_cn %in% regen_cns & !is.na(seed_raw$SPCD),
+          ,
+          drop = FALSE
+        ]
+        if (nrow(seed_sub) > 0L) {
+          seed_df <- seed_sub |>
+            dplyr::group_by(dplyr::across(dplyr::all_of(c(
+              "plt_cn",
+              "SPCD"
+            )))) |>
+            dplyr::summarise(
+              tpa_sum = sum(as.numeric(.data$TPA_UNADJ), na.rm = TRUE),
+              .groups = "drop"
+            ) |>
+            dplyr::group_by(dplyr::across(dplyr::all_of("plt_cn"))) |>
+            dplyr::mutate(
+              rel_stem_pct = pmin(
+                100.0,
+                pmax(0.01, 100.0 * .data$tpa_sum / sum(.data$tpa_sum))
+              )
+            ) |>
+            dplyr::ungroup() |>
+            dplyr::left_join(ref_sp, by = "SPCD") |>
+            dplyr::transmute(
+              source = "fia",
+              source_plot_id = .data$plt_cn,
+              species_code = dplyr::coalesce(
+                as.character(.data$SPECIES_SYMBOL),
+                paste0("FIA_", .data$SPCD)
+              ),
+              scientific_name = ifelse(
+                !is.na(.data$GENUS) & !is.na(.data$SPECIES),
+                paste(.data$GENUS, .data$SPECIES),
+                NA_character_
+              ),
+              presence = 1L,
+              cover_pct = .data$rel_stem_pct,
+              basal_area_m2_ha = 0.0,
+              fia_w_spgrpcd = as.integer(.data$W_SPGRPCD)
+            )
+          sp_df <- dplyr::bind_rows(sp_df, seed_df)
+        }
+      }
+    }
+
     mon <- ifelse(is.na(plots_raw$MEASMON), 7L, as.integer(plots_raw$MEASMON))
     day <- ifelse(is.na(plots_raw$MEASDAY), 15L, as.integer(plots_raw$MEASDAY))
     obs_date <- as.Date(sprintf(

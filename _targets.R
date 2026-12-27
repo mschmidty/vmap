@@ -369,6 +369,7 @@ list(
       group_defs = tree_group_defs,
       min_plots_presence = model_config$tree_species$min_plots_presence,
       min_plots_ba = model_config$tree_species$min_plots_ba,
+      min_plots_presence_fallback = model_config$tree_species$min_plots_presence_fallback,
       aim_treed_nonhit_as_na = isTRUE(
         model_config$tree_species$aim_treed_nonhit_as_na
       ),
@@ -486,20 +487,35 @@ list(
   # Dynamically branched two-stage hurdle multi-model ensembles per tree group
   tar_target(
     tree_hurdle_models,
-    fit_tree_hurdle_group(
-      splits_obj = tree_shared_splits,
-      group_id = active_tree_groups,
-      predictor_cols = tree_predictor_cols,
-      engines = unlist(model_config$tree_species$engines),
-      ensemble_method = model_config$tree_species$ensemble_method,
-      ba_transform = model_config$tree_species$ba_transform,
-      exact_weight = as.numeric(
-        model_config$tree_species$species_exact_weight %||% 1.0
-      ),
-      num_trees = as.integer(model_config$tree_species$num_trees),
-      seed = model_config$seed,
-      num_threads = 8L
-    ),
+    {
+      ag <- tree_group_targets$active_groups
+      idx_g <- match(active_tree_groups, ag$group_id)
+      fb_cols <- if (
+        !is.na(idx_g) &&
+          "stage2_ba_fallback" %in% names(ag) &&
+          isTRUE(ag$stage2_ba_fallback[[idx_g]])
+      ) {
+        fc <- ag$functional_class[[idx_g]]
+        paste0("ba_", ag$group_id[ag$functional_class == fc])
+      } else {
+        NULL
+      }
+      fit_tree_hurdle_group(
+        splits_obj = tree_shared_splits,
+        group_id = active_tree_groups,
+        predictor_cols = tree_predictor_cols,
+        engines = unlist(model_config$tree_species$engines),
+        ensemble_method = model_config$tree_species$ensemble_method,
+        ba_transform = model_config$tree_species$ba_transform,
+        exact_weight = as.numeric(
+          model_config$tree_species$species_exact_weight %||% 1.0
+        ),
+        ba_fallback_cols = fb_cols,
+        num_trees = as.integer(model_config$tree_species$num_trees),
+        seed = model_config$seed,
+        num_threads = 8L
+      )
+    },
     pattern = map(active_tree_groups),
     iteration = "list"
   ),
