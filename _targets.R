@@ -559,26 +559,52 @@ list(
     )
   ),
 
-  # Tiled 30m smoke-tile prediction (runs once Stage A stages outputs/covariates/smoke_<year>/)
+  # Tiled 30m smoke-tile prediction (discovers legacy smoke_<year> as niwot_subalpine
+  # plus any staged outputs/covariates/smoke_<tile_id>_<year>/ directories)
   tar_target(
     smoke_cov_stack_manifest,
     {
-      cov_dir <- sprintf("outputs/covariates/smoke_%d", pred_yr)
-      tifs <- sort(list.files(cov_dir, pattern = "\\.tif$", full.names = TRUE))
-      if (length(tifs) == 0L) {
-        tibble::tibble(
+      cov_root <- "outputs/covariates"
+      entries <- list()
+      legacy_dir <- file.path(cov_root, sprintf("smoke_%d", pred_yr))
+      if (dir.exists(legacy_dir)) {
+        entries[["niwot_subalpine"]] <- legacy_dir
+      }
+      pat <- sprintf("^smoke_(.+)_%d$", pred_yr)
+      if (dir.exists(cov_root)) {
+        dirs <- list.dirs(cov_root, full.names = TRUE, recursive = FALSE)
+        for (d in sort(dirs)) {
+          bn <- basename(d)
+          if (grepl(pat, bn)) {
+            tid <- sub(pat, "\\1", bn)
+            entries[[tid]] <- d
+          }
+        }
+      }
+      if (length(entries) == 0L) {
+        return(tibble::tibble(
+          tile_id = character(),
+          cov_dir = character(),
           path = character(),
           size = numeric(),
           mtime = character()
-        )
-      } else {
+        ))
+      }
+      purrr::imap(entries, function(d, tid) {
+        tifs <- sort(list.files(d, pattern = "\\.tif$", full.names = TRUE))
+        if (length(tifs) == 0L) {
+          return(NULL)
+        }
         info <- file.info(tifs)
         tibble::tibble(
+          tile_id = tid,
+          cov_dir = d,
           path = tifs,
           size = as.numeric(info$size),
           mtime = as.character(info$mtime)
         )
-      }
+      }) |>
+        dplyr::bind_rows()
     },
     cue = tar_cue(mode = "always")
   ),
@@ -591,7 +617,7 @@ list(
           "targets::tar_make(names = 'smoke_cov_stack_2024', ",
           "script = '_targets_data.R', store = '_targets_data') first."
         )
-        return(character())
+        return(list())
       }
       pin_ver <- if (
         !is.null(tree_model_registry) &&
@@ -601,76 +627,94 @@ list(
       } else {
         "unversioned"
       }
-      out_dir <- file.path(
-        sprintf("outputs/predictions/smoke_%d", pred_yr),
-        pin_ver
-      )
       short_ver <- sub("^.*-", "", pin_ver)
       use_smooth <- isTRUE(
         model_config$tree_species$smooth_forest_probs %||% TRUE
       )
-      preds <- predict_tree_species_tile(
-        cov_stack = smoke_cov_stack_manifest$path,
-        group_models = tree_hurdle_models,
-        group_defs = tree_group_defs,
-        year = pred_yr,
-        out_dir = out_dir,
-        non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh,
-        total_ba_model = if (
-          isTRUE(model_config$tree_species$reconcile_total_ba)
-        ) {
-          tree_total_ba_model
-        } else {
-          NULL
-        },
-        cover_tree_model = model_cover_tree,
-        canopy_height_model = model_canopy_height,
-        community_meta_model = if (
-          isTRUE(model_config$tree_species$community_meta_enabled)
-        ) {
-          tree_community_meta_model
-        } else {
-          NULL
-        },
-        forest_mask_model = model_forest_mask,
-        smooth_forest_probs = use_smooth,
-        file_tag = paste0("smoke_", short_ver)
-      )
-      meta_path <- write_prediction_metadata(
-        version_dir = out_dir,
-        pin_version = pin_ver,
-        meta = list(
-          pin_name = if (!is.null(tree_model_registry)) {
-            tree_model_registry$pin_name
-          } else {
-            NA_character_
-          },
-          run_label = if (!is.null(tree_model_registry)) {
-            tree_model_registry$ledger_row$run_label[[1]]
-          } else {
-            NA_character_
-          },
-          git_sha = if (!is.null(tree_model_registry)) {
-            tree_model_registry$git_sha
-          } else {
-            NA_character_
-          },
-          data_fingerprint = if (!is.null(tree_model_registry)) {
-            tree_model_registry$data_fingerprint
-          } else {
-            NA_character_
-          },
-          year = pred_yr,
-          options = list(
-            has_forest_mask = !is.null(model_forest_mask),
-            smooth_forest_probs = use_smooth,
-            water_barren_gate = TRUE,
-            non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh
+      tile_ids <- unique(smoke_cov_stack_manifest$tile_id)
+      res_list <- purrr::map(tile_ids, function(tid) {
+        sub_man <- smoke_cov_stack_manifest[
+          smoke_cov_stack_manifest$tile_id == tid,
+          ,
+          drop = FALSE
+        ]
+        is_legacy_niwot <- identical(tid, "niwot_subalpine") &&
+          identical(
+            basename(sub_man$cov_dir[[1]]),
+            sprintf("smoke_%d", pred_yr)
           )
-        ),
-        update_latest = TRUE
-      )
-      c(preds, meta_json = meta_path)
+        pred_root <- if (is_legacy_niwot) {
+          sprintf("outputs/predictions/smoke_%d", pred_yr)
+        } else {
+          sprintf("outputs/predictions/smoke_%s_%d", tid, pred_yr)
+        }
+        out_dir <- file.path(pred_root, pin_ver)
+        tag_prefix <- if (is_legacy_niwot) "smoke" else tid
+        preds <- predict_tree_species_tile(
+          cov_stack = sub_man$path,
+          group_models = tree_hurdle_models,
+          group_defs = tree_group_defs,
+          year = pred_yr,
+          out_dir = out_dir,
+          non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh,
+          total_ba_model = if (
+            isTRUE(model_config$tree_species$reconcile_total_ba)
+          ) {
+            tree_total_ba_model
+          } else {
+            NULL
+          },
+          cover_tree_model = model_cover_tree,
+          canopy_height_model = model_canopy_height,
+          community_meta_model = if (
+            isTRUE(model_config$tree_species$community_meta_enabled)
+          ) {
+            tree_community_meta_model
+          } else {
+            NULL
+          },
+          forest_mask_model = model_forest_mask,
+          smooth_forest_probs = use_smooth,
+          file_tag = paste0(tag_prefix, "_", short_ver)
+        )
+        meta_path <- write_prediction_metadata(
+          version_dir = out_dir,
+          pin_version = pin_ver,
+          meta = list(
+            tile_id = tid,
+            pin_name = if (!is.null(tree_model_registry)) {
+              tree_model_registry$pin_name
+            } else {
+              NA_character_
+            },
+            run_label = if (!is.null(tree_model_registry)) {
+              tree_model_registry$ledger_row$run_label[[1]]
+            } else {
+              NA_character_
+            },
+            git_sha = if (!is.null(tree_model_registry)) {
+              tree_model_registry$git_sha
+            } else {
+              NA_character_
+            },
+            data_fingerprint = if (!is.null(tree_model_registry)) {
+              tree_model_registry$data_fingerprint
+            } else {
+              NA_character_
+            },
+            year = pred_yr,
+            options = list(
+              has_forest_mask = !is.null(model_forest_mask),
+              smooth_forest_probs = use_smooth,
+              water_barren_gate = TRUE,
+              non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh
+            )
+          ),
+          update_latest = TRUE
+        )
+        c(preds, meta_json = meta_path)
+      })
+      stats::setNames(res_list, tile_ids)
     }
   ),
 

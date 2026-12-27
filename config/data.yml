@@ -16,12 +16,34 @@ study_area:
   # Outward buffer (meters) around pilot AOI for BLM AIM & MTBS acquisition
   # to add surrounding foothill/valley grassland & woodland exact-coord plots
   aim_buffer_m: 50000
-  # Small 9 km x 9 km box in the Southern Rockies (near Niwot Ridge, CO; EPSG:5070)
+  # Small 9 km x 9 km box in the Southern Rockies (legacy alias for niwot_subalpine)
   smoke_bbox:
     xmin: -814515
     xmax: -805515
     ymin: 1924515
     ymax: 1933515
+  # Multi-biome 9 km x 9 km (300 x 300 px) smoke-tile suite inside US_L3CODE = 21 (EPSG:5070)
+  smoke_tiles:
+    niwot_subalpine:
+      xmin: -814515
+      xmax: -805515
+      ymin: 1924515
+      ymax: 1933515
+    cameron_peak_burn:
+      xmin: -809715
+      xmax: -800715
+      ymin: 1997205
+      ymax: 2006205
+    arkansas_pj_cottonwood:
+      xmin: -864765
+      xmax: -855765
+      ymin: 1762935
+      ymax: 1771935
+    san_juan_oak_mixed_conifer:
+      xmin: -969495
+      xmax: -960495
+      ymin: 1632465
+      ymax: 1641465
 
 grid:
   crs: "EPSG:5070"

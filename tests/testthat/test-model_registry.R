@@ -160,6 +160,17 @@ test_that("register_model_run pins privacy-safe bundle, deduplicates ledger, and
   expect_equal(nrow(ledger_tbl), 1L)
   expect_equal(ledger_tbl$dom_exact_acc[[1]], 0.69)
   expect_equal(ledger_tbl$cover_tree_aim_rsq[[1]], 0.73)
+  expect_true(all(
+    c(
+      "cond_ba_rsq_trad",
+      "total_ba_rec_rsq_trad",
+      "sr_dom_acc",
+      "sr_dom_macro_f1",
+      "sr_total_ba_rec_rsq_trad",
+      "dom_temp_unseen_acc"
+    ) %in%
+      names(ledger_tbl)
+  ))
 })
 
 test_that("write_prediction_metadata writes provenance JSON and manages latest symlink", {

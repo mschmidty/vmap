@@ -111,3 +111,20 @@ test_that("fit_baseline_rf trains quantile forest and evaluates metrics & covera
   expect_equal(nrow(res$cv_metrics_by_source), 2L)
   expect_equal(res$variable_importance$variable[[1]], "ls_ndvi")
 })
+
+test_that("evaluate_predictions computes traditional R^2 (1 - SSE/SST) sensitive to bias", {
+  df <- tibble::tibble(
+    truth = c(10, 20, 30, 40, 50),
+    pred_unbiased = c(10, 20, 30, 40, 50),
+    pred_biased = c(20, 30, 40, 50, 60)
+  )
+  m_unb <- evaluate_predictions(df, "truth", "pred_unbiased")
+  m_bia <- evaluate_predictions(df, "truth", "pred_biased")
+
+  expect_equal(m_unb$rsq, 1.0)
+  expect_equal(m_unb$rsq_trad, 1.0)
+  # Constant +10 shift keeps cor^2 == 1.0, while traditional R^2 drops to 0.5
+  expect_equal(m_bia$rsq, 1.0)
+  expect_equal(m_bia$rsq_trad, 0.5)
+  expect_equal(m_bia$bias, 10.0)
+})

@@ -66,8 +66,10 @@ list(
   tar_target(
     smoke_grid_spec,
     {
+      bbox <- data_config$study_area$smoke_tiles$niwot_subalpine %||%
+        data_config$study_area$smoke_bbox
       grid <- make_template_grid(
-        bbox = data_config$study_area$smoke_bbox,
+        bbox = bbox,
         crs = data_config$grid$crs,
         res = data_config$grid$resolution,
         origin = unlist(data_config$grid$origin)
@@ -80,6 +82,32 @@ list(
         nrow = terra::nrow(grid),
         ncol = terra::ncol(grid)
       )
+    }
+  ),
+  tar_target(
+    smoke_tile_grid_specs,
+    {
+      tiles <- data_config$study_area$smoke_tiles
+      if (is.null(tiles) || length(tiles) == 0L) {
+        tiles <- list(niwot_subalpine = data_config$study_area$smoke_bbox)
+      }
+      purrr::imap(tiles, function(bbox, tile_id) {
+        grid <- make_template_grid(
+          bbox = bbox,
+          crs = data_config$grid$crs,
+          res = data_config$grid$resolution,
+          origin = unlist(data_config$grid$origin)
+        )
+        list(
+          tile_id = tile_id,
+          bbox = as.vector(terra::ext(grid)),
+          crs = data_config$grid$crs,
+          resolution = terra::res(grid),
+          origin = terra::origin(grid),
+          nrow = terra::nrow(grid),
+          ncol = terra::ncol(grid)
+        )
+      })
     }
   ),
 

@@ -35,6 +35,7 @@ evaluate_predictions <- function(
         rmse = NA_real_,
         mae = NA_real_,
         rsq = NA_real_,
+        rsq_trad = NA_real_,
         bias = NA_real_
       )
     } else {
@@ -44,11 +45,18 @@ evaluate_predictions <- function(
       } else {
         NA_real_
       }
+      sst <- sum((truth - mean(truth))^2)
+      rsq_trad_val <- if (n > 1L && sst > 0) {
+        1 - sum(err^2) / sst
+      } else {
+        NA_real_
+      }
       out <- tibble::tibble(
         n = n,
         rmse = sqrt(mean(err^2)),
         mae = mean(abs(err)),
         rsq = rsq_val,
+        rsq_trad = rsq_trad_val,
         bias = mean(err)
       )
     }

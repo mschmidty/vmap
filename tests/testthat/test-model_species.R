@@ -83,6 +83,7 @@ test_that("fit_tree_hurdle_group trains 3-engine ensemble and derive_community_p
     obs_year = ifelse(seq_len(n) <= 100L, 2022L, 2024L),
     coord_precision = prec,
     ecoregion_l3 = "Southern Rockies",
+    in_pilot_aoi = seq_len(n) <= 85L,
     elev_m = elev,
     ls_ndvi = ndvi,
     ls_d_ndvi_sum_fall = fall_drop,
@@ -279,4 +280,11 @@ test_that("fit_tree_hurdle_group trains 3-engine ensemble and derive_community_p
   )
   expect_identical(comm_dec$dominant_method, "decoupled_forest_mask_meta")
   expect_gt(comm_dec$dominant_metrics$accuracy, 0.55)
+  expect_false(is.null(comm_dec$dominant_metrics_sr))
+  expect_equal(comm_dec$dominant_metrics_sr$n, 85L)
+  expect_true("rsq_trad" %in% names(m_tot$cv_metrics))
+  expect_false(is.null(m_tot$cv_metrics_sr))
+  expect_false(is.null(m_cov$cv_metrics_sr))
+  expect_false(is.null(m_hgt$temporal_metrics_unseen))
+  expect_false(is.null(m_meta_dec$temporal_metrics_unseen))
 })

@@ -711,6 +711,7 @@ fit_tree_hurdle_group <- function(
       "obs_year",
       "coord_precision",
       "ecoregion_l3",
+      "in_pilot_aoi",
       "dominant_tree_group",
       "total_tree_ba_m2_ha",
       pres_col,
@@ -955,6 +956,23 @@ fit_tree_hurdle_group <- function(
   )
   opt_threshold <- presence_cv_metrics$threshold[[1]]
 
+  presence_cv_metrics_sr <- if (
+    "in_pilot_aoi" %in%
+      names(s1_eval_df) &&
+      any(
+        isTRUE_vec <- !is.na(s1_eval_df$in_pilot_aoi) & s1_eval_df$in_pilot_aoi
+      )
+  ) {
+    evaluate_presence_predictions(
+      s1_eval_df[isTRUE_vec, , drop = FALSE],
+      truth_col = pres_col,
+      prob_col = ".pred_prob",
+      threshold = opt_threshold
+    )
+  } else {
+    NULL
+  }
+
   presence_cv_by_precision <- if ("coord_precision" %in% names(s1_eval_df)) {
     evaluate_presence_predictions(
       s1_eval_df,
@@ -1023,6 +1041,22 @@ fit_tree_hurdle_group <- function(
     lower_col = ".pred_ba_cond_lower",
     upper_col = ".pred_ba_cond_upper"
   )
+
+  cond_ba_cv_metrics_sr <- if (
+    "in_pilot_aoi" %in%
+      names(s2_pos_df) &&
+      any(sr_s2 <- !is.na(s2_pos_df$in_pilot_aoi) & s2_pos_df$in_pilot_aoi)
+  ) {
+    evaluate_predictions(
+      s2_pos_df[sr_s2, , drop = FALSE],
+      truth_col = ba_col,
+      pred_col = ".pred_ba_cond",
+      lower_col = ".pred_ba_cond_lower",
+      upper_col = ".pred_ba_cond_upper"
+    )
+  } else {
+    NULL
+  }
 
   hurdle_ba_df <- cv_df[!is.na(cv_df[[ba_col]]), , drop = FALSE]
   hurdle_ba_cv_metrics <- evaluate_predictions(
@@ -1188,9 +1222,11 @@ fit_tree_hurdle_group <- function(
     stage1_comparison = stage1_comparison,
     stage2_comparison = stage2_comparison,
     presence_cv_metrics = presence_cv_metrics,
+    presence_cv_metrics_sr = presence_cv_metrics_sr,
     presence_cv_by_precision = presence_cv_by_precision,
     presence_cv_by_source = presence_cv_by_source,
     cond_ba_cv_metrics = cond_ba_cv_metrics,
+    cond_ba_cv_metrics_sr = cond_ba_cv_metrics_sr,
     hurdle_ba_cv_metrics = hurdle_ba_cv_metrics,
     cv_predictions = cv_df,
     final_stage1_recipe = s1_rec,
@@ -1442,7 +1478,16 @@ fit_total_tree_ba <- function(
   avail_preds <- intersect(predictor_cols, names(splits_obj$train))
 
   id_cols <- intersect(
-    c("plot_id", "source", "source_plot_id", "obs_year", target_col),
+    c(
+      "plot_id",
+      "source",
+      "source_plot_id",
+      "obs_year",
+      "coord_precision",
+      "ecoregion_l3",
+      "in_pilot_aoi",
+      target_col
+    ),
     names(splits_obj$train)
   )
 
@@ -1520,6 +1565,19 @@ fit_total_tree_ba <- function(
 
   eval_df <- cv_df[!is.na(cv_df[[target_col]]), , drop = FALSE]
   cv_metrics <- evaluate_predictions(eval_df, target_col, ".pred_total_ba")
+  cv_metrics_sr <- if (
+    "in_pilot_aoi" %in%
+      names(eval_df) &&
+      any(sr_idx <- !is.na(eval_df$in_pilot_aoi) & eval_df$in_pilot_aoi)
+  ) {
+    evaluate_predictions(
+      eval_df[sr_idx, , drop = FALSE],
+      target_col,
+      ".pred_total_ba"
+    )
+  } else {
+    NULL
+  }
 
   methods <- c(
     stats::setNames(tr_cols, engines),
@@ -1604,11 +1662,13 @@ fit_total_tree_ba <- function(
     ba_bias_corr = ba_bias_corr,
     weights = weights,
     cv_metrics = cv_metrics,
+    cv_metrics_sr = cv_metrics_sr,
     engine_comparison = engine_comparison,
     cv_predictions = cv_df,
     final_recipe = rec_full,
     final_fits = final_fits,
-    temporal_metrics = NULL
+    temporal_metrics = NULL,
+    temporal_metrics_unseen = NULL
   )
 
   test_df <- sf::st_drop_geometry(splits_obj$temporal_test)
@@ -1620,6 +1680,17 @@ fit_total_tree_ba <- function(
       target_col,
       ".pred_total_ba"
     )
+    if (
+      "unseen_plot" %in%
+        names(t_eval) &&
+        any(u_idx <- !is.na(t_eval$unseen_plot) & t_eval$unseen_plot)
+    ) {
+      out$temporal_metrics_unseen <- evaluate_predictions(
+        t_eval[u_idx, , drop = FALSE],
+        target_col,
+        ".pred_total_ba"
+      )
+    }
   }
 
   out
@@ -1741,6 +1812,7 @@ fit_structural_ensemble <- function(
       "obs_year",
       "coord_precision",
       "ecoregion_l3",
+      "in_pilot_aoi",
       target_col
     ),
     names(splits_obj$train)
@@ -2090,6 +2162,40 @@ fit_structural_ensemble <- function(
     NULL
   }
 
+  has_sr_eval <- "in_pilot_aoi" %in%
+    names(eval_df) &&
+    any(!is.na(eval_df$in_pilot_aoi) & eval_df$in_pilot_aoi)
+  sr_eval_df <- if (has_sr_eval) {
+    eval_df[!is.na(eval_df$in_pilot_aoi) & eval_df$in_pilot_aoi, , drop = FALSE]
+  } else {
+    NULL
+  }
+  cv_metrics_sr <- if (!is.null(sr_eval_df)) {
+    evaluate_predictions(
+      sr_eval_df,
+      truth_col = target_col,
+      pred_col = ".pred",
+      lower_col = ".pred_lower",
+      upper_col = ".pred_upper"
+    )
+  } else {
+    NULL
+  }
+  cv_metrics_sr_by_source <- if (
+    !is.null(sr_eval_df) && "source" %in% names(sr_eval_df)
+  ) {
+    evaluate_predictions(
+      sr_eval_df,
+      truth_col = target_col,
+      pred_col = ".pred",
+      lower_col = ".pred_lower",
+      upper_col = ".pred_upper",
+      group_cols = "source"
+    )
+  } else {
+    NULL
+  }
+
   methods <- c(
     stats::setNames(p_cols, engines),
     equal_blend = ".pred_equal",
@@ -2265,12 +2371,15 @@ fit_structural_ensemble <- function(
     weights = weights,
     interval_cal = interval_cal,
     cv_metrics = cv_metrics,
+    cv_metrics_sr = cv_metrics_sr,
     cv_metrics_by_source = cv_metrics_by_source,
+    cv_metrics_sr_by_source = cv_metrics_sr_by_source,
     cv_metrics_by_precision = cv_metrics_by_precision,
     engine_comparison = engine_comparison,
     cv_predictions = cv_df,
     temporal_predictions = tibble::tibble(),
     temporal_metrics = NULL,
+    temporal_metrics_unseen = NULL,
     final_stage1_recipe = final_stage1_recipe,
     final_stage1_fits = final_stage1_fits,
     final_recipe = rec_full,
@@ -2292,6 +2401,19 @@ fit_structural_ensemble <- function(
       lower_col = ".pred_lower",
       upper_col = ".pred_upper"
     )
+    if (
+      "unseen_plot" %in%
+        names(temp_df) &&
+        any(u_idx <- !is.na(temp_df$unseen_plot) & temp_df$unseen_plot)
+    ) {
+      out$temporal_metrics_unseen <- evaluate_predictions(
+        temp_df[u_idx, , drop = FALSE],
+        truth_col = target_col,
+        pred_col = ".pred",
+        lower_col = ".pred_lower",
+        upper_col = ".pred_upper"
+      )
+    }
   }
 
   out
@@ -2482,7 +2604,14 @@ fit_forest_mask_ensemble <- function(
   }
 
   id_cols <- intersect(
-    c("plot_id", "source", "source_plot_id", "obs_year", "coord_precision"),
+    c(
+      "plot_id",
+      "source",
+      "source_plot_id",
+      "obs_year",
+      "coord_precision",
+      "in_pilot_aoi"
+    ),
     names(splits_obj$train)
   )
 
@@ -2607,6 +2736,20 @@ fit_forest_mask_ensemble <- function(
     ".pred_prob",
     threshold = prob_threshold
   )
+  cv_metrics_sr <- if (
+    "in_pilot_aoi" %in%
+      names(cv_df) &&
+      any(sr_idx <- !is.na(cv_df$in_pilot_aoi) & cv_df$in_pilot_aoi)
+  ) {
+    evaluate_presence_predictions(
+      cv_df[sr_idx, , drop = FALSE],
+      "is_forest",
+      ".pred_prob",
+      threshold = prob_threshold
+    )
+  } else {
+    NULL
+  }
   cv_by_prec <- if ("coord_precision" %in% names(cv_df)) {
     evaluate_presence_predictions(
       cv_df,
@@ -2662,9 +2805,11 @@ fit_forest_mask_ensemble <- function(
     weights = weights,
     prob_threshold = prob_threshold,
     cv_metrics = cv_metrics,
+    cv_metrics_sr = cv_metrics_sr,
     cv_metrics_by_precision = cv_by_prec,
     cv_predictions = cv_df,
     temporal_metrics = NULL,
+    temporal_metrics_unseen = NULL,
     final_recipe = rec_full,
     final_fits = final_fits
   )
@@ -2681,6 +2826,18 @@ fit_forest_mask_ensemble <- function(
       ".pred_prob",
       threshold = prob_threshold
     )
+    if (
+      "unseen_plot" %in%
+        names(t_eval) &&
+        any(u_idx <- !is.na(t_eval$unseen_plot) & t_eval$unseen_plot)
+    ) {
+      out$temporal_metrics_unseen <- evaluate_presence_predictions(
+        t_eval[u_idx, , drop = FALSE],
+        "is_forest",
+        ".pred_prob",
+        threshold = prob_threshold
+      )
+    }
   }
 
   out
@@ -3045,7 +3202,13 @@ fit_community_meta_classifier <- function(
 
   # Assemble strictly out-of-fold meta-features on shared spatial folds
   base_keep <- intersect(
-    c(keys, "coord_precision", "ecoregion_l3", "dominant_tree_group"),
+    c(
+      keys,
+      "coord_precision",
+      "ecoregion_l3",
+      "in_pilot_aoi",
+      "dominant_tree_group"
+    ),
     names(group_models[[1]]$cv_predictions)
   )
   meta_df <- group_models[[1]]$cv_predictions[, base_keep, drop = FALSE]
@@ -3340,6 +3503,7 @@ fit_community_meta_classifier <- function(
         c(
           keys,
           "coord_precision",
+          "in_pilot_aoi",
           "dominant_tree_group",
           ".pred_dom_meta",
           ".pred_dom_prob"
@@ -3349,6 +3513,7 @@ fit_community_meta_classifier <- function(
       drop = FALSE
     ],
     temporal_metrics = NULL,
+    temporal_metrics_unseen = NULL,
     temporal_metrics_forest_only = NULL,
     final_recipe = rec_full,
     final_fits = final_fits
@@ -3390,6 +3555,11 @@ fit_community_meta_classifier <- function(
     }
     t_pred <- predict_community_meta_df(out, t_meta)
     in_lvls <- t_sub$dominant_tree_group %in% lvls
+    u_mask <- if ("unseen_plot" %in% names(t_sub)) {
+      !is.na(t_sub$unseen_plot) & t_sub$unseen_plot
+    } else {
+      rep(FALSE, nrow(t_sub))
+    }
     if (use_forest_only && !is.null(forest_mask_model)) {
       p_for_t <- predict_forest_mask_df(forest_mask_model, t_sub)
       fth_t <- as.numeric(forest_mask_model$prob_threshold %||% 0.5)
@@ -3406,6 +3576,13 @@ fit_community_meta_classifier <- function(
           NULL
         )
       }
+      if (any(in_full & u_mask)) {
+        out$temporal_metrics_unseen <- eval_mc(
+          t_sub$dominant_tree_group[in_full & u_mask],
+          pred_full_t[in_full & u_mask],
+          NULL
+        )
+      }
       if (any(in_lvls)) {
         out$temporal_metrics_forest_only <- eval_mc(
           t_sub$dominant_tree_group[in_lvls],
@@ -3419,6 +3596,13 @@ fit_community_meta_classifier <- function(
         t_pred$pred_dominant_group[in_lvls],
         t_pred$prob_matrix[in_lvls, , drop = FALSE]
       )
+      if (any(in_lvls & u_mask)) {
+        out$temporal_metrics_unseen <- eval_mc(
+          t_sub$dominant_tree_group[in_lvls & u_mask],
+          t_pred$pred_dominant_group[in_lvls & u_mask],
+          t_pred$prob_matrix[in_lvls & u_mask, , drop = FALSE]
+        )
+      }
     }
   }
 
@@ -3523,6 +3707,7 @@ derive_community_predictions <- function(
         keys,
         "coord_precision",
         "ecoregion_l3",
+        "in_pilot_aoi",
         "dominant_tree_group",
         "total_tree_ba_m2_ha",
         ".pred_prob",
@@ -3541,6 +3726,7 @@ derive_community_predictions <- function(
       keys,
       "coord_precision",
       "ecoregion_l3",
+      "in_pilot_aoi",
       "dominant_tree_group",
       "total_tree_ba_m2_ha"
     ),
@@ -3717,6 +3903,30 @@ derive_community_predictions <- function(
     NULL
   }
 
+  has_sr_comm <- "in_pilot_aoi" %in%
+    names(comm_df) &&
+    any(!is.na(comm_df$in_pilot_aoi) & comm_df$in_pilot_aoi)
+  comm_sr_df <- if (has_sr_comm) {
+    comm_df[!is.na(comm_df$in_pilot_aoi) & comm_df$in_pilot_aoi, , drop = FALSE]
+  } else {
+    NULL
+  }
+  dom_metrics_sr <- if (!is.null(comm_sr_df)) {
+    calc_dom(comm_sr_df, "pred_dominant_group")
+  } else {
+    NULL
+  }
+  dom_sr_by_prec <- if (
+    !is.null(comm_sr_df) && "coord_precision" %in% names(comm_sr_df)
+  ) {
+    comm_sr_df |>
+      dplyr::group_by(.data$coord_precision) |>
+      dplyr::group_modify(~ calc_dom(.x, "pred_dominant_group")) |>
+      dplyr::ungroup()
+  } else {
+    NULL
+  }
+
   dom_metrics_heur <- calc_dom(comm_df, "pred_dominant_group_heuristic")
   dom_heur_by_prec <- if ("coord_precision" %in% names(comm_df)) {
     comm_df |>
@@ -3749,6 +3959,18 @@ derive_community_predictions <- function(
     NULL
   }
 
+  total_ba_metrics_sr <- if (
+    !is.null(comm_sr_df) && "total_tree_ba_m2_ha" %in% names(comm_sr_df)
+  ) {
+    evaluate_predictions(
+      comm_sr_df[!is.na(comm_sr_df$total_tree_ba_m2_ha), , drop = FALSE],
+      truth_col = "total_tree_ba_m2_ha",
+      pred_col = "pred_total_ba_m2_ha"
+    )
+  } else {
+    NULL
+  }
+
   total_ba_sum_metrics <- if ("total_tree_ba_m2_ha" %in% names(comm_df)) {
     evaluate_predictions(
       comm_df[!is.na(comm_df$total_tree_ba_m2_ha), , drop = FALSE],
@@ -3760,6 +3982,8 @@ derive_community_predictions <- function(
   }
 
   per_group_summary <- purrr::map(group_models, function(gm) {
+    sr_p <- gm$presence_cv_metrics_sr
+    sr_b <- gm$cond_ba_cv_metrics_sr
     tibble::tibble(
       group_id = gm$group_id,
       n_pos = gm$presence_cv_metrics$n_pos[[1]],
@@ -3767,11 +3991,28 @@ derive_community_predictions <- function(
       pr_auc = gm$presence_cv_metrics$pr_auc[[1]],
       brier_score = gm$presence_cv_metrics$brier_score[[1]],
       tss = gm$presence_cv_metrics$tss[[1]],
+      sr_roc_auc = if (!is.null(sr_p)) sr_p$roc_auc[[1]] else NA_real_,
+      sr_pr_auc = if (!is.null(sr_p)) sr_p$pr_auc[[1]] else NA_real_,
       cond_ba_rmse = gm$cond_ba_cv_metrics$rmse[[1]],
       cond_ba_rsq = gm$cond_ba_cv_metrics$rsq[[1]],
+      cond_ba_rsq_trad = if ("rsq_trad" %in% names(gm$cond_ba_cv_metrics)) {
+        gm$cond_ba_cv_metrics$rsq_trad[[1]]
+      } else {
+        NA_real_
+      },
+      sr_cond_ba_rsq_trad = if (!is.null(sr_b) && "rsq_trad" %in% names(sr_b)) {
+        sr_b$rsq_trad[[1]]
+      } else {
+        NA_real_
+      },
       cond_ba_coverage = gm$cond_ba_cv_metrics$coverage[[1]],
       hurdle_ba_rmse = gm$hurdle_ba_cv_metrics$rmse[[1]],
-      hurdle_ba_rsq = gm$hurdle_ba_cv_metrics$rsq[[1]]
+      hurdle_ba_rsq = gm$hurdle_ba_cv_metrics$rsq[[1]],
+      hurdle_ba_rsq_trad = if ("rsq_trad" %in% names(gm$hurdle_ba_cv_metrics)) {
+        gm$hurdle_ba_cv_metrics$rsq_trad[[1]]
+      } else {
+        NA_real_
+      }
     )
   }) |>
     dplyr::bind_rows()
@@ -3787,13 +4028,18 @@ derive_community_predictions <- function(
       .groups = "drop"
     )
 
-  s2_all <- purrr::map(group_models, "stage2_comparison") |>
-    dplyr::bind_rows() |>
+  s2_df <- purrr::map(group_models, "stage2_comparison") |>
+    dplyr::bind_rows()
+  if (!"rsq_trad" %in% names(s2_df)) {
+    s2_df$rsq_trad <- NA_real_
+  }
+  s2_all <- s2_df |>
     dplyr::group_by(.data$stage, .data$model) |>
     dplyr::summarise(
       mean_rmse = mean(.data$rmse, na.rm = TRUE),
       mean_mae = mean(.data$mae, na.rm = TRUE),
       mean_rsq = mean(.data$rsq, na.rm = TRUE),
+      mean_rsq_trad = mean(.data$rsq_trad, na.rm = TRUE),
       .groups = "drop"
     )
 
@@ -3801,11 +4047,14 @@ derive_community_predictions <- function(
     plot_community_preds = comm_df,
     dominant_method = dom_method,
     dominant_metrics = dom_metrics,
+    dominant_metrics_sr = dom_metrics_sr,
     dominant_metrics_by_precision = dom_by_prec,
+    dominant_metrics_sr_by_precision = dom_sr_by_prec,
     dominant_metrics_heuristic = dom_metrics_heur,
     dominant_metrics_heuristic_by_precision = dom_heur_by_prec,
     confusion_matrix = conf_mat,
     total_ba_metrics = total_ba_metrics,
+    total_ba_metrics_sr = total_ba_metrics_sr,
     total_ba_sum_metrics = total_ba_sum_metrics,
     per_group_summary = per_group_summary,
     ensemble_summary = list(presence = s1_all, cond_ba = s2_all)
