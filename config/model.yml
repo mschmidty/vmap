@@ -62,6 +62,7 @@ tree_species:
   forest_mask_exact_only: true
   forest_mask_cover_threshold: 10
   forest_mask_prob_threshold: 0.50
+  dominant_cover_threshold: 10
   smooth_forest_probs: true
 
 registry:
@@ -69,7 +70,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "+ NEON Exact Plots, Bayes 0.50 Forest Mask & Decoupled Species Meta"
+  run_label: "Milestone 1: USFS >=10% Label Alignment + Tuned Early-Stopped Boosters"
   max_versions: 10
 
 terra:

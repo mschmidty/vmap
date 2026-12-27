@@ -355,6 +355,9 @@ list(
       min_plots_ba = model_config$tree_species$min_plots_ba,
       aim_treed_nonhit_as_na = isTRUE(
         model_config$tree_species$aim_treed_nonhit_as_na
+      ),
+      dominant_cover_threshold = as.numeric(
+        model_config$tree_species$dominant_cover_threshold %||% 0
       )
     )
   ),

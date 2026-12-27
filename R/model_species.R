@@ -255,42 +255,111 @@ fit_base_engine <- function(
   x_mat <- as.matrix(x_df)
   storage.mode(x_mat) <- "double"
   is_reg <- identical(task, "regression")
-  nrounds <- min(as.integer(num_trees), if (is_reg) 150L else 250L)
+  y_num <- as.numeric(y)
+
+  # Deterministic internal validation split for leak-free early stopping on larger folds
+  use_es <- n_obs >= 300L
+  if (use_es) {
+    val_idx <- withr::with_seed(as.integer(seed) + 777L, {
+      if (identical(task, "binary")) {
+        i1 <- which(y_num == 1)
+        i0 <- which(y_num == 0)
+        c(
+          sample(i1, max(1L, as.integer(round(length(i1) * 0.15)))),
+          sample(i0, max(1L, as.integer(round(length(i0) * 0.15))))
+        )
+      } else {
+        sample(seq_len(n_obs), as.integer(round(n_obs * 0.15)))
+      }
+    })
+    tr_idx <- setdiff(seq_len(n_obs), val_idx)
+    max_rounds <- if (n_obs >= 1500L) 600L else 400L
+    es_rounds <- 30L
+  } else {
+    max_rounds <- min(as.integer(num_trees), if (is_reg) 150L else 250L)
+  }
+
+  is_large <- n_obs >= 1500L
 
   if (identical(engine, "lightgbm")) {
-    dtrain <- lightgbm::lgb.Dataset(
-      data = x_mat,
-      label = as.numeric(y),
-      weight = case_weights
-    )
-    min_leaf <- if (is_reg) {
-      max(5L, min(20L, as.integer(floor(n_obs * 0.08))))
+    min_leaf <- if (is_large) {
+      if (is_reg) 15L else 20L
+    } else if (is_reg) {
+      max(5L, min(20L, as.integer(floor(n_obs * 0.06))))
     } else {
-      max(3L, min(20L, as.integer(floor(n_obs * 0.05))))
+      max(3L, min(20L, as.integer(floor(n_obs * 0.04))))
     }
-    n_leaves <- if (is_reg) {
-      min(7L, max(4L, as.integer(floor(n_obs / 8))))
+    n_leaves <- if (is_large) {
+      if (is_reg) 31L else 31L
+    } else if (is_reg) {
+      min(15L, max(4L, as.integer(floor(n_obs / 10))))
     } else {
       max(7L, min(31L, as.integer(floor(n_obs / 4))))
     }
     params <- list(
       objective = if (identical(task, "binary")) "binary" else "regression",
-      learning_rate = if (is_reg) 0.03 else 0.05,
+      metric = if (identical(task, "binary")) "binary_logloss" else "rmse",
+      learning_rate = if (use_es) {
+        0.03
+      } else if (is_reg) {
+        0.03
+      } else {
+        0.05
+      },
       num_leaves = n_leaves,
-      max_depth = if (is_reg) 3L else -1L,
+      max_depth = if (is_large) {
+        6L
+      } else if (is_reg) {
+        4L
+      } else {
+        -1L
+      },
       min_data_in_leaf = min_leaf,
-      lambda_l2 = if (is_reg) 5.0 else 0.0,
-      feature_fraction = if (is_reg) 0.7 else 0.8,
+      lambda_l2 = if (is_reg) 3.0 else 1.0,
+      feature_fraction = 0.7,
       bagging_fraction = 0.8,
       bagging_freq = 1L,
       num_threads = as.integer(num_threads),
       seed = as.integer(seed),
       verbose = -1L
     )
+    nrounds_fit <- max_rounds
+    if (use_es) {
+      d_tr <- lightgbm::lgb.Dataset(
+        data = x_mat[tr_idx, , drop = FALSE],
+        label = y_num[tr_idx],
+        weight = if (!is.null(case_weights)) case_weights[tr_idx] else NULL
+      )
+      d_val <- lightgbm::lgb.Dataset.create.valid(
+        d_tr,
+        data = x_mat[val_idx, , drop = FALSE],
+        label = y_num[val_idx],
+        weight = if (!is.null(case_weights)) case_weights[val_idx] else NULL
+      )
+      bst_es <- lightgbm::lgb.train(
+        params = params,
+        data = d_tr,
+        nrounds = max_rounds,
+        valids = list(val = d_val),
+        early_stopping_rounds = es_rounds,
+        verbose = -1L
+      )
+      best_it <- as.integer(bst_es$best_iter)
+      nrounds_fit <- if (is.finite(best_it) && best_it > 10L) {
+        min(max_rounds, as.integer(round(best_it * 1.05)))
+      } else {
+        min(max_rounds, 150L)
+      }
+    }
+    dtrain <- lightgbm::lgb.Dataset(
+      data = x_mat,
+      label = y_num,
+      weight = case_weights
+    )
     bst <- lightgbm::lgb.train(
       params = params,
       data = dtrain,
-      nrounds = nrounds,
+      nrounds = nrounds_fit,
       verbose = -1L
     )
     return(list(
@@ -302,38 +371,92 @@ fit_base_engine <- function(
   }
 
   # xgboost 3.x
-  dtrain <- if (!is.null(case_weights)) {
-    xgboost::xgb.DMatrix(
-      data = x_mat,
-      label = as.numeric(y),
-      weight = as.numeric(case_weights)
-    )
-  } else {
-    xgboost::xgb.DMatrix(data = x_mat, label = as.numeric(y))
-  }
   params <- list(
     objective = if (identical(task, "binary")) {
       "binary:logistic"
     } else {
       "reg:squarederror"
     },
-    eta = if (is_reg) 0.03 else 0.05,
-    max_depth = if (is_reg) 3L else 5L,
+    eval_metric = if (identical(task, "binary")) "logloss" else "rmse",
+    eta = if (use_es) {
+      0.03
+    } else if (is_reg) {
+      0.03
+    } else {
+      0.05
+    },
+    max_depth = if (is_large) {
+      6L
+    } else if (is_reg) {
+      4L
+    } else {
+      5L
+    },
     subsample = 0.8,
-    colsample_bytree = if (is_reg) 0.7 else 0.8,
-    min_child_weight = if (is_reg) {
-      max(3, min(12, floor(n_obs * 0.05)))
+    colsample_bytree = 0.7,
+    min_child_weight = if (is_large) {
+      if (is_reg) 10 else 5
+    } else if (is_reg) {
+      max(3, min(12, floor(n_obs * 0.04)))
     } else {
       max(1, min(5, floor(n_obs * 0.02)))
     },
-    reg_lambda = if (is_reg) 5.0 else 1.0,
+    reg_lambda = if (is_reg) 3.0 else 1.5,
     nthread = as.integer(num_threads),
     seed = as.integer(seed)
   )
+  mk_dmat <- function(idx) {
+    if (!is.null(case_weights)) {
+      xgboost::xgb.DMatrix(
+        data = x_mat[idx, , drop = FALSE],
+        label = y_num[idx],
+        weight = as.numeric(case_weights[idx])
+      )
+    } else {
+      xgboost::xgb.DMatrix(
+        data = x_mat[idx, , drop = FALSE],
+        label = y_num[idx]
+      )
+    }
+  }
+  nrounds_fit <- max_rounds
+  if (use_es) {
+    d_tr <- mk_dmat(tr_idx)
+    d_val <- mk_dmat(val_idx)
+    bst_es <- xgboost::xgb.train(
+      params = params,
+      data = d_tr,
+      nrounds = max_rounds,
+      evals = list(val = d_val),
+      early_stopping_rounds = es_rounds,
+      verbose = 0L
+    )
+    best_it <- as.integer(xgboost::xgb.attr(bst_es, "best_iteration"))
+    if (is.na(best_it)) {
+      best_it <- tryCatch(
+        as.integer(bst_es$best_iteration),
+        error = function(e) NA_integer_
+      )
+    }
+    nrounds_fit <- if (is.finite(best_it) && best_it > 10L) {
+      min(max_rounds, as.integer(round(best_it * 1.05)))
+    } else {
+      min(max_rounds, 150L)
+    }
+  }
+  dtrain <- if (!is.null(case_weights)) {
+    xgboost::xgb.DMatrix(
+      data = x_mat,
+      label = y_num,
+      weight = as.numeric(case_weights)
+    )
+  } else {
+    xgboost::xgb.DMatrix(data = x_mat, label = y_num)
+  }
   bst <- xgboost::xgb.train(
     params = params,
     data = dtrain,
-    nrounds = nrounds,
+    nrounds = nrounds_fit,
     verbose = 0L
   )
   list(
@@ -2634,21 +2757,29 @@ fit_multiclass_engine <- function(
   x_mat <- as.matrix(x_df)
   storage.mode(x_mat) <- "double"
   y_int <- as.integer(y_fct) - 1L
-  nrounds <- min(as.integer(num_trees), 180L)
+  use_es <- n_obs >= 500L && all(tabulate(as.integer(y_fct), nbins = k) >= 10L)
+  max_rounds <- if (use_es) 400L else min(as.integer(num_trees), 180L)
+  es_rounds <- 25L
+
+  if (use_es) {
+    val_idx <- withr::with_seed(as.integer(seed) + 888L, {
+      unlist(lapply(seq_len(k), function(cl) {
+        idx_c <- which(as.integer(y_fct) == cl)
+        sample(idx_c, max(1L, as.integer(round(length(idx_c) * 0.15))))
+      }))
+    })
+    tr_idx <- setdiff(seq_len(n_obs), val_idx)
+  }
 
   if (identical(engine, "lightgbm")) {
-    dtrain <- lightgbm::lgb.Dataset(
-      data = x_mat,
-      label = y_int,
-      weight = case_weights
-    )
     params <- list(
       objective = "multiclass",
+      metric = "multi_logloss",
       num_class = k,
       learning_rate = 0.03,
-      num_leaves = min(15L, max(7L, as.integer(floor(n_obs / 10)))),
-      max_depth = 4L,
-      min_data_in_leaf = max(5L, min(15L, as.integer(floor(n_obs * 0.03)))),
+      num_leaves = min(23L, max(7L, as.integer(floor(n_obs / 10)))),
+      max_depth = 5L,
+      min_data_in_leaf = max(5L, min(15L, as.integer(floor(n_obs * 0.02)))),
       lambda_l2 = 5.0,
       feature_fraction = 0.7,
       bagging_fraction = 0.8,
@@ -2657,10 +2788,43 @@ fit_multiclass_engine <- function(
       seed = as.integer(seed),
       verbose = -1L
     )
+    nrounds_fit <- max_rounds
+    if (use_es) {
+      d_tr <- lightgbm::lgb.Dataset(
+        data = x_mat[tr_idx, , drop = FALSE],
+        label = y_int[tr_idx],
+        weight = if (!is.null(case_weights)) case_weights[tr_idx] else NULL
+      )
+      d_val <- lightgbm::lgb.Dataset.create.valid(
+        d_tr,
+        data = x_mat[val_idx, , drop = FALSE],
+        label = y_int[val_idx],
+        weight = if (!is.null(case_weights)) case_weights[val_idx] else NULL
+      )
+      bst_es <- lightgbm::lgb.train(
+        params = params,
+        data = d_tr,
+        nrounds = max_rounds,
+        valids = list(val = d_val),
+        early_stopping_rounds = es_rounds,
+        verbose = -1L
+      )
+      best_it <- as.integer(bst_es$best_iter)
+      nrounds_fit <- if (is.finite(best_it) && best_it > 10L) {
+        min(max_rounds, as.integer(round(best_it * 1.05)))
+      } else {
+        180L
+      }
+    }
+    dtrain <- lightgbm::lgb.Dataset(
+      data = x_mat,
+      label = y_int,
+      weight = case_weights
+    )
     bst <- lightgbm::lgb.train(
       params = params,
       data = dtrain,
-      nrounds = nrounds,
+      nrounds = nrounds_fit,
       verbose = -1L
     )
     return(list(
@@ -2671,6 +2835,57 @@ fit_multiclass_engine <- function(
     ))
   }
 
+  params <- list(
+    objective = "multi:softprob",
+    eval_metric = "mlogloss",
+    num_class = k,
+    eta = 0.03,
+    max_depth = 4L,
+    subsample = 0.8,
+    colsample_bytree = 0.7,
+    reg_lambda = 5.0,
+    nthread = as.integer(num_threads),
+    seed = as.integer(seed)
+  )
+  mk_dmat <- function(idx) {
+    if (!is.null(case_weights)) {
+      xgboost::xgb.DMatrix(
+        data = x_mat[idx, , drop = FALSE],
+        label = y_int[idx],
+        weight = as.numeric(case_weights[idx])
+      )
+    } else {
+      xgboost::xgb.DMatrix(
+        data = x_mat[idx, , drop = FALSE],
+        label = y_int[idx]
+      )
+    }
+  }
+  nrounds_fit <- max_rounds
+  if (use_es) {
+    d_tr <- mk_dmat(tr_idx)
+    d_val <- mk_dmat(val_idx)
+    bst_es <- xgboost::xgb.train(
+      params = params,
+      data = d_tr,
+      nrounds = max_rounds,
+      evals = list(val = d_val),
+      early_stopping_rounds = es_rounds,
+      verbose = 0L
+    )
+    best_it <- as.integer(xgboost::xgb.attr(bst_es, "best_iteration"))
+    if (is.na(best_it)) {
+      best_it <- tryCatch(
+        as.integer(bst_es$best_iteration),
+        error = function(e) NA_integer_
+      )
+    }
+    nrounds_fit <- if (is.finite(best_it) && best_it > 10L) {
+      min(max_rounds, as.integer(round(best_it * 1.05)))
+    } else {
+      180L
+    }
+  }
   dtrain <- if (!is.null(case_weights)) {
     xgboost::xgb.DMatrix(
       data = x_mat,
@@ -2680,21 +2895,10 @@ fit_multiclass_engine <- function(
   } else {
     xgboost::xgb.DMatrix(data = x_mat, label = y_int)
   }
-  params <- list(
-    objective = "multi:softprob",
-    num_class = k,
-    eta = 0.03,
-    max_depth = 3L,
-    subsample = 0.8,
-    colsample_bytree = 0.7,
-    reg_lambda = 5.0,
-    nthread = as.integer(num_threads),
-    seed = as.integer(seed)
-  )
   bst <- xgboost::xgb.train(
     params = params,
     data = dtrain,
-    nrounds = nrounds,
+    nrounds = nrounds_fit,
     verbose = 0L
   )
   list(

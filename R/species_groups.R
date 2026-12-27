@@ -201,6 +201,10 @@ filter_fia_ownership <- function(
 #'   for a standalone group. Defaults to `30L`.
 #' @param aim_treed_nonhit_as_na Logical; if `TRUE`, non-hits on treed BLM AIM
 #'   plots become `NA_integer_` rather than `0L`. Defaults to `TRUE`.
+#' @param dominant_cover_threshold Numeric minimum `cover_tree_pct` (`%`) for a
+#'   BLM AIM/Riparian plot to be labeled as a forested dominant tree group
+#'   (default `0`, i.e. any detected tree; set to `10` to match the USFS `>=10%`
+#'   forest definition while retaining `pres_<group> = 1L` for sparse tree hits).
 #'
 #' @return A list with `plot_targets` (wide tibble keyed by `source`,
 #'   `source_plot_id`, `obs_year`), `active_groups` (metadata tibble), and
@@ -211,7 +215,8 @@ build_tree_group_targets <- function(
   group_defs,
   min_plots_presence = 40L,
   min_plots_ba = 30L,
-  aim_treed_nonhit_as_na = TRUE
+  aim_treed_nonhit_as_na = TRUE,
+  dominant_cover_threshold = 0
 ) {
   plots_df <- sf::st_drop_geometry(plots_sf)
   keys <- c("source", "source_plot_id", "obs_year")
@@ -404,11 +409,16 @@ build_tree_group_targets <- function(
         c("blm_aim", "blm_riparian") &
         !is.na(.data$cover_tree_pct) &
         .data$cover_tree_pct <= 0,
+      is_below_forest_cover = isTRUE(as.numeric(dominant_cover_threshold) > 0) &
+        .data$source %in% c("blm_aim", "blm_riparian") &
+        !is.na(.data$cover_tree_pct) &
+        .data$cover_tree_pct < as.numeric(dominant_cover_threshold),
       total_tree_ba_m2_ha = dplyr::case_when(
         .data$is_ba_source ~ dplyr::coalesce(.data$total_tree_ba_m2_ha, 0.0),
         TRUE ~ NA_real_
       ),
       dominant_tree_group = dplyr::case_when(
+        .data$is_below_forest_cover ~ "non_forest",
         !is.na(.data$dom_grp) ~ .data$dom_grp,
         .data$is_ba_source & .data$total_tree_ba_m2_ha <= 0 ~ "non_forest",
         .data$is_treeless_aim ~ "non_forest",
@@ -455,7 +465,8 @@ build_tree_group_targets <- function(
       -"plot_total_tree_ba_m2_ha",
       -"dom_grp",
       -"is_ba_source",
-      -"is_treeless_aim"
+      -"is_treeless_aim",
+      -"is_below_forest_cover"
     )
 
   list(
