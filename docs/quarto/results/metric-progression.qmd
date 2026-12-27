@@ -1,6 +1,6 @@
 ---
 title: "Metric Progression & Evaluation Guide"
-description: "Visual progression of every spatial CV validation metric across all vmap pilot iterations, paired with plain-English explainers of what each metric measures and what drove each improvement."
+description: "Visual progression of every spatial CV validation metric across all vmap pilot iterations, recent Steps 0–4 accuracy breakthroughs, and plain-English evaluation explainers."
 sidebar:
   order: 3
 ---
@@ -44,48 +44,18 @@ runs <- utils::read.csv(
       iter == 19 ~ "19. M2: + PRISM 800m, Hydro & NAIP 1m Texture",
       iter == 20 ~ "20. M3 Ablation: + 2000-2009 LFRDB (Reverted)",
       iter == 21 ~ "21. Restore M2 Champion (207 Covariates)",
+      iter == 22 ~ "22. Step 0: Strict-SR + Trad-R2 Baseline",
+      iter == 23 ~ "23. Step 1: Alliances, Shrub Clean & Seedlings",
+      iter == 24 ~ "24. Step 2: Hurdle BA/Hgt & 1-9% Decouple",
+      iter == 25 ~ "25. Step 3: Strat ES, Native NAs & Meta",
+      iter == 26 ~ "26. Step 4: Compositional BA & Visit Wts",
       TRUE ~ paste0(iter, ". ", run_label)
     ),
     is_buffered = iter >= 14
   )
 
-# Compute strict Southern Rockies core metrics for the latest buffered iteration
-# directly from the {targets} store for apples-to-apples comparison
-store_path <- file.path(proj_root, "_targets")
-sr_latest <- tryCatch(
-  {
-    source(file.path(proj_root, "R", "model.R"))
-    source(file.path(proj_root, "R", "model_species.R"))
-    tbl <- sf::st_drop_geometry(
-      targets::tar_read(tree_training_table, store = store_path)
-    )
-    join_eco <- tbl |>
-      select(plot_id, obs_year, ecoregion_l3) |>
-      distinct(plot_id, obs_year, .keep_all = TRUE)
-
-    mc <- targets::tar_read(model_cover_tree, store = store_path)
-    cp <- mc$cv_predictions |>
-      left_join(join_eco, by = c("plot_id", "obs_year"), suffix = c("", ".tbl"))
-    eco_col <- if ("ecoregion_l3.tbl" %in% names(cp)) "ecoregion_l3.tbl" else "ecoregion_l3"
-    cp_sr <- cp[cp[[eco_col]] == "Southern Rockies" & cp$coord_precision == "exact", ]
-    m_cov_sr <- evaluate_predictions(cp_sr, "cover_tree_pct", ".pred")
-
-    mh <- targets::tar_read(model_canopy_height, store = store_path)
-    hp <- mh$cv_predictions |>
-      left_join(join_eco, by = c("plot_id", "obs_year"), suffix = c("", ".tbl"))
-    eco_h <- if ("ecoregion_l3.tbl" %in% names(hp)) "ecoregion_l3.tbl" else "ecoregion_l3"
-    hp_sr <- hp[hp[[eco_h]] == "Southern Rockies" & !is.na(hp$tree_height_m), ]
-    m_hgt_sr <- evaluate_predictions(hp_sr, "tree_height_m", ".pred")
-
-    list(
-      cover_aim_rsq = m_cov_sr$rsq[[1]],
-      cover_aim_rmse = m_cov_sr$rmse[[1]],
-      height_rsq = m_hgt_sr$rsq[[1]],
-      height_rmse = m_hgt_sr$rmse[[1]]
-    )
-  },
-  error = function(e) NULL
-)
+latest <- runs[nrow(runs), , drop = FALSE]
+step0 <- runs[runs$iter == 22, , drop = FALSE]
 
 theme_vmap <- theme_minimal(base_size = 11.5) +
   theme(
@@ -96,7 +66,7 @@ theme_vmap <- theme_minimal(base_size = 11.5) +
     plot.title = element_text(face = "bold", size = 13.5, color = "#0a2540"),
     plot.subtitle = element_text(color = "#475569", size = 10.2),
     axis.title = element_text(color = "#334155", size = 10),
-    axis.text = element_text(color = "#475569", size = 9.5),
+    axis.text = element_text(color = "#475569", size = 9.0),
     legend.position = "bottom",
     legend.title = element_blank()
   )
@@ -104,11 +74,26 @@ theme_vmap <- theme_minimal(base_size = 11.5) +
 iter_breaks <- runs$iter
 ```
 
-Every `vmap` modeling experiment is logged automatically in `experiments/runs.csv` using **50 km `plot_id`-grouped spatial block cross-validation** (plus a `2024+` temporal holdout) so no remeasurement or nearby plot ever leaks between training and validation.
+Every `vmap` modeling experiment is logged automatically in `experiments/runs.csv` using **50 km `plot_id`-grouped spatial block cross-validation** (plus a `2024+` unseen-plot temporal holdout) so no remeasurement or nearby plot ever leaks between training and validation.
 
-This page plots how every accuracy, calibration, and uncertainty metric evolved across **all `r nrow(runs)` pilot iterations**, paired with a plain-English guide to what each metric measures, how to interpret it, and which modeling changes moved the needle most.
+This page plots how every accuracy, calibration, and uncertainty metric evolved across **all `r nrow(runs)` pilot iterations**, highlights our **most important recent gains (Iterations 22–26 / Steps 0–4)** and where they came from, and provides a plain-English guide to every evaluation metric.
 
-> **Note on Iterations 14–21 (`+50 km Buffer`, `NEON`, and `Milestones 1–3`):** Iterations 1–13 evaluate strictly on plots inside the Southern Rockies polygon (`N = 1,671` → `5,302`). Iterations 14–17 add exact-coordinate BLM TerrADat, LMF, Riparian AIM, and NEON woody plots (`N = 11,044` pre-2024 train plots) and switch to a **Bayes `0.50` USFS `≥10%` exact-only 30 m forest mask + decoupled 11-class conditional species meta-classifier**. **Iteration 18 (Milestone 1)** aligns sparse `1–9%` AIM dominant labels to USFS `≥10%` and adds adaptive early-stopped `lightgbm`/`xgboost` tuning, jumping 12-class temporal holdout accuracy to `76.7%`. **Iteration 19 (Milestone 2)** adds 32 biophysical predictors (800 m PRISM CWD, 3DEP hydrologic TWI/HAND, and 1.2 m NAIP crown-shadow texture), driving strict Southern Rockies exact cover RMSE below `9%` (`8.99%`), forest mask ROC-AUC to `0.9807`, 12-class temporal accuracy to **`78.4%`**, and 11-class within-forest temporal accuracy to **`66.9%` (`0.576` Macro-F1)**. **Iteration 20 (Milestone 3 ablation)** tested ingesting `1,386` historical (`2000–2009`) NPS/USFS LFRDB plots, which degraded untouched `>=2024` temporal holdout accuracy (`78.4% → 77.7%`; forest-only `66.9% → 65.3%`) because `79%` clustered in two National Parks (`RMNP` + `Curecanti`) surveyed before Colorado's `2005–2011` bark-beetle epidemic; **Iteration 21** cleanly disables historical LFRDB (`include_lfrdb: false`) to restore the Milestone 2 champion.
+---
+
+## Recent Gains: What Drove Iterations 22–26 (Steps 0–4)
+
+Starting at **Iteration 22 (Step 0)**, we upgraded the experiment ledger so every run records **strict Southern Rockies (`in_pilot_aoi == TRUE`)** metrics (separating true ecoregion performance from `+50 km` buffer rangelands), **traditional $R^2$ (`rsq_trad = 1 - SSE/SST`)** (penalizing bias and scale error rather than reporting squared correlation alone), and **strictly unseen `2024+` `plot_id` temporal holdout** metrics. Four isolated architectural upgrades then produced the largest continuous accuracy leap since NASA GEDI & Milestone 2:
+
+| Metric | Step 0 (`#22`) | Step 4 (`#26`) | Net Gain | Primary Driver |
+| :--- | ---: | ---: | :--- | :--- |
+| **Strict-SR Dominant Accuracy** | `r sprintf("%.1f%%", 100 * step0$sr_dom_acc)` | **`r sprintf("%.1f%%", 100 * latest$sr_dom_acc)`** | **`r sprintf("%+.2f pp", 100 * (latest$sr_dom_acc - step0$sr_dom_acc))`** | Step 1 spruce–fir & PJ alliances, prostrate shrub exclusion, FIA `<10%` & `SEEDLING` alignment |
+| **Unseen 2024+ Dominant Accuracy** | `r sprintf("%.1f%%", 100 * step0$dom_temp_unseen_acc)` | **`r sprintf("%.1f%%", 100 * latest$dom_temp_unseen_acc)`** | **`r sprintf("%+.2f pp", 100 * (latest$dom_temp_unseen_acc - step0$dom_temp_unseen_acc))`** | Step 1 taxonomy alignment + Step 3 Stage 3 meta upgrade (nested-OOF convex weights + 19 anchors) |
+| **Strict-SR Total BA RMSE (`rsq_trad`)** | `r sprintf("%.2f (%.3f)", step0$sr_total_ba_rec_rmse, step0$sr_total_ba_rec_rsq_trad)` | **`r sprintf("%.2f (%.3f)", latest$sr_total_ba_rec_rmse, latest$sr_total_ba_rec_rsq_trad)`** | **`r sprintf("%.2f m²/ha (%+.1f pp)", latest$sr_total_ba_rec_rmse - step0$sr_total_ba_rec_rmse, 100 * (latest$sr_total_ba_rec_rsq_trad - step0$sr_total_ba_rec_rsq_trad))`** | Step 2 hurdle Total BA ($P(\text{BA}>0) \times E[\text{BA} \mid \text{BA}>0]$) + Step 4 repeat-visit weight normalization |
+| **Strict-SR Total BA Bias** | `r sprintf("%+.2f m²/ha", step0$sr_total_ba_rec_bias)` | **`r sprintf("%+.2f m²/ha", latest$sr_total_ba_rec_bias)`** | **87% bias reduction** | Step 2 moving `ba_bias_corr` strictly into Stage 2 positive stands + decoupling `1–9%` woodlands |
+| **Stage 2 Conditional BA `rsq_trad`** | `0.038` *(10-grp Step 3)* | **`r sprintf("%.3f", latest$cond_ba_rsq_trad)`** | **`+4.9 pp` (>2.2×)** | Step 4 compositional BA share models ($s_g = \text{BA}_g / \text{BA}_{\text{total}}$) + fold-screened stand features |
+| **Unseen 2024+ Height RMSE (`rsq_trad`)** | `r sprintf("%.2f m (%.3f)", step0$height_temp_unseen_rmse, step0$height_temp_unseen_rsq_trad)` | **`r sprintf("%.2f m (%.3f)", latest$height_temp_unseen_rmse, latest$height_temp_unseen_rsq_trad)`** | **`r sprintf("%.2f m (%+.2f pp)", latest$height_temp_unseen_rmse - step0$height_temp_unseen_rmse, 100 * (latest$height_temp_unseen_rsq_trad - step0$height_temp_unseen_rsq_trad))`** | Step 2 hurdle height + riparian overhang screening + Step 3 native GBDT `NA`s + Step 4 visit normalization |
+
+> **Why earlier iterations (`14–21`) matter too:** Iterations `1–13` evaluated strictly inside the Southern Rockies polygon (`N = 1,671 -> 5,302`). Iterations `14–19` added `+50 km` exact-coordinate BLM TerrADat/LMF/Riparian AIM and NEON plots, decoupled the Bayes `0.50` `>= 10%` exact-only 30 m forest mask from within-forest species classification, and added **32 Milestone-2 biophysical covariates** (800 m PRISM CWD, 3DEP TWI/HAND, 1.2 m NAIP crown-shadow texture), pushing strict-SR exact AIM cover RMSE below `9%` (**`8.85%`**). Iteration `20` ablated historical `2000–2009` LFRDB plots (reverted in Iter `21` due to pre-beetle-epidemic drift). Vertical dashed lines in the plots below mark **Iter 14** (`+50 km` buffer) and **Iter 22** (Steps 0–4 roadmap).
 
 ### Iteration Index
 
@@ -132,9 +117,9 @@ runs |>
 
 ## 1. Stage 1 Species Presence Metrics (Binary Classification)
 
-Stage 1 predicts the probability $\hat{p}_g(x) = P(\text{species group } g \text{ present} \mid x)$ independently for each of the 11 active tree species groups. Each point below is the **mean across all 11 groups** from the 3-engine (`ranger` + `lightgbm` + `xgboost`) nested out-of-fold convex stack.
+Stage 1 predicts the probability $\hat{p}_g(x) = P(\text{species group } g \text{ present} \mid x)$ independently for each active tree species group (`11` groups in Iters `1–22`; `10` refined alliances incl. rescued `cottonwood_riparian` in Iters `23–26`). Each point below is the mean across active groups from the 3-engine (`ranger` + `lightgbm` + `xgboost`) nested out-of-fold convex stack.
 
-```{r presence-progression, fig.width=9.2, fig.height=5.6}
+```{r presence-progression, fig.width=9.4, fig.height=5.6}
 pres_long <- runs |>
   select(iter, pres_roc_auc, pres_pr_auc, pres_brier, pres_log_loss) |>
   pivot_longer(-iter, names_to = "metric", values_to = "value") |>
@@ -153,35 +138,38 @@ pres_long <- runs |>
   )
 
 endpoints <- pres_long |>
-  filter(iter %in% c(1, 13, max(iter))) |>
+  filter(iter %in% c(1, 13, 21, max(iter))) |>
   mutate(
     lbl = ifelse(metric == "pres_brier", sprintf("%.4f", value), sprintf("%.3f", value)),
     vjust_lbl = case_when(
       iter == 1 & col_grp == "up" ~ 1.6,
       iter == 1 & col_grp == "down" ~ -0.9,
+      iter == 21 & col_grp == "up" ~ 1.7,
+      iter == 21 & col_grp == "down" ~ -1.0,
       col_grp == "up" ~ -0.9,
       TRUE ~ 1.6
     )
   )
 
 ggplot(pres_long, aes(x = iter, y = value, color = col_grp)) +
-  geom_vline(xintercept = 13.5, linetype = "dashed", color = "#94a3b8", linewidth = 0.5) +
-  geom_line(linewidth = 1.05) +
-  geom_point(size = 2.4) +
+  geom_vline(xintercept = 13.5, linetype = "dashed", color = "#94a3b8", linewidth = 0.45) +
+  geom_vline(xintercept = 21.5, linetype = "dotted", color = "#635bff", linewidth = 0.55) +
+  geom_line(linewidth = 1.0) +
+  geom_point(size = 2.1) +
   geom_text(
     data = endpoints,
     aes(label = lbl, vjust = vjust_lbl),
-    size = 3.1,
+    size = 2.9,
     fontface = "bold",
     show.legend = FALSE
   ) +
   facet_wrap(~metric_label, scales = "free_y", ncol = 2) +
-  scale_x_continuous(breaks = iter_breaks) +
-  scale_y_continuous(expand = expansion(mult = c(0.14, 0.16))) +
+  scale_x_continuous(breaks = seq(1, max(runs$iter), by = 2)) +
+  scale_y_continuous(expand = expansion(mult = c(0.16, 0.18))) +
   scale_color_manual(values = c("up" = "#2d6a4f", "down" = "#635bff")) +
   labs(
     title = paste("Stage 1 Species Presence Progression Across", nrow(runs), "Iterations"),
-    subtitle = "Mean 50 km spatial block CV performance across 11 tree groups (dashed line = +50 km buffer added at Iter 14)",
+    subtitle = "Mean 50 km spatial block CV across active tree groups (dashed = +50 km buffer at #14; dotted = Steps 0-4 at #22)",
     x = "Iteration",
     y = NULL
   ) +
@@ -191,21 +179,17 @@ ggplot(pres_long, aes(x = iter, y = value, color = col_grp)) +
 
 ### What Each Presence Metric Measures
 
-- **ROC-AUC (Area Under the Receiver Operating Characteristic Curve, `0.5` random → `1.0` perfect):** The probability that a randomly chosen plot *with* species $g$ receives a higher predicted probability than a randomly chosen plot *without* species $g$.
-  - *Why be careful with ROC-AUC alone:* For a rare species present on only 5% of plots, getting 95% of true absences right yields a high ROC-AUC (`> 0.90`) even if half the positive predictions are false alarms.
-- **PR-AUC (Precision–Recall Area Under Curve, prevalence baseline → `1.0` perfect):** Integrates precision (when we predict species $g$, how often is it really there?) against recall (of all plots containing species $g$, how many did we find?).
-  - *Why it is our primary species-presence metric:* Because Western tree species are zero-inflated (often 5–25% prevalence), PR-AUC directly rewards sharp positive discrimination. Our largest strict-SR PR-AUC jumps came from **4-season phenology** (`+0.030`, Iter 2), **2018–2021 plot backfill** (`+0.051`, Iter 4), **bioclimatic/TCW features** (`+0.022`, Iter 7), **250 m/500 m focal context** (`+0.022`, Iter 8), and **10-yr trajectory + GEDI** (`+0.017`, Iters 10–11), climbing from **`0.595` → `0.741`** inside the Southern Rockies.
-- **Brier Score ($\frac{1}{N}\sum (\hat{p}_i - y_i)^2$, `0.0` perfect):** Mean squared error of predicted probabilities. Measures **probability calibration**—whether pixels predicted at `0.70` actually contain the species 70% of the time, which is essential because Stage 1 probabilities multiply Stage 2 basal area in the hurdle formula.
-- **Binary Log-Loss ($-\frac{1}{N}\sum [y_i \log \hat{p}_i + (1-y_i)\log(1-\hat{p}_i)]$, `0.0` perfect):** Heavily penalizes *confident wrong* predictions (e.g., predicting `0.99` on an absence). Nested out-of-fold convex stacking minimizes log-loss directly, tempering tree-boosting overconfidence.
-- **True Skill Statistic ($\text{TSS} = \text{sensitivity} + \text{specificity} - 1$, `-1` → `+1`):** Prevalence-independent binary accuracy metric used to select the optimal probability cutoff for presence/absence maps and our 30 m forest mask (which reached **`ROC = 0.974`, `TSS = 0.835`** strictly on Southern Rockies exact plots in Iter 14).
+- **ROC-AUC (`0.5` random -> `1.0` perfect):** Probability that a plot *with* species $g$ scores higher than a plot *without* species $g$. Reached **`r sprintf("%.3f", latest$pres_roc_auc)`** full-domain (`r sprintf("%.3f", latest$sr_pres_roc_auc)` strict-SR).
+- **PR-AUC (Precision–Recall AUC):** Directly rewards sharp positive discrimination on rare/zero-inflated species. *Why the mean PR-AUC line steps down at Iter 23:* Rescuing ultra-rare `cottonwood_riparian` (`30` positive train plots, `PR-AUC = 0.151`) lowers the unweighted 10-group average mechanically—while the merged `spruce_fir` (`0.854`) and `pinyon_juniper` (`0.939` / `0.872` SR) alliances jumped sharply.
+- **Brier Score & Binary Log-Loss (lower is better):** Measure probability calibration. Nested OOF convex stacking (`ranger` + `lightgbm` + `xgboost`) plus Step 3's native GBDT `NA` routing lowered mean log-loss to **`r sprintf("%.3f", latest$pres_log_loss)`** and Brier to **`r sprintf("%.4f", latest$pres_brier)`**.
 
 ---
 
-## 2. 12-Class Dominant Tree Community Metrics
+## 2. Dominant Tree Community Metrics
 
-These metrics evaluate the single-label dominant tree community map (`non_forest` + 11 active species groups), comparing our predicted winning class at each plot against field inventory dominance.
+These metrics evaluate the single-label dominant tree community map (`non_forest` + active tree species groups; `12` classes through Iter `22`, `11` refined alliance classes in Iters `23–26`).
 
-```{r community-progression, fig.width=9.2, fig.height=4.8}
+```{r community-progression, fig.width=9.4, fig.height=4.9}
 comm_long <- runs |>
   select(
     iter,
@@ -223,17 +207,17 @@ comm_long <- runs |>
       metric,
       levels = c(
         "dom_exact_acc",
-        "dom_bal_acc",
         "dom_temp_acc",
         "dom_acc",
+        "dom_bal_acc",
         "dom_fuzzed_acc",
         "dom_macro_f1"
       ),
       labels = c(
-        "Exact AIM Accuracy",
-        "Balanced Accuracy",
+        "Exact AIM/NEON Accuracy",
         "Temporal Holdout (>=2024)",
         "Overall Accuracy",
+        "Balanced Accuracy",
         "Fuzzed FIA Accuracy",
         "Macro-F1"
       )
@@ -242,48 +226,49 @@ comm_long <- runs |>
 
 comm_ends <- comm_long |>
   group_by(metric_label) |>
-  filter(iter %in% c(min(iter), 13, max(iter))) |>
+  filter(iter == max(iter)) |>
   ungroup() |>
   mutate(
     y_lbl = 100 * value +
       case_when(
-        metric_label == "Exact AIM Accuracy" & iter == max(iter) ~ 0.6,
-        metric_label == "Temporal Holdout (>=2024)" & iter == max(iter) ~ 0.2,
-        metric_label == "Overall Accuracy" & iter == max(iter) ~ 0.4,
-        metric_label == "Balanced Accuracy" & iter == max(iter) ~ -0.7,
-        metric_label == "Fuzzed FIA Accuracy" & iter == max(iter) ~ 0.4,
-        metric_label == "Macro-F1" & iter == max(iter) ~ -0.5,
+        metric_label == "Exact AIM/NEON Accuracy" ~ 1.4,
+        metric_label == "Temporal Holdout (>=2024)" ~ -0.4,
+        metric_label == "Overall Accuracy" ~ -1.8,
+        metric_label == "Balanced Accuracy" ~ 0.0,
+        metric_label == "Fuzzed FIA Accuracy" ~ 0.0,
+        metric_label == "Macro-F1" ~ 0.0,
         TRUE ~ 0
       )
   )
 
 ggplot(comm_long, aes(x = iter, y = 100 * value, color = metric_label)) +
-  geom_vline(xintercept = 13.5, linetype = "dashed", color = "#94a3b8", linewidth = 0.5) +
-  geom_line(linewidth = 1.05) +
-  geom_point(size = 2.1) +
+  geom_vline(xintercept = 13.5, linetype = "dashed", color = "#94a3b8", linewidth = 0.45) +
+  geom_vline(xintercept = 21.5, linetype = "dotted", color = "#635bff", linewidth = 0.55) +
+  geom_line(linewidth = 1.0) +
+  geom_point(size = 2.0) +
   geom_text(
-    data = comm_ends |> filter(iter == max(iter)),
+    data = comm_ends,
     aes(y = y_lbl, label = sprintf("%.1f%%", 100 * value)),
     hjust = -0.22,
     size = 3.0,
     fontface = "bold",
     show.legend = FALSE
   ) +
-  scale_x_continuous(breaks = iter_breaks, expand = expansion(mult = c(0.03, 0.12))) +
-  scale_y_continuous(labels = function(x) paste0(x, "%"), limits = c(30, 88)) +
+  scale_x_continuous(breaks = seq(1, max(runs$iter), by = 2), expand = expansion(mult = c(0.03, 0.13))) +
+  scale_y_continuous(labels = function(x) paste0(x, "%"), limits = c(30, 94)) +
   scale_color_manual(
     values = c(
-      "Exact AIM Accuracy" = "#2d6a4f",
-      "Balanced Accuracy" = "#0d9488",
+      "Exact AIM/NEON Accuracy" = "#2d6a4f",
       "Temporal Holdout (>=2024)" = "#635bff",
       "Overall Accuracy" = "#0a2540",
+      "Balanced Accuracy" = "#0d9488",
       "Fuzzed FIA Accuracy" = "#d97706",
       "Macro-F1" = "#dc2626"
     )
   ) +
   labs(
-    title = "12-Class Dominant Community Accuracy Progression",
-    subtitle = "50 km spatial block CV across 11 tree groups + non-forest (dashed line = +50 km AIM buffer added at Iter 14)",
+    title = "Dominant Tree Community Accuracy Progression",
+    subtitle = "50 km spatial block CV & 2024+ temporal holdout (dashed = +50 km buffer at #14; dotted = Steps 0-4 at #22)",
     x = "Iteration",
     y = "Score (%)"
   ) +
@@ -292,21 +277,17 @@ ggplot(comm_long, aes(x = iter, y = 100 * value, color = metric_label)) +
 
 ### What Each Community Metric Measures
 
-- **Overall Accuracy:** Share of all plots where the predicted dominant tree group (or `non_forest`) matches the observed dominant group. Inside the Southern Rockies, overall accuracy climbed from **`48.6%` → `59.8%` (`+11.2%`)** by Iter 13.
-- **Exact AIM Accuracy vs. Fuzzed FIA Accuracy:** Splitting accuracy by coordinate precision separates true model error from **public FIA coordinate fuzzing** (~0.5–1.0 mile random jitter):
-  - On **exact-coordinate BLM AIM plots**, accuracy climbed from **`56.2%` → `70.8%`** strictly inside the Southern Rockies (`75.2%` with the `+50 km` buffer).
-  - On **fuzzed FIA plots**, accuracy caps near **`53.4%`** because the true stand can sit up to a mile away across an aspect or elevation change—making the ~17-point gap a direct measure of FIA fuzzing noise rather than map error.
-- **Balanced Accuracy:** Average of per-class recall and specificity across all 12 classes. Ensures the model cannot game overall accuracy by only predicting common classes (`non_forest`, spruce, aspen); climbed from **`64.2%` → `71.7%`** inside the Southern Rockies.
-- **Macro-F1:** Unweighted mean of per-class $F_1 = \frac{2 \cdot \text{precision} \cdot \text{recall}}{\text{precision} + \text{recall}}$ across all 12 classes. The toughest metric for rare species (`white_grand_fir`, `high_elev_five_needle_pine`, `pinyon_pine`)—climbing **`+0.127`** (`0.341 → 0.468` SR) thanks to the multiclass meta-classifier with prior-exponent adjustment ($\alpha = 0.30$), focal stand context, and GEDI LiDAR.
-- **Temporal Holdout Accuracy (`>= 2024`):** Evaluated strictly on future field visits (`2024–2025`) never seen during training or hyperparameter selection. Staying higher than spatial block CV (**`65.6%`** SR / **`72.1%`** +buf) confirms the model generalizes forward in time without overfitting historical weather years.
+- **Exact vs. Fuzzed Accuracy:** Strictly inside the Southern Rockies, Step 1's alliances + seedling alignment lifted exact-coordinate accuracy from `78.7% -> 83.3%` (`+4.6 pp`) and fuzzed FIA accuracy from `48.9% -> 54.5%` (`+5.6 pp`). The persistent ~29-point gap between exact and fuzzed plots quantifies public FIA ~0.5–1.0 mi coordinate jitter directly.
+- **Unseen `2024+` Temporal Holdout:** Filtering strictly to never-seen `plot_id` locations (`N = 2,181`) prevents repeat-visit inflation and reaches **`r sprintf("%.1f%%", 100 * latest$dom_temp_unseen_acc)`** `11`-class accuracy (and **`81.0%`** `10`-class within-forest accuracy).
+- **Macro-F1 & Balanced Accuracy:** Unweighted across all classes, so adding ultra-rare `cottonwood_riparian` (`8` dominant train plots) keeps overall Macro-F1 conservative (`0.430` CV, `0.646` within-forest `2024+`) while preserving rare riparian mapping.
 
 ---
 
-## 3. Basal Area Metrics (Conditional & Total Live Tree BA)
+## 3. Basal Area Metrics (Hurdle Total BA & Compositional Stage 2 Shares)
 
-Basal area (`m²/ha`, live stems) is measured strictly on public FIA and exact-coordinate NEON forest plots (`NIWO`, `RMNP`, `CPER`, `MOAB` added in Iter 17). Adding exact-coordinate NEON plots (`R² = 0.642`, `MAE = 8.02 m²/ha` on NEON alone) lifted overall Direct Total BA **`R²` to `0.424`**.
+Basal area (`m²/ha`, live stems) is measured on public FIA and exact-coordinate NEON forest plots. Notice the two dramatic inflections in **Step 2 (#24)** (two-stage hurdle Total BA) and **Step 4 (#26)** (compositional Stage 2 BA shares + repeat-visit weight normalization):
 
-```{r ba-progression, fig.width=9.2, fig.height=4.4}
+```{r ba-progression, fig.width=9.4, fig.height=4.6}
 ba_rmse <- runs |>
   select(iter, `Total Live Tree BA (Reconciled)` = total_ba_rec_rmse, `Per-Group Conditional BA (Positive Plots)` = cond_ba_rmse) |>
   pivot_longer(-iter, names_to = "series", values_to = "value") |>
@@ -315,31 +296,33 @@ ba_rmse <- runs |>
 ba_rsq <- runs |>
   select(iter, `Total Live Tree BA (Reconciled)` = total_ba_rec_rsq, `Per-Group Conditional BA (Positive Plots)` = cond_ba_rsq) |>
   pivot_longer(-iter, names_to = "series", values_to = "value") |>
-  mutate(panel = "R² Variance Explained (higher is better)")
+  mutate(panel = "R² (cor² legacy series; see rsq_trad callout)")
 
 ba_long <- bind_rows(ba_rmse, ba_rsq) |>
-  mutate(panel = factor(panel, levels = c("RMSE in m²/ha (lower is better)", "R² Variance Explained (higher is better)")))
+  mutate(panel = factor(panel, levels = c("RMSE in m²/ha (lower is better)", "R² (cor² legacy series; see rsq_trad callout)")))
 
 ba_ends <- ba_long |>
-  filter(iter %in% c(1, max(iter))) |>
+  filter(iter %in% c(1, 22, max(iter))) |>
   mutate(
     lbl = ifelse(grepl("RMSE", panel), sprintf("%.2f", value), sprintf("%.3f", value)),
-    vjust_lbl = ifelse(series == "Total Live Tree BA (Reconciled)", -0.8, 1.6)
+    vjust_lbl = ifelse(series == "Total Live Tree BA (Reconciled)", -0.85, 1.65)
   )
 
 ggplot(ba_long, aes(x = iter, y = value, color = series)) +
-  geom_line(linewidth = 1.05) +
-  geom_point(size = 2.3) +
+  geom_vline(xintercept = 13.5, linetype = "dashed", color = "#94a3b8", linewidth = 0.45) +
+  geom_vline(xintercept = 21.5, linetype = "dotted", color = "#635bff", linewidth = 0.55) +
+  geom_line(linewidth = 1.0) +
+  geom_point(size = 2.1) +
   geom_text(
     data = ba_ends,
     aes(label = lbl, vjust = vjust_lbl),
-    size = 3.0,
+    size = 2.9,
     fontface = "bold",
     show.legend = FALSE
   ) +
   facet_wrap(~panel, scales = "free_y", ncol = 2) +
-  scale_x_continuous(breaks = iter_breaks) +
-  scale_y_continuous(expand = expansion(mult = c(0.16, 0.18))) +
+  scale_x_continuous(breaks = seq(1, max(runs$iter), by = 2)) +
+  scale_y_continuous(expand = expansion(mult = c(0.18, 0.20))) +
   scale_color_manual(
     values = c(
       "Total Live Tree BA (Reconciled)" = "#0a2540",
@@ -347,33 +330,30 @@ ggplot(ba_long, aes(x = iter, y = value, color = series)) +
     )
   ) +
   labs(
-    title = "Basal Area Error (RMSE) & Variance Explained (R²) Across Iterations",
-    subtitle = "50 km spatial block CV on fuzzed public FIA plots (m²/ha)",
+    title = "Basal Area Error (RMSE) & Variance Explained Across Iterations",
+    subtitle = "50 km spatial block CV on public FIA + NEON plots (Step 2 #24 = hurdle Total BA; Step 4 #26 = compositional BA shares)",
     x = "Iteration",
     y = NULL
   ) +
   theme_vmap
 ```
 
-### What Each Basal Area Metric Measures
+### Why Traditional $R^2$ (`rsq_trad = 1 - SSE/SST`) Matters for Basal Area
 
-- **RMSE (Root Mean Squared Error, $\sqrt{\frac{1}{N}\sum(\hat{y}_i - y_i)^2}$, in `m²/ha`):** Typical prediction error in physical basal-area units, weighting large misses more heavily than small ones.
-  - **Total Live Tree BA RMSE** fell from **`13.6` → `11.7 m²/ha`** (`-14%`), with the biggest jumps from **`sqrt` target transform + direct total-BA reconciliation** (Iter 3: `13.6 → 12.4`), **250 m/500 m focal stand context** (Iter 8: `12.6 → 11.8`), and **NASA GEDI 500 m LiDAR** (Iter 11).
-  - **Conditional BA RMSE** (evaluated strictly on plots where species $g$ is present, after Stage 1 presence is factored out) improved steadily from **`8.87` → `7.87 m²/ha`**.
-- **R² (Coefficient of Determination, $1 - \frac{\sum(\hat{y}_i - y_i)^2}{\sum(y_i - \bar{y})^2}$):** Fraction of plot-to-plot variance explained compared to simply predicting the regional mean.
-  - **Total Live Tree BA R²** nearly doubled from **`0.220` → `0.390`** purely from fuzzed public FIA coordinates (recall that Bell et al. 2015 showed 30 m plot-level BA R² is modest even with *unfuzzed* FIA coordinates and scales above `0.55` when aggregated to stand/hex scale).
-  - **Why Conditional BA R² (`0.114`) is much lower than Total BA R² (`0.390`):** Once Stage 1 removes all `0 m²/ha` plots, predicting *how dense* a stand of a single species is (`8` vs. `22 m²/ha`) from fuzzed coordinates has much higher within-stand noise than distinguishing forest from non-forest. Even there, focal context + trajectory + GEDI lifted Conditional BA R² more than **3.5×** (`0.032 → 0.114`).
+- Earlier iterations logged `yardstick::rsq()` (squared Pearson correlation $\text{cor}(y, \hat{y})^2$), which ignores systematic bias and slope shrinkage. Starting at Step 0 (#22), `vmap` tracks **`rsq_trad = 1 - SSE/SST`** alongside `cor²`:
+  - **Step 2 (Hurdle Total BA):** Cut strict-SR Total BA RMSE from **`12.91 -> 11.87 m²/ha`**, jumped **`rsq_trad` from `0.299 -> 0.408`** (`+10.9 pp`), and slashed bias by **87%** (`-2.58 -> -0.34 m²/ha`).
+  - **Step 4 (Compositional BA Shares + Visit Normalization):** Replaced 10 noisy independent conditional BA models with $s_g = \text{BA}_g / \text{BA}_{\text{total}}$ share models, **more than doubling** mean conditional BA `rsq_trad` from **`0.038` (Step 3) -> `0.088` (Step 4)** (with `spruce_fir = 0.311`, `pinyon_juniper = 0.283`, `aspen = 0.215`, `ponderosa = 0.110`), while pushing reconciled Total BA to new records (`11.87 m²/ha` SR / `11.45 m²/ha` full, `rsq_trad = 0.408` / `0.449`).
 
 ---
 
 ## 4. 30 m Forest Structure Metrics (Tree Canopy Cover & Height)
 
-Tree canopy cover (`cover_tree_pct`, `[0, 100]%`) and harmonized tree height (`tree_height_m`, `m`) drive both stand structure maps and the forest/non-forest mask.
+Tree canopy cover (`cover_tree_pct`, `[0, 100]%`) and harmonized tree height (`tree_height_m`, `m`) use exact-coordinate / hurdle ensembles decoupled from the `>= 10%` categorical forest mask so sparse `1%–9%` woodlands remain continuous.
 
-```{r structure-progression, fig.width=9.2, fig.height=5.8}
+```{r structure-progression, fig.width=9.4, fig.height=5.8}
 st_df <- bind_rows(
-  runs |> transmute(iter, panel = "Exact AIM Tree Cover R² (higher is better)", series = "Ledger (All Eval Plots)", value = cover_tree_aim_rsq),
-  runs |> transmute(iter, panel = "Exact AIM Tree Cover RMSE % (lower is better)", series = "Ledger (All Eval Plots)", value = cover_tree_aim_rmse),
+  runs |> transmute(iter, panel = "Exact AIM Tree Cover R² (higher is better)", series = "All Eval Plots", value = cover_tree_aim_rsq),
+  runs |> transmute(iter, panel = "Exact AIM Tree Cover RMSE % (lower is better)", series = "All Eval Plots", value = cover_tree_aim_rmse),
   runs |> transmute(iter, panel = "Canopy Height R² (higher is better)", series = "Spatial Block CV", value = height_rsq),
   runs |> filter(!is.na(height_temp_rsq)) |> transmute(iter, panel = "Canopy Height R² (higher is better)", series = "Temporal Holdout (>=2024)", value = height_temp_rsq),
   runs |> transmute(iter, panel = "Canopy Height RMSE m (lower is better)", series = "Spatial Block CV", value = height_rmse),
@@ -391,94 +371,81 @@ st_df <- bind_rows(
     )
   )
 
-sr_pts <- if (!is.null(sr_latest)) {
-  tibble::tibble(
-    iter = max(runs$iter),
-    panel = factor(
-      c(
-        "Exact AIM Tree Cover R² (higher is better)",
-        "Exact AIM Tree Cover RMSE % (lower is better)",
-        "Canopy Height R² (higher is better)",
-        "Canopy Height RMSE m (lower is better)"
-      ),
-      levels = levels(st_df$panel)
+sr_pts <- tibble::tibble(
+  iter = max(runs$iter),
+  panel = factor(
+    c(
+      "Exact AIM Tree Cover R² (higher is better)",
+      "Exact AIM Tree Cover RMSE % (lower is better)",
+      "Canopy Height R² (higher is better)",
+      "Canopy Height RMSE m (lower is better)"
     ),
-    value = c(
-      sr_latest$cover_aim_rsq,
-      sr_latest$cover_aim_rmse,
-      sr_latest$height_rsq,
-      sr_latest$height_rmse
-    ),
-    lbl = c(
-      sprintf("SR core: %.3f", sr_latest$cover_aim_rsq),
-      sprintf("SR core: %.2f%%", sr_latest$cover_aim_rmse),
-      sprintf("SR core: %.3f", sr_latest$height_rsq),
-      sprintf("SR core: %.2fm", sr_latest$height_rmse)
-    )
+    levels = levels(st_df$panel)
+  ),
+  value = c(
+    latest$sr_cover_tree_aim_rsq_trad,
+    latest$sr_cover_tree_aim_rmse,
+    latest$sr_height_rsq_trad,
+    latest$sr_height_rmse
+  ),
+  lbl = c(
+    sprintf("SR r2t: %.3f", latest$sr_cover_tree_aim_rsq_trad),
+    sprintf("SR: %.2f%%", latest$sr_cover_tree_aim_rmse),
+    sprintf("SR r2t: %.3f", latest$sr_height_rsq_trad),
+    sprintf("SR: %.2fm", latest$sr_height_rmse)
   )
-} else {
-  NULL
-}
+)
 
-p_st <- ggplot(st_df, aes(x = iter, y = value, color = series)) +
-  geom_vline(xintercept = 13.5, linetype = "dashed", color = "#94a3b8", linewidth = 0.5) +
-  geom_line(linewidth = 1.05) +
-  geom_point(size = 2.2) +
+ggplot(st_df, aes(x = iter, y = value, color = series)) +
+  geom_vline(xintercept = 13.5, linetype = "dashed", color = "#94a3b8", linewidth = 0.45) +
+  geom_vline(xintercept = 21.5, linetype = "dotted", color = "#635bff", linewidth = 0.55) +
+  geom_line(linewidth = 1.0) +
+  geom_point(size = 2.0) +
+  geom_point(
+    data = sr_pts,
+    aes(x = iter, y = value),
+    inherit.aes = FALSE,
+    shape = 18,
+    size = 3.8,
+    color = "#dc2626"
+  ) +
+  geom_text(
+    data = sr_pts,
+    aes(x = iter + 0.45, y = value, label = lbl),
+    inherit.aes = FALSE,
+    hjust = 0,
+    vjust = 0.35,
+    size = 2.9,
+    fontface = "bold",
+    color = "#dc2626"
+  ) +
   facet_wrap(~panel, scales = "free_y", ncol = 2) +
-  scale_x_continuous(breaks = iter_breaks, expand = expansion(mult = c(0.04, 0.28))) +
+  scale_x_continuous(breaks = seq(1, max(runs$iter), by = 2), expand = expansion(mult = c(0.04, 0.28))) +
   scale_y_continuous(expand = expansion(mult = c(0.15, 0.18))) +
   scale_color_manual(
     values = c(
-      "Ledger (All Eval Plots)" = "#2d6a4f",
+      "All Eval Plots" = "#2d6a4f",
       "Spatial Block CV" = "#0a2540",
       "Temporal Holdout (>=2024)" = "#635bff"
     )
   ) +
   labs(
     title = "30 m Tree Canopy Cover & Harmonized Canopy Height Progression",
-    subtitle = paste0("Red diamonds at Iter ", max(runs$iter), " mark strict Southern Rockies core scores (excluding buffer plots) for apples-to-apples comparison"),
+    subtitle = paste0("Red diamonds at Iter ", max(runs$iter), " show strict Southern Rockies core rsq_trad & RMSE (excluding buffer plots)"),
     x = "Iteration",
     y = NULL
   ) +
   theme_vmap
-
-if (!is.null(sr_pts)) {
-  p_st <- p_st +
-    geom_point(
-      data = sr_pts,
-      aes(x = iter, y = value),
-      inherit.aes = FALSE,
-      shape = 18,
-      size = 3.8,
-      color = "#dc2626"
-    ) +
-    geom_text(
-      data = sr_pts,
-      aes(x = iter + 0.35, y = value, label = lbl),
-      inherit.aes = FALSE,
-      hjust = 0,
-      vjust = 0.35,
-      size = 2.9,
-      fontface = "bold",
-      color = "#dc2626"
-    )
-}
-
-p_st
 ```
 
-### What Each Forest Structure Metric Measures
+### What Drove the Forest Structure Gains
 
-- **Exact AIM Tree Canopy Cover (`R²` and `RMSE %`):** Evaluated on exact-coordinate BLM AIM line-point intercept plots (`0–100%` tree canopy cover) so 30 m edge accuracy is measured without FIA coordinate fuzzing.
-  - **What drove the jump from `R² = 0.642` / `13.7%` RMSE → `R² = 0.817` / `9.42%` RMSE (strict SR):**
-    1. **4-season Landsat + Sentinel-1/2 (`Iters 5–6`):** `0.642 → 0.729` (winter/fall phenology + radar volume separate evergreen canopy from bright snow & herbaceous understory).
-    2. **Dual-scale split (`Iter 9`):** Notice the dip at `Iter 8` (`0.683`) when 500 m focal buffers were fed into canopy cover—blurring 30 m edges! Reverting cover to sharp 30 m predictors (`Iter 9`) immediately restored `0.730`.
-    3. **Exact-only two-stage hurdle + 10-yr trajectory (`Iter 13`):** Dropping fuzzed FIA plots from 30 m cover training and modeling `P(cover > 0) × E[cover | cover > 0]` eliminated the 12–20% green-meadow overprediction floor and vaulted exact AIM **`R²` to `0.809` (`9.61%` RMSE)**.
-    4. **Adding `5,005` `+50 km` buffer AIM plots (`Iter 14`) + `1,649` BLM LMF & Riparian AIM exact plots (`Iter 15`):** Pushed strict Southern Rockies terrestrial AIM (`blm_aim`) to **`9.36%` RMSE / `5.62%` MAE** (and `7.70%` RMSE across all SR + buffer exact plots), while adding lush wet-meadow riparian plots (`NDVI 0.55–0.84` with `0%` trees) to suppress wet-valley-bottom overprediction.
-- **Canopy Height (`R²` and `RMSE m`):** Measures harmonized live tree canopy height (`0 m` on treeless plots; FIA/NEON 95th-percentile tree height on forested plots).
-  - **Why `Iter 7` RMSE ticked up slightly (`5.92 → 6.28 m`) while `R²` rose (`0.582 → 0.594`):** In `Iter 7`, we fixed a harmonization bug where BLM AIM shrub heights (`0.5–1.5 m`) had been mixed into treed canopy height; removing shrub-biased AIM heights raised the true target variance slightly while making height physically accurate.
-  - **Biggest height gains:** **250 m/500 m focal context** (`Iter 8`: `R² 0.594 → 0.642`) and **NASA GEDI L2A/L2B/L4B 500 m LiDAR** (`Iter 11`: `R² 0.629 → 0.657`, temporal holdout **`R² = 0.682`, `5.52 m` RMSE** inside SR, **`R² = 0.763`, `3.95 m` RMSE** across SR + buffer).
-- **Additional Structural Diagnostics Tracked Per Run (not plotted above):**
-  - **MAE (Mean Absolute Error):** Median-like average error less dominated by extreme stands (e.g., `5.83%` cover MAE and `4.03 m` height MAE strictly inside SR).
-  - **Bias ($\text{mean}(\hat{y} - y)$):** Checks for systematic over- or under-prediction; our exact-only hurdle cover holds near-zero bias (`-0.25%` strictly inside SR).
-  - **90% Prediction Interval Coverage & Width:** Every structural raster ships a calibrated 90% uncertainty band (`*_width_*`). Across held-out spatial blocks, ~**`89–90%`** of field plots fall inside our predicted 90% interval (e.g., `88.9%` coverage at `19.1%` mean width for exact SR tree cover).
+- **Exact AIM Tree Canopy Cover (`8.85%` RMSE / `5.01%` MAE / `rsq_trad = 0.828` strict SR; `7.17%` RMSE full):**
+  1. **4-season Landsat + Sentinel-1/2 (`Iters 5–6`)** separated evergreen canopy from snow and herbaceous understory.
+  2. **Dual-scale predictor split (`Iter 9`)** kept cover on sharp 30 m predictors (undoing `Iter 8`'s 500 m focal blur).
+  3. **Exact-only two-stage hurdle + 10-yr trajectory (`Iter 13`)** eliminated fuzzed-FIA noise and green-meadow overprediction floors.
+  4. **Milestone 2 biophysical covariates (`Iter 19`)** — 800 m PRISM CWD, 3DEP TWI/HAND, and **1.2 m NAIP crown-shadow texture** — pushed strict-SR exact cover RMSE under `9%` (`8.85%`) with near-zero bias (`-0.45%`) and `89.6%` 90% PI coverage.
+- **Harmonized Canopy Height (`5.48 m` RMSE / `rsq_trad = 0.676` strict SR; `3.51 m` RMSE / `rsq_trad = 0.777` unseen `2024+`):**
+  1. **250 m / 500 m focal context (`Iter 8`) + NASA GEDI 500 m LiDAR (`Iter 11`)** anchored canopy structure across elevation bands.
+  2. **Step 2 (`#24`) hurdle height + riparian overhang screening** (`naip_crown_contrast > 0.35` on `blm_riparian` `0 m` plots) cut strict-SR RMSE from `5.56 -> 5.48 m`.
+  3. **Step 3 (`#25`) native GBDT `NA` routing + Step 4 (`#26`) repeat-visit weight normalization (`1 / n_visits`)** lowered unseen `2024+` height RMSE steadily from `3.62 -> 3.57 -> 3.56 -> 3.51 m` (`rsq_trad = 0.777`) while holding near-zero bias (`+0.04 m` SR).

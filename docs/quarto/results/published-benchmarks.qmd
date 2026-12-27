@@ -1,6 +1,6 @@
 ---
 title: "Published Product Benchmarks"
-description: "Side-by-side comparison of vmap Southern Rockies spatial block CV metrics against published validation numbers for NLCD/USFS TCC, RAP, LANDFIRE, USFS TreeMap, BIGMAP/LEMMA GNN, and GLAD GEDI+Landsat."
+description: "Side-by-side comparison of vmap Southern Rockies spatial block CV metrics (traditional R² and strict-SR) against published validation numbers for NLCD/USFS TCC, RAP, LANDFIRE, USFS TreeMap, BIGMAP/LEMMA GNN, and GLAD GEDI+Landsat."
 sidebar:
   order: 2
 ---
@@ -16,64 +16,71 @@ library(knitr)
 
 store_path <- file.path(proj_root, "_targets")
 tc <- targets::tar_read(tree_community_eval, store = store_path)
+mm <- targets::tar_read(tree_community_meta_model, store = store_path)
 tba <- targets::tar_read(tree_total_ba_model, store = store_path)
+tg <- targets::tar_read(tree_group_targets, store = store_path)
 mc_tree <- targets::tar_read(model_cover_tree, store = store_path)
 mc_hgt <- targets::tar_read(model_canopy_height, store = store_path)
 
-aim_cov <- mc_tree$cv_metrics_by_source |> filter(source == "blm_aim")
-fia_cov <- mc_tree$cv_metrics_by_source |> filter(source == "fia")
-aim_dom <- tc$dominant_metrics_by_precision |> filter(coord_precision == "exact")
-fia_dom <- tc$dominant_metrics_by_precision |> filter(coord_precision == "fuzzed")
+n_groups <- nrow(tg$active_groups)
+n_classes <- n_groups + 1L
+
+aim_cov_sr <- mc_tree$cv_metrics_sr_by_source |> filter(source == "blm_aim")
+aim_cov_all <- mc_tree$cv_metrics_by_source |> filter(source == "blm_aim")
+aim_dom_sr <- tc$dominant_metrics_sr_by_precision |> filter(coord_precision == "exact")
+fia_dom_sr <- tc$dominant_metrics_sr_by_precision |> filter(coord_precision == "fuzzed")
 ens_pres <- tc$ensemble_summary$presence |> filter(model == "convex_stack")
 ens_ba <- tc$ensemble_summary$cond_ba |> filter(model == "convex_stack")
+sr_pres_roc <- mean(tc$per_group_summary$sr_roc_auc, na.rm = TRUE)
+sr_pres_pr <- mean(tc$per_group_summary$sr_pr_auc, na.rm = TRUE)
 ```
 
-This page compares **`vmap`'s out-of-fold 50 km spatial block CV accuracy** (pulled live from `_targets` on the `2015–2025` Southern Rockies pilot) against **published accuracy metrics reported in the literature** for major operational 30 m US vegetation products. These external products are used strictly as accuracy reference benchmarks—never as training targets or predictors.
+This page compares **`vmap`'s out-of-fold 50 km spatial block CV accuracy** (pulled live from `_targets` after **Step 4**, reporting **strict Southern Rockies `in_pilot_aoi == TRUE`** metrics and **traditional $R^2 = 1 - \text{SSE}/\text{SST}$** alongside full `+50 km` buffer and unseen `2024+` temporal holdout results) against **published accuracy metrics reported in the literature** for major operational 30 m US vegetation products. External products are used strictly as accuracy reference benchmarks—never as training targets or predictors.
 
 > **Apples-to-Apples Caveats**
 >
 > Published validation protocols differ substantially across products. Keep four factors in mind when reading the tables below:
 >
-> 1. **Coordinate precision:** Operational USFS products (**TreeMap**, **BIGMAP**, **LEMMA GNN**, **NLCD TCC**) are trained/validated with **true unfuzzed FIA coordinates** (internal USFS access), whereas `vmap` uses **public fuzzed FIA coordinates** (~0.5–1.0 mi jitter, public lands only) plus **exact-coordinate BLM AIM** plots.
-> 2. **Validation design:** `vmap` uses strict **50 km spatial block CV** (grouped by `plot_id`), which is harder—and more realistic for out-of-area mapping—than random cross-validation, out-of-bag (OOB) error, or neighborhood/plot-radius matching.
-> 3. **Geographic domain & prevalence:** CONUS-wide or rangeland-heavy metrics (e.g., RAP's mostly treeless Western rangelands) mechanically yield lower raw RMSE/MAE than mountainous forest ecoregions like the Southern Rockies.
-> 4. **Class granularity:** Classification accuracy drops as class count rises (e.g., LANDFIRE's 50–80+ Ecological Systems vs. `vmap`'s 12 Western tree species groups).
+> 1. **Coordinate precision:** Operational USFS products (**TreeMap**, **BIGMAP**, **LEMMA GNN**, **NLCD TCC**) are trained/validated with **true unfuzzed FIA coordinates** (internal USFS access), whereas `vmap` uses **public fuzzed FIA coordinates** (~0.5–1.0 mi jitter, public lands only) plus **exact-coordinate BLM AIM & NEON** plots.
+> 2. **Validation design:** `vmap` uses strict **50 km spatial block CV** (grouped by `plot_id`) plus **unseen-`plot_id` `2024+` temporal holdout**, which is harder—and more realistic for out-of-area mapping—than random cross-validation, out-of-bag (OOB) error, or neighborhood/plot-radius matching.
+> 3. **Geographic domain & prevalence:** CONUS-wide or rangeland-heavy metrics (e.g., RAP's mostly treeless Western rangelands) mechanically yield lower raw RMSE/MAE than mountainous forest ecoregions like the Southern Rockies; we report **Strict Southern Rockies** separately from **SR + 50 km buffer** for full transparency.
+> 4. **Class granularity:** Classification accuracy drops as class count rises (e.g., LANDFIRE's 50–80+ Ecological Systems vs. `vmap`'s `r n_classes` Western tree alliance classes).
 
 ## 1. Tree Canopy Cover (`%`)
 
 ```{r bench-cover-table}
 tibble::tibble(
   Product = c(
-    "vmap — Exact BLM AIM (Southern Rockies, 50 km spatial CV)",
-    "vmap — Overall incl. fuzzed public FIA (Southern Rockies)",
+    "vmap — Exact BLM AIM (Strict Southern Rockies, 50 km spatial CV)",
+    "vmap — Exact BLM AIM (SR + 50 km buffer, 50 km spatial CV)",
     "USFS / NLCD TCC v2021.4 / v2023 (Housman et al., CONUS)",
     "Rangeland Analysis Platform / RAP (Allred et al. 2021, West)",
     "LANDFIRE Remap EVC (Western regional prototypes)"
   ),
   RMSE = c(
-    sprintf("%.1f%%", aim_cov$rmse),
-    sprintf("%.1f%%", mc_tree$cv_metrics$rmse),
+    sprintf("%.2f%%", aim_cov_sr$rmse),
+    sprintf("%.2f%%", aim_cov_all$rmse),
     "~13% (weighted CONUS)",
     "6.7% (rangeland-dominated)",
     "—"
   ),
   MAE = c(
-    sprintf("%.1f%%", aim_cov$mae),
-    sprintf("%.1f%%", mc_tree$cv_metrics$mae),
+    sprintf("%.2f%%", aim_cov_sr$mae),
+    sprintf("%.2f%%", aim_cov_all$mae),
     "~8% (weighted CONUS)",
     "2.6% (rangeland-dominated)",
     "—"
   ),
-  `R² / Fit` = c(
-    sprintf("%.3f", aim_cov$rsq),
-    sprintf("%.3f", mc_tree$cv_metrics$rsq),
+  `Traditional R² / Fit` = c(
+    sprintf("%.3f (90%% PI cov = %.3f)", aim_cov_sr$rsq_trad, aim_cov_sr$coverage),
+    sprintf("%.3f (90%% PI cov = %.3f)", aim_cov_all$rsq_trad, aim_cov_all$coverage),
     "0.60 – 0.90 (zone RF OOB)",
     "Not reported in summary table",
     "~51% – 53% goodness-of-fit"
   ),
   Notes = c(
-    sprintf("N = %d exact AIM plots; bias = %+.2f%%", aim_cov$n, aim_cov$bias),
-    sprintf("N = %d plots (AIM + fuzzed FIA); bias = %+.2f%%", mc_tree$cv_metrics$n, mc_tree$cv_metrics$bias),
+    sprintf("N = %d exact AIM plots; bias = %+.2f%%; sharp 30m + NAIP texture", aim_cov_sr$n, aim_cov_sr$bias),
+    sprintf("N = %d exact AIM plots; bias = %+.2f%%", aim_cov_all$n, aim_cov_all$bias),
     "Photo-interpreted FIA plots + multi-year Landsat LCMS",
     "Mostly sparse/treeless BLM AIM & NRI rangelands",
     "Categorical/continuous cover vs. LFRDB & lidar"
@@ -82,42 +89,52 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** Keeping `cover_tree_pct` on the 118 sharp 30 m predictors with exact-coordinate weighting (`exact_weight = 4.0`) preserves crisp 30 m canopy edges and achieves **`r sprintf("%.1f%%", aim_cov$rmse)` RMSE, `r sprintf("%.1f%%", aim_cov$mae)` MAE, and $R^2 = `r sprintf("%.3f", aim_cov$rsq)`$** on exact-coordinate BLM AIM plots—outperforming operational **NLCD / USFS TCC (~13% CONUS RMSE)** by nearly 2 percentage points under strict 50 km spatial block CV.
+**Takeaway:** Training `cover_tree_pct` as an exact-only two-stage hurdle on sharp 30 m multi-season optical/SAR/hydro predictors + 1.2 m NAIP crown-shadow texture achieves **`r sprintf("%.2f%%", aim_cov_sr$rmse)` RMSE, `r sprintf("%.2f%%", aim_cov_sr$mae)` MAE, and traditional $R^2 = `r sprintf("%.3f", aim_cov_sr$rsq_trad)`$** strictly inside the Southern Rockies (`r sprintf("%.2f%%", aim_cov_all$rmse)` RMSE across SR + buffer)—outperforming operational **NLCD / USFS TCC (~13% CONUS RMSE)** by over 4 percentage points under strict 50 km spatial block CV while preserving sparse `1%–9%` woodland continuity.
 
 ## 2. Forest Canopy Height (`m`)
 
 ```{r bench-height-table}
 tibble::tibble(
   Product = c(
-    "vmap — Southern Rockies (50 km spatial CV, harmonized tree_height_m + GEDI)",
+    "vmap — Strict Southern Rockies (50 km spatial CV, hurdle + GEDI + visit norm)",
+    "vmap — SR + 50 km buffer (50 km spatial CV)",
+    "vmap — Unseen 2024+ Temporal Holdout (never-seen plot_id)",
     "GLAD GEDI + Landsat 30 m (Potapov et al. 2021 — vs. GEDI)",
     "GLAD GEDI + Landsat 30 m (Potapov et al. 2021 — vs. airborne lidar)",
     "LANDFIRE Remap EVH (Western regional prototypes)",
     "USFS TreeMap (Riley et al. 2021 — independent plot radius)"
   ),
   RMSE = c(
+    sprintf("%.2f m", mc_hgt$cv_metrics_sr$rmse),
     sprintf("%.2f m", mc_hgt$cv_metrics$rmse),
+    sprintf("%.2f m", mc_hgt$temporal_metrics_unseen$rmse),
     "6.60 m",
     "9.07 m",
     "—",
     "—"
   ),
   MAE = c(
+    sprintf("%.2f m", mc_hgt$cv_metrics_sr$mae),
     sprintf("%.2f m", mc_hgt$cv_metrics$mae),
+    sprintf("%.2f m", mc_hgt$temporal_metrics_unseen$mae),
     "4.45 m",
     "6.36 m",
     "—",
     "—"
   ),
-  `R² / Agreement` = c(
-    sprintf("R² = %.3f (90%% PI cov = %.3f)", mc_hgt$cv_metrics$rsq, mc_hgt$cv_metrics$coverage),
+  `Traditional R² / Agreement` = c(
+    sprintf("R² = %.3f (90%% PI cov = %.3f)", mc_hgt$cv_metrics_sr$rsq_trad, mc_hgt$cv_metrics_sr$coverage),
+    sprintf("R² = %.3f (90%% PI cov = %.3f)", mc_hgt$cv_metrics$rsq_trad, mc_hgt$cv_metrics$coverage),
+    sprintf("R² = %.3f (90%% PI cov = %.3f)", mc_hgt$temporal_metrics_unseen$rsq_trad, mc_hgt$temporal_metrics_unseen$coverage),
     "R² = 0.62",
     "R² = 0.61",
     "~51% – 53% goodness-of-fit",
     "80.0% class match within plot radius"
   ),
   Notes = c(
-    sprintf("N = %d plots (FIA + treeless AIM), bias = %+.3f m, NASA GEDI L2A/L2B/L4B 500 m", mc_hgt$cv_metrics$n, mc_hgt$cv_metrics$bias),
+    sprintf("N = %d SR plots (FIA + NEON + AIM), bias = %+.2f m", mc_hgt$cv_metrics_sr$n, mc_hgt$cv_metrics_sr$bias),
+    sprintf("N = %d plots, bias = %+.2f m, NASA GEDI L2A/L2B/L4B 500 m", mc_hgt$cv_metrics$n, mc_hgt$cv_metrics$bias),
+    sprintf("N = %d unseen 2024+ plots, bias = %+.2f m", mc_hgt$temporal_metrics_unseen$n, mc_hgt$temporal_metrics_unseen$bias),
     "Global GEDI LiDAR-trained Landsat forest height",
     "Independent airborne lidar validation across biomes",
     "Binned height classes vs. field/lidar plots",
@@ -127,69 +144,72 @@ tibble::tibble(
   kable()
 ```
 
-**Takeaway:** Integrating official NASA GEDI L2A/L2B/L4B 500 m LiDAR structure (`gedi_fhd_mean`, `gedi_rh98_mean`, `gedi_rh98_x_cover` ranking #1–#3) lifts `vmap` to **`r sprintf("%.2f m", mc_hgt$cv_metrics$rmse)` RMSE, `r sprintf("%.2f m", mc_hgt$cv_metrics$mae)` MAE, and $R^2 = `r sprintf("%.3f", mc_hgt$cv_metrics$rsq)`$** (`2024+` holdout **$R^2 = `r sprintf("%.3f", mc_hgt$temporal_metrics$rsq)`$**, `r sprintf("%.2f m", mc_hgt$temporal_metrics$rmse)` RMSE, `r sprintf("%.2f m", mc_hgt$temporal_metrics$mae)` MAE)—decisively outperforming published global **GLAD GEDI+Landsat 30 m canopy height (`6.60 m` / `9.07 m` RMSE, `R² = 0.62` / `0.61`)** under strict 50 km spatial block CV while maintaining calibrated 90% prediction intervals (`r sprintf("%.1f%%", 100 * mc_hgt$cv_metrics$coverage)` empirical coverage).
+**Takeaway:** Combining NASA GEDI 500 m LiDAR with Step 2's two-stage hurdle height model + riparian overhang screening, Step 3's native GBDT `NA` routing, and Step 4's repeat-visit weight normalization brings `vmap` to **`r sprintf("%.2f m", mc_hgt$cv_metrics_sr$rmse)` RMSE / `r sprintf("R² = %.3f", mc_hgt$cv_metrics_sr$rsq_trad)`** strictly inside the Southern Rockies and **`r sprintf("%.2f m", mc_hgt$temporal_metrics_unseen$rmse)` RMSE / `r sprintf("R² = %.3f", mc_hgt$temporal_metrics_unseen$rsq_trad)`** on unseen `2024+` plots—decisively outperforming published global **GLAD GEDI+Landsat 30 m canopy height (`6.60 m` / `9.07 m` RMSE, `R² = 0.62` / `0.61`)** with near-zero bias.
 
 ## 3. Dominant Tree Species Group & Species Presence
 
 ```{r bench-species-table}
 tibble::tibble(
   Product = c(
-    "vmap — Exact BLM AIM (12 classes incl. non-forest, single pixel)",
-    "vmap — Overall incl. fuzzed public FIA (12 classes, single pixel)",
-    "vmap — Per-group Presence Ensemble (11 Western tree groups)",
+    sprintf("vmap — Exact AIM/NEON (Strict SR, %d classes, single pixel)", n_classes),
+    sprintf("vmap — All Plots incl. fuzzed FIA (Strict SR, %d classes)", n_classes),
+    sprintf("vmap — Unseen 2024+ Temporal Holdout (%d classes / %d forest-only)", n_classes, n_groups),
+    sprintf("vmap — Per-group Presence Ensemble (%d Western tree alliances)", n_groups),
     "LANDFIRE Remap EVT (Western prototypes, LFRDB 10% holdout)",
     "USFS TreeMap (Riley et al. 2021 / 2022 / 2025)"
   ),
   `Published / CV Metric` = c(
-    sprintf("%.1f%% acc. | %.3f balanced acc. | %.3f macro-F1", 100 * aim_dom$accuracy, aim_dom$balanced_accuracy, aim_dom$macro_f1),
-    sprintf("%.1f%% acc. | %.3f balanced acc. | %.3f macro-F1", 100 * tc$dominant_metrics$accuracy, tc$dominant_metrics$balanced_accuracy, tc$dominant_metrics$macro_f1),
-    sprintf("Mean ROC-AUC = %.3f | Mean PR-AUC = %.3f | Brier = %.4f", ens_pres$mean_roc_auc, ens_pres$mean_pr_auc, ens_pres$mean_brier),
+    sprintf("%.1f%% acc. | %.3f bal. acc. | %.3f macro-F1", 100 * aim_dom_sr$accuracy, aim_dom_sr$balanced_accuracy, aim_dom_sr$macro_f1),
+    sprintf("%.1f%% acc. | %.3f bal. acc. | %.3f macro-F1", 100 * tc$dominant_metrics_sr$accuracy, tc$dominant_metrics_sr$balanced_accuracy, tc$dominant_metrics_sr$macro_f1),
+    sprintf("%.1f%% all-land | %.1f%% within-forest (%.3f macro-F1)", 100 * mm$temporal_metrics_unseen$accuracy, 100 * mm$temporal_metrics_forest_only$accuracy, mm$temporal_metrics_forest_only$macro_f1),
+    sprintf("SR ROC = %.3f / PR = %.3f (Full ROC = %.3f)", sr_pres_roc, sr_pres_pr, ens_pres$mean_roc_auc),
     "~52% overall accuracy (granular Ecological Systems)",
     "92% – 93% target agreement; 80.0% dominant species match (plot radius)"
   ),
   Notes = c(
-    sprintf("N = %d exact AIM plots; strict 50 km spatial block CV", aim_dom$n),
-    sprintf("N = %d plots; fuzzed FIA alone = %.1f%% acc.", tc$dominant_metrics$n, 100 * fia_dom$accuracy),
-    "Calibrated probabilities across mixed stands (not single-label only)",
-    "Exact LFRDB plots; higher (~55–68%) when aggregated to coarser SAF/NVC groups",
-    "92–93% measures RF imputation fidelity to LANDFIRE; 80% allows match within plot radius using true FIA coords"
+    sprintf("N = %d exact SR plots; strict 50 km spatial block CV", aim_dom_sr$n),
+    sprintf("N = %d SR plots; fuzzed FIA alone = %.1f%% acc.", tc$dominant_metrics_sr$n, 100 * fia_dom_sr$accuracy),
+    sprintf("N = %d unseen 2024+ plots (%d forested); Stage 3 decoupled meta", mm$temporal_metrics_unseen$n, mm$temporal_metrics_forest_only$n),
+    "Calibrated probabilities across mixed stands (incl. sparse cottonwood)",
+    "Exact LFRDB plots; ~55–68% when aggregated to coarser SAF/NVC groups",
+    "92–93% measures RF imputation fidelity to LANDFIRE; 80% uses true FIA coords"
   )
 ) |>
   kable()
 ```
 
-**Takeaway:** On exact-coordinate plots, `vmap`'s 12-class community meta-classifier reaches **`r sprintf("%.1f%%", 100 * aim_dom$accuracy)`** single-pixel accuracy (`r sprintf("%.3f", ens_pres$mean_roc_auc)` mean presence ROC-AUC)—exceeding the top end of **LANDFIRE EVT** grouped field-reference agreement (~52% detailed / ~55–68% grouped)—while also capturing mixed Western stands with calibrated presence probabilities rather than forcing a single discrete label.
+**Takeaway:** Step 1's ecological alliances (`spruce_fir`, `pinyon_juniper`), shrub clean-up, and FIA seedling alignment paired with Step 3's upgraded Stage 3 multiclass meta-classifier lift strict-SR exact-plot dominant accuracy to **`r sprintf("%.1f%%", 100 * aim_dom_sr$accuracy)`**, unseen `2024+` accuracy to **`r sprintf("%.1f%%", 100 * mm$temporal_metrics_unseen$accuracy)`**, and within-forest `r n_groups`-class accuracy to **`r sprintf("%.1f%%", 100 * mm$temporal_metrics_forest_only$accuracy)`**—well above the upper end of grouped **LANDFIRE EVT** field agreement (~55–68%) while also outputting calibrated mixed-stand presence probabilities.
 
 ## 4. Live Tree Basal Area (`m²/ha`)
 
 ```{r bench-ba-table}
 tibble::tibble(
   Product = c(
-    "vmap — Total Live Tree BA (reconciled direct, 50 km spatial CV)",
-    "vmap — Direct Total Tree BA (ungated ensemble)",
-    "vmap — Per-Group Conditional BA (11 groups, positive plots only)",
+    "vmap — Total Live Tree BA (Strict SR, hurdle + visit norm, 50 km CV)",
+    "vmap — Total Live Tree BA (SR + buffer, hurdle + visit norm)",
+    sprintf("vmap — Per-Group Conditional BA (%d groups, Step 4 compositional shares)", n_groups),
     "USFS TreeMap (Riley et al. 2021 / 2022)",
     "LEMMA GNN / USFS BIGMAP (Bell et al. 2015; Wilson et al. 2012)"
   ),
   `Published / CV Metric` = c(
-    sprintf("RMSE = %.2f m²/ha | MAE = %.2f | R² = %.3f | bias = %+.2f", tc$total_ba_metrics$rmse, tc$total_ba_metrics$mae, tc$total_ba_metrics$rsq, tc$total_ba_metrics$bias),
-    sprintf("RMSE = %.2f m²/ha | MAE = %.2f | R² = %.3f | bias = %+.2f", tba$cv_metrics$rmse, tba$cv_metrics$mae, tba$cv_metrics$rsq, tba$cv_metrics$bias),
-    sprintf("Mean RMSE = %.2f m²/ha | Mean R² = %.3f (up to 0.205 juniper)", ens_ba$mean_rmse, ens_ba$mean_rsq),
+    sprintf("RMSE = %.2f m²/ha | MAE = %.2f | R² = %.3f | bias = %+.2f", tc$total_ba_metrics_sr$rmse, tc$total_ba_metrics_sr$mae, tc$total_ba_metrics_sr$rsq_trad, tc$total_ba_metrics_sr$bias),
+    sprintf("RMSE = %.2f m²/ha | MAE = %.2f | R² = %.3f | bias = %+.2f", tc$total_ba_metrics$rmse, tc$total_ba_metrics$mae, tc$total_ba_metrics$rsq_trad, tc$total_ba_metrics$bias),
+    sprintf("Mean RMSE = %.2f m²/ha | Mean R² = %.3f (spruce_fir 0.311, PJ 0.283, aspen 0.215)", ens_ba$mean_rmse, ens_ba$mean_rsq_trad),
     "No pixel-level BA RMSE/R² reported (validated at state totals)",
     "Plot-level R² modest at 30 m; r > 0.74 (R² > 0.55) at stand/hex scale"
   ),
   Notes = c(
-    sprintf("N = %d public fuzzed FIA plots (~0.5–1 mi jitter)", tc$total_ba_metrics$n),
-    "Zero bias via sqrt transform + nested OOF 2nd-order correction",
-    "Evaluated strictly on positive plots (presence already factored out)",
+    sprintf("N = %d SR plots (public fuzzed FIA + NEON)", tc$total_ba_metrics_sr$n),
+    sprintf("N = %d plots (FIA + NEON); near-zero bias via Stage 2 hurdle correction", tc$total_ba_metrics$n),
+    "Exact pixel additivity sum(BA_g) == BA_total via Pie x Slice shares",
     "Imputes whole FIA plots trained on true unfuzzed FIA coordinates",
-    "Trained on true FIA coordinates + LandTrendr; Bell et al. (2015) document strong scale-dependence of FIA plot-level R²"
+    "Trained on true FIA coordinates + LandTrendr; Bell et al. (2015) document scale-dependence"
   )
 ) |>
   kable()
 ```
 
-**Takeaway:** Plot-level 30 m basal area is notoriously noisy even with true FIA coordinates (Bell et al., 2015), and `vmap` faces the additional ~0.5–1.0 mi public FIA fuzzing ceiling. Combining 250 m / 500 m multi-scale focal context, 10-year disturbance trajectories, and official NASA GEDI L2A/L2B/L4B 500 m LiDAR lifted `vmap` to **`r sprintf("R² = %.3f", tc$total_ba_metrics$rsq)`** and **`r sprintf("%.2f m²/ha", tc$total_ba_metrics$rmse)` RMSE** (`11.74` direct) and pushed per-group conditional BA RMSE to **`r sprintf("%.2f m²/ha", ens_ba$mean_rmse)`** (`aspen R² = 0.217`, `engelmann_spruce R² = 0.216`) purely from public fuzzed FIA plots.
+**Takeaway:** Plot-level 30 m basal area is inherently noisy even with true FIA coordinates (Bell et al., 2015), and `vmap` operates under the ~0.5–1.0 mi public FIA fuzzing ceiling. Combining Step 2's two-stage hurdle Total BA model with Step 4's compositional BA share architecture and repeat-visit weight normalization lifted `vmap` to **`r sprintf("R² = %.3f", tc$total_ba_metrics_sr$rsq_trad)`** (`r sprintf("%.2f m²/ha", tc$total_ba_metrics_sr$rmse)` RMSE, bias `r sprintf("%+.2f", tc$total_ba_metrics_sr$bias)`) strictly inside the Southern Rockies and **`r sprintf("R² = %.3f", tc$total_ba_metrics$rsq_trad)`** (`r sprintf("%.2f m²/ha", tc$total_ba_metrics$rmse)` RMSE) overall, while more than doubling per-group conditional BA traditional $R^2$ (`0.038 -> `r sprintf("%.3f", ens_ba$mean_rsq_trad)``) with guaranteed exact pixel additivity.
 
 ## References
 

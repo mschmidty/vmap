@@ -1,6 +1,6 @@
 ---
 title: "Southern Rockies Pilot Results"
-description: "Spatial block CV validation for the 11-group tree species hurdle ensemble, multi-model stacking comparison, and harmonized tree canopy cover baseline."
+description: "Spatial block CV validation for the 10-group tree species hurdle ensemble, compositional basal area shares, 30 m forest structure, and Steps 0–4 accuracy gains."
 sidebar:
   order: 1
 ---
@@ -23,6 +23,21 @@ tg <- targets::tar_read(tree_group_targets, store = store_path)
 mc_tree <- targets::tar_read(model_cover_tree, store = store_path)
 mc_cov <- targets::tar_read(model_canopy_cover, store = store_path)
 mc_hgt <- targets::tar_read(model_canopy_height, store = store_path)
+mfm <- targets::tar_read(model_forest_mask, store = store_path)
+sp_obj <- targets::tar_read(tree_shared_splits, store = store_path)
+
+runs_df <- utils::read.csv(
+  file.path(proj_root, "experiments", "runs.csv"),
+  stringsAsFactors = FALSE
+)
+latest_run <- runs_df[nrow(runs_df), , drop = FALSE]
+n_groups <- nrow(tg$active_groups)
+n_classes <- n_groups + 1L
+n_preds <- latest_run$n_predictors[[1]]
+n_train_all <- nrow(sp_obj$train)
+n_train_sr <- sum(sp_obj$train$in_pilot_aoi, na.rm = TRUE)
+n_temp_all <- nrow(sp_obj$temporal_test)
+n_temp_unseen <- sum(sp_obj$temporal_test$unseen_plot, na.rm = TRUE)
 
 theme_vmap <- theme_minimal(base_size = 12) +
   theme(
@@ -33,17 +48,65 @@ theme_vmap <- theme_minimal(base_size = 12) +
   )
 ```
 
-This report is rendered directly from the `vmap` `{targets}` store via Quarto (`docs/quarto/results/southern-rockies-pilot.qmd`) into Astro Markdown. All validation metrics use **50 km `plot_id`-grouped spatial block cross-validation** (zero remeasurement leakage) on the **Southern Rockies EPA Level III ecoregion (`US_L3CODE = 21`)** using **`2015–2025`** public-land FIA (`OWNGRPCD` 10/20/30) and exact-coordinate BLM AIM plots (`N = 7,852` total plot visits; `5,302` public-land training visits with `2024+` temporal holdout `N = 782`) across **175 predictors** (with `cover_tree_pct` trained on the `118` sharp 30 m predictors): **official NASA GEDI spaceborne LiDAR** (500 m growing-season L2A `rh98/75/50/25` mean/p90/SD, L2B `cover`/`PAI`/`FHD`, L4B `agbd` mean/SE + derived `gedi_canopy_ratio` & `gedi_rh98_x_cover` via Google Earth Engine), **4-season Landsat C2 L2 phenology** (`spring`, `summer`, `fall`, `winter` + 4 deltas), **10-year causal Landsat disturbance & recovery trajectories** (`[obs_year - 9, obs_year]` NBR/NDVI/NDMI across `2006–2025`), **2-season Sentinel-1 RTC C-band SAR**, **2-season Sentinel-2 L2A Red-Edge**, **15 derived ecological, bioclimatic, Tasseled Cap & SAR-optical features**, **33 multi-scale 250 m / 500 m focal stand-context features**, 3DEP + HLI (with FIA published topography override on FIA training rows), **annual & seasonal PRISM bioclimatics**, SoilGrids, and MTBS fire history.
+This report is rendered directly from the `vmap` `{targets}` store via Quarto (`docs/quarto/results/southern-rockies-pilot.qmd`) into Astro Markdown. All validation metrics use **50 km `plot_id`-grouped spatial block cross-validation** (zero remeasurement leakage) plus a **`2024+` unseen-plot temporal holdout** (`N = `r format(n_temp_unseen, big.mark = ",")`` never-seen locations out of `r format(n_temp_all, big.mark = ",")` `2024+` visits) on the **Southern Rockies EPA Level III ecoregion (`US_L3CODE = 21`)** plus `+50 km` exact-coordinate buffer (`N = `r format(n_train_all, big.mark = ",")`` pre-2024 training visits; **`N = `r format(n_train_sr, big.mark = ",")`` strictly inside the Southern Rockies polygon**). Models use **`r n_preds` multi-sensor predictors** (with `cover_tree_pct` and `model_forest_mask` trained on sharp 30 m + 10-yr trajectory predictors): 4-season Landsat C2 L2 + 10-yr causal disturbance trajectories, 2-season Sentinel-1 SAR & Sentinel-2 Red-Edge, NASA GEDI 500 m spaceborne LiDAR, 800 m PRISM normals & CWD, 3DEP topography & hydrologic TWI/HAND, 1.2 m NAIP crown-shadow texture, 250 m/500 m focal stand context, SoilGrids, and MTBS fire history.
 
-### Pilot Iteration Progression (Spatial Block CV)
+---
+
+## Recent Gains: Steps 0–4 Accuracy Roadmap
+
+Across **Iterations 22–26 (Steps 0–4)**, we upgraded the evaluation yardstick to report **strict Southern Rockies (`in_pilot_aoi == TRUE`)** and **traditional $R^2$ (`rsq_trad = 1 - SSE/SST`)** alongside unseen-plot temporal holdout, then executed four isolated architectural upgrades—each verified with its own `targets::tar_make()` run, ledger entry, and 30 m smoke-tile audit:
+
+```{r recent-gains-table}
+steps_df <- runs_df |>
+  mutate(Iter = row_number()) |>
+  filter(Iter >= 22L)
+
+steps_df |>
+  transmute(
+    Step = paste0("Step ", Iter - 22L, " (#", Iter, ")"),
+    `Change` = sub("^Step [0-9]+:\\s*", "", run_label),
+    `SR Dom Acc` = sprintf("%.1f%%", 100 * sr_dom_acc),
+    `Unseen 2024+ Dom` = sprintf("%.1f%%", 100 * dom_temp_unseen_acc),
+    `Cond. BA rsq_trad (RMSE)` = sprintf("%.3f (%.2f)", cond_ba_rsq_trad, cond_ba_rmse),
+    `SR Total BA RMSE (rsq_trad, bias)` = sprintf(
+      "%.2f (%.3f, %+.2f)",
+      sr_total_ba_rec_rmse,
+      sr_total_ba_rec_rsq_trad,
+      sr_total_ba_rec_bias
+    ),
+    `Unseen Height RMSE (rsq_trad)` = sprintf(
+      "%.2f m (%.3f)",
+      height_temp_unseen_rmse,
+      height_temp_unseen_rsq_trad
+    )
+  ) |>
+  kable()
+```
+
+### Where the Biggest Gains Came From
+
+1. **Ecological Taxonomy Alliances, Shrub Clean-Up & FIA Seedling Alignment (`Step 1` — `+5.4 pp` Strict-SR Dominant Accuracy):**
+   - Merging spectrally inseparable co-occurring pairs (`engelmann_spruce + subalpine_fir -> spruce_fir`, `pinyon_pine + juniper -> pinyon_juniper`) eliminated coin-flip confusion in mixed subalpine and woodland stands, while stripping prostrate shrubs (`JUCO6` common juniper, `PRVI` chokecherry, shrub oaks) cut false alpine pinyon-juniper probabilities on Niwot Ridge by **64%** (`0.139 -> 0.053`).
+   - Applying the `>= 10%` canopy cover dominance threshold consistently to FIA and adding FIA `SEEDLING` dominance extraction rescued regenerating post-fire stands (`+38` seedling plots) and lifted strict-SR dominant accuracy from **`61.7% -> 67.1%`** (`+4.9 pp` on exact plots, `+5.8 pp` on fuzzed FIA, `+4.6 pp` on unseen 2024+ plots).
+   - Adding a sparse-presence fallback (`min_plots_presence_fallback: 25`) rescued **`cottonwood_riparian`** (`N = 36` presence / `10` BA plots) as an active 10th Southern Rockies tree group.
+2. **Two-Stage Hurdle Total BA & Height + Decoupling `1%–9%` Woodlands (`Step 2` — `+11.1 pp` SR Total BA `rsq_trad`, `-87%` Bias):**
+   - Upgrading `tree_total_ba_model` and `model_canopy_height` from single-stage regressors to explicit two-stage hurdles ($P(Y > 0) \times E[Y \mid Y > 0]$) with second-order bias correction strictly in Stage 2 stopped zero-BA/zero-height plots from dragging forested predictions down and stopped non-zero bias offsets from inflating treeless rangelands.
+   - Strict-SR Total BA RMSE dropped from **`12.91 -> 11.87 m²/ha`**, traditional $R^2$ jumped **`0.299 -> 0.408`**, and bias shrank from **`-2.58 -> -0.34 m²/ha`**; screening overhanging gallery-tree `blm_riparian` `0 m` plots (`naip_crown_contrast > 0.35`) lowered strict-SR height RMSE from **`5.56 -> 5.48 m`**.
+   - Reserving the `>= 10%` `model_forest_mask` strictly for categorical `dominant_group_id = 0` while gating continuous BA/cover/height only by the physical water/barren gate (`NDVI < 0.14 | MNDWI > 0.05`) restored continuous nonzero structure across **`14,826` sparse `1–9%` woodland pixels** on the Niwot Ridge tile (`mean BA = 3.21 m²/ha`, `mean height = 2.38 m`).
+3. **Stratified `plot_id` Early Stopping, Native GBDT `NA`s & Stage 3 Meta Upgrade (`Step 3` — Unseen Temporal & Calibration Gains):**
+   - Routing `NA`s natively in `lightgbm`/`xgboost` (`impute = FALSE`, keeping median imputation only for `ranger`), capping unburned `mtbs_years_since_fire = 100` monotonically, adding `ls_spring_snow_masked`, and switching base learners to `y`-stratified `plot_id`-grouped early stopping (`lambda_l2 = 3.0`, `feature_fraction = 0.6`) prevented prevalence-shifted spatial-fold underfitting while eliminating median-imputation artifacts on cloud/snow/GEDI gaps.
+   - Upgrading Stage 3 `fit_community_meta_classifier()` with 11 Milestone-2/hydro/red-edge anchors, nested-OOF convex multiclass simplex weights, and strict-SR class priors lowered Stage 3 multiclass log-loss to **`0.533`** on within-forest `2024+` holdout (**`81.0%`** 10-class within-forest accuracy, **`0.646`** Macro-F1).
+4. **Stage 2 Compositional BA Shares ("Total Pie × Percentage Slice") & Repeat-Visit Weight Normalization (`Step 4` — `cond_ba_rsq_trad` More Than Doubled: `0.038 -> 0.088`):**
+   - Replacing 10 noisy independent per-species conditional BA regressors with conditional share models $s_g = \text{BA}_g / \text{BA}_{\text{total}} \in [0, 1]$ conditioned on OOF community/structure features + top-45 fold-screened stand predictors—and normalizing $\tilde{s}_g = (P_g \hat{s}_g) / \sum_k (P_k \hat{s}_k)$ against the hurdle Total BA pie—**more than doubled** mean conditional BA traditional $R^2$ (**`0.038 -> 0.088`**, RMSE `8.51 -> 8.36 m²/ha`, with `spruce_fir = 0.311`, `pinyon_juniper = 0.283`, `aspen = 0.215`, `ponderosa = 0.110`) while guaranteeing **exact pixel-level additivity** (`max error = 3.9e-6` across 90,000 pixels).
+   - Normalizing sample weights by visit count per `plot_id` (`1 / n_visits`, `exact_weight = 1.0`) prevented 4-visit NEON tower clusters from overpowering spatially distributed FIA plots—setting new bests on **Total BA** (`11.87 m²/ha` SR / `11.45 m²/ha` full, `rsq_trad = 0.408` / `0.449`) and **unseen 2024+ Canopy Height** (**`3.51 m` RMSE**, **`rsq_trad = 0.777`**).
+
+---
+
+### Full Pilot Iteration Progression (Spatial Block CV)
 
 Auto-rendered from the git-tracked experiment ledger (`experiments/runs.csv`, paired with versioned `pins` bundles in `outputs/model_board/`):
 
 ```{r iteration-progression-table}
-runs_df <- utils::read.csv(
-  file.path(proj_root, "experiments", "runs.csv"),
-  stringsAsFactors = FALSE
-)
 runs_df |>
   mutate(Iter = row_number()) |>
   transmute(
@@ -51,18 +114,30 @@ runs_df |>
     Iteration = run_label,
     Covs = n_predictors,
     `Presence ROC / PR` = sprintf("%.3f / %.3f", pres_roc_auc, pres_pr_auc),
-    `Cond. BA RMSE` = sprintf("%.2f m²/ha", cond_ba_rmse),
-    `Total BA RMSE` = sprintf("%.1f m²/ha", total_ba_rec_rmse),
-    `12-Class Acc. (Exact AIM)` = sprintf("%.1f%% (%.1f%%)", 100 * dom_acc, 100 * dom_exact_acc),
+    `Cond. BA RMSE (r2t)` = ifelse(
+      is.na(cond_ba_rsq_trad),
+      sprintf("%.2f (—)", cond_ba_rmse),
+      sprintf("%.2f (%.3f)", cond_ba_rmse, cond_ba_rsq_trad)
+    ),
+    `Total BA RMSE (SR)` = ifelse(
+      is.na(sr_total_ba_rec_rmse),
+      sprintf("%.1f (—)", total_ba_rec_rmse),
+      sprintf("%.1f (%.1f)", total_ba_rec_rmse, sr_total_ba_rec_rmse)
+    ),
+    `Dom Acc (SR / Exact)` = ifelse(
+      is.na(sr_dom_acc),
+      sprintf("%.1f%% (— / %.1f%%)", 100 * dom_acc, 100 * dom_exact_acc),
+      sprintf("%.1f%% (%.1f%% / %.1f%%)", 100 * dom_acc, 100 * sr_dom_acc, 100 * sr_dom_exact_acc)
+    ),
     `AIM Cover R²` = sprintf("%.3f", cover_tree_aim_rsq),
-    Pin = ifelse(is.na(pin_version) | !nzchar(pin_version), "—", paste0("`", substr(pin_version, 1, 16), "`"))
+    Pin = ifelse(is.na(pin_version) | !nzchar(pin_version), "—", paste0("`", sub("^.*-", "", pin_version), "`"))
   ) |>
   kable()
 ```
 
 ## 1. Multi-Model Ensemble Comparison (Stage 1 Presence)
 
-Each of the **11 active Southern Rockies tree species groups** is modeled with three base learners (`ranger`, `lightgbm`, `xgboost`) on identical spatial block CV folds and combined via **nested out-of-fold convex stacking** (optimizing simplex weights $w_m \ge 0, \sum w_m = 1$ strictly on training folds to minimize binary log-loss).
+Each of the **`r n_groups` active Southern Rockies tree species groups** is modeled with three base learners (`ranger`, `lightgbm`, `xgboost`) on identical spatial block CV folds and combined via **nested out-of-fold convex stacking** (optimizing simplex weights $w_m \ge 0, \sum w_m = 1$ strictly on training folds to minimize binary log-loss).
 
 ```{r ensemble-presence-table}
 tc$ensemble_summary$presence |>
@@ -95,18 +170,18 @@ ggplot(ens_df, aes(x = model, y = mean_log_loss, fill = is_ens)) +
   scale_fill_manual(values = c("FALSE" = "#94a3b8", "TRUE" = "#2d6a4f")) +
   labs(
     title = "Stage 1 Presence Calibration Across Base Learners vs. Ensembles",
-    subtitle = "Mean binary log-loss across 11 Southern Rockies tree groups (lower is better)",
+    subtitle = paste("Mean binary log-loss across", n_groups, "active Southern Rockies tree groups (lower is better)"),
     x = NULL,
     y = "Mean Spatial CV Log-Loss"
   ) +
   theme_vmap
 ```
 
-Both `convex_stack` (`log-loss = `r sprintf("%.3f", tc$ensemble_summary$presence$mean_log_loss[tc$ensemble_summary$presence$model == "convex_stack"])``, `Brier = `r sprintf("%.4f", tc$ensemble_summary$presence$mean_brier[tc$ensemble_summary$presence$model == "convex_stack"])``) and `equal_blend` (`log-loss = `r sprintf("%.3f", tc$ensemble_summary$presence$mean_log_loss[tc$ensemble_summary$presence$model == "equal_blend"])``, `PR-AUC = `r sprintf("%.3f", tc$ensemble_summary$presence$mean_pr_auc[tc$ensemble_summary$presence$model == "equal_blend"])``) beat every individual learner on probability calibration—correcting `lightgbm`'s overconfident tail probabilities while preserving top ranking performance.
+Both `convex_stack` (`log-loss = `r sprintf("%.3f", tc$ensemble_summary$presence$mean_log_loss[tc$ensemble_summary$presence$model == "convex_stack"])``, `Brier = `r sprintf("%.4f", tc$ensemble_summary$presence$mean_brier[tc$ensemble_summary$presence$model == "convex_stack"])``, `ROC-AUC = `r sprintf("%.3f", tc$ensemble_summary$presence$mean_roc_auc[tc$ensemble_summary$presence$model == "convex_stack"])``) and `equal_blend` beat every individual learner on probability calibration—combining `lightgbm` and `xgboost`'s native `NA` split routing with `ranger`'s smooth probability estimates.
 
 ## 2. Per-Group Spatial Block CV Performance
 
-```{r group-roc, fig.width=8.2, fig.height=4.8}
+```{r group-roc, fig.width=8.4, fig.height=4.8}
 pg <- tc$per_group_summary |>
   left_join(
     tg$active_groups |> select(group_id, group_label, functional_class),
@@ -117,13 +192,13 @@ pg <- tc$per_group_summary |>
 ggplot(pg, aes(x = group_label, y = roc_auc, fill = functional_class)) +
   geom_col(width = 0.68) +
   geom_text(aes(label = sprintf("%.3f", roc_auc)), hjust = -0.15, size = 3.5) +
-  coord_flip(ylim = c(0, 1.05)) +
+  coord_flip(ylim = c(0, 1.06)) +
   scale_fill_manual(
     values = c("conifer" = "#2d6a4f", "hardwood" = "#d97706"),
     name = "Functional Class"
   ) +
   labs(
-    title = "Spatial Block CV ROC-AUC by Tree Species Group",
+    title = "Spatial Block CV ROC-AUC by Active Tree Species Group",
     subtitle = "Nested out-of-fold 3-engine convex stack (50 km blocks, zero plot_id leakage)",
     x = NULL,
     y = "Spatial CV ROC-AUC"
@@ -136,84 +211,99 @@ pg |>
   arrange(desc(roc_auc)) |>
   transmute(
     `Species Group` = as.character(group_label),
-    `Pos. Train Plots` = n_pos,
-    `ROC-AUC` = round(roc_auc, 3),
-    `PR-AUC` = round(pr_auc, 3),
-    `Brier` = round(brier_score, 4),
+    `Pos. Plots` = n_pos,
+    `ROC (SR)` = sprintf("%.3f (%.3f)", roc_auc, sr_roc_auc),
+    `PR-AUC (SR)` = sprintf("%.3f (%.3f)", pr_auc, sr_pr_auc),
     `TSS` = round(tss, 3),
-    `Cond. BA RMSE (m²/ha)` = round(cond_ba_rmse, 2),
-    `90% BA Coverage` = round(cond_ba_coverage, 3)
+    `Cond. BA RMSE` = round(cond_ba_rmse, 2),
+    `Cond. BA rsq_trad` = round(cond_ba_rsq_trad, 3),
+    `Hurdle BA rsq_trad` = round(hurdle_ba_rsq_trad, 3),
+    `90% BA Cov.` = round(cond_ba_coverage, 3)
   ) |>
   kable()
 ```
 
-### Community Dominant Tree Group: Meta-Classifier vs. Heuristic `argmax(BA)`
+### Community Dominant Tree Group: Decoupled Forest Mask + Stage 3 Meta-Classifier
 
-Instead of relying solely on the independent heuristic $\arg\max_g \widehat{\text{BA}}_g$, `vmap` stacks strictly out-of-fold predictions from all 11 hurdle models, the 4-season structural ensembles (`cover_tree_pct`, harmonized `tree_height_m`), direct total BA, and key environmental anchors (`elev_m`, `elev_lat_adj_m`, `climate_aridity`, `ls_tc_wet`, `prism_ppt`, `prism_tmean`, `hli`, `mtbs_years_since_fire`) into a **3-engine (`ranger` + `lightgbm` + `xgboost`) 12-class multiclass meta-classifier** with nested-OOF prior-exponent adjustment ($\alpha = 0.30$):
+`vmap` separates **where forest occurs (`>= 10%` tree canopy cover)** from **which species dominates inside forest**:
+- `model_forest_mask` (exact-only 30 m binary classifier, Bayes `0.50` threshold; `ROC-AUC = `r sprintf("%.3f", mfm$cv_metrics$roc_auc)`` full / `r sprintf("%.3f", mfm$cv_metrics_sr$roc_auc)` strict-SR) + the physical water/barren gate (`NDVI < 0.14 | MNDWI > 0.05`) own the categorical `non_forest` boundary.
+- `tree_community_meta_model` stacks strictly out-of-fold predictions from all `r n_groups` compositional hurdle models, `cover_tree_pct`, `tree_height_m`, `total_tree_ba`, and `19` biophysical/hydro/red-edge anchors into a **3-engine (`ranger` + `lightgbm` + `xgboost`) `r n_groups`-class within-forest meta-classifier** with nested-OOF convex multiclass weights and strict-SR prior-exponent adjustment ($\alpha = 0.30$):
 
 ```{r community-table}
 bind_rows(
-  tc$dominant_metrics |> mutate(Method = "Meta-classifier (3-engine)", Stratum = "Overall"),
-  tc$dominant_metrics_by_precision |>
-    mutate(Method = "Meta-classifier (3-engine)", Stratum = paste("coord_precision =", coord_precision)) |>
+  tc$dominant_metrics_sr |> mutate(Domain = "Strict Southern Rockies", Stratum = "All plots"),
+  tc$dominant_metrics_sr_by_precision |>
+    mutate(Domain = "Strict Southern Rockies", Stratum = paste("coord_precision =", coord_precision)) |>
     select(-coord_precision),
-  tc$dominant_metrics_heuristic |> mutate(Method = "Heuristic argmax(BA)", Stratum = "Overall"),
-  tc$dominant_metrics_heuristic_by_precision |>
-    mutate(Method = "Heuristic argmax(BA)", Stratum = paste("coord_precision =", coord_precision)) |>
-    select(-coord_precision)
+  tc$dominant_metrics |> mutate(Domain = "SR + 50 km Buffer", Stratum = "All plots"),
+  tc$dominant_metrics_by_precision |>
+    mutate(Domain = "SR + 50 km Buffer", Stratum = paste("coord_precision =", coord_precision)) |>
+    select(-coord_precision),
+  mm$temporal_metrics_unseen |>
+    select(n, accuracy, macro_f1, balanced_accuracy) |>
+    mutate(Domain = "2024+ Temporal Holdout", Stratum = "Unseen plot_id (11-class)"),
+  mm$temporal_metrics_forest_only |>
+    select(n, accuracy, macro_f1, balanced_accuracy) |>
+    mutate(Domain = "2024+ Temporal Holdout", Stratum = "Within-forest only (10-class)")
 ) |>
   transmute(
-    Method,
+    Domain,
     Stratum,
     N = n,
-    Accuracy = round(accuracy, 3),
+    Accuracy = sprintf("%.1f%%", 100 * accuracy),
     `Macro-F1` = round(macro_f1, 3),
     `Balanced Accuracy` = round(balanced_accuracy, 3)
   ) |>
   kable()
 ```
 
-Stacking structural context and species co-occurrence boosts overall 12-class spatial CV accuracy from **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_heuristic$accuracy)`** to **`r sprintf("%.1f%%", 100 * tc$dominant_metrics$accuracy)`**—and lifts exact-coordinate BLM AIM accuracy by **`r sprintf("+%.1f%%", 100 * (tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"] - tc$dominant_metrics_heuristic_by_precision$accuracy[tc$dominant_metrics_heuristic_by_precision$coord_precision == "exact"]))`** to **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_by_precision$accuracy[tc$dominant_metrics_by_precision$coord_precision == "exact"])`** (while reaching **`r sprintf("%.1f%%", 100 * mm$temporal_metrics$accuracy)`** accuracy and **`r sprintf("%.3f", mm$temporal_metrics$macro_f1)`** macro-F1 on the `2024+` temporal holdout, `N = `r mm$temporal_metrics$n``). The 3-engine multiclass blend also outperforms every individual learner on both accuracy and multiclass log-loss (`r sprintf("%.2f", mm$engine_comparison$multiclass_log_loss[mm$engine_comparison$model == "ensemble"])`).
+Strictly inside the Southern Rockies, `r n_classes`-class spatial CV accuracy reaches **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_sr$accuracy)`** overall and **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_sr_by_precision$accuracy[tc$dominant_metrics_sr_by_precision$coord_precision == "exact"])`** on exact-coordinate plots (versus **`r sprintf("%.1f%%", 100 * tc$dominant_metrics_sr_by_precision$accuracy[tc$dominant_metrics_sr_by_precision$coord_precision == "fuzzed"])`** on coordinate-fuzzed FIA plots—demonstrating the ~29-point public FIA fuzzing ceiling). On the untouched `2024+` unseen-plot holdout (`N = `r format(mm$temporal_metrics_unseen$n, big.mark = ",")``), the decoupled system achieves **`r sprintf("%.1f%%", 100 * mm$temporal_metrics_unseen$accuracy)`** `r n_classes`-class accuracy and **`r sprintf("%.1f%%", 100 * mm$temporal_metrics_forest_only$accuracy)`** within-forest `r n_groups`-class accuracy (`Macro-F1 = `r sprintf("%.3f", mm$temporal_metrics_forest_only$macro_f1)``, `log-loss = `r sprintf("%.3f", mm$temporal_metrics_forest_only$multiclass_log_loss)``).
 
-### Stage 2 Basal Area & Total-BA Compositional Reconciliation
+### Stage 2 Compositional Basal Area ("Total Pie × Percentage Slice")
 
-Switching Stage 2 from `log1p(BA)` to regularized `sqrt(BA)` with nested OOF second-order bias correction ($E[Y] = \hat{z}^2 + \hat{\sigma}^2_{\text{OOF}}$) reduced mean conditional BA RMSE across all 11 groups from `8.89` to **`r sprintf("%.2f", tc$ensemble_summary$cond_ba$mean_rmse[tc$ensemble_summary$cond_ba$model == "convex_stack"])` m²/ha**, and reconciling species BAs against the direct total-BA ensemble (`tree_total_ba_model`) cut Total Tree BA RMSE from `13.6` to **`r sprintf("%.2f", tc$total_ba_metrics$rmse)` m²/ha** ($R^2 = `r sprintf("%.3f", tc$total_ba_metrics$rsq)`$):
+Step 2's two-stage hurdle `tree_total_ba_model` paired with Step 4's compositional Stage 2 share models (`fit_compositional_ba_shares()`) and repeat-visit weight normalization (`1 / n_visits`) cut strict-SR Total Tree BA RMSE to **`r sprintf("%.2f m²/ha", tc$total_ba_metrics_sr$rmse)`** (`rsq_trad = `r sprintf("%.3f", tc$total_ba_metrics_sr$rsq_trad)``, bias `r sprintf("%+.2f m²/ha", tc$total_ba_metrics_sr$bias)`) and full-domain Total BA RMSE to **`r sprintf("%.2f m²/ha", tc$total_ba_metrics$rmse)`** (`rsq_trad = `r sprintf("%.3f", tc$total_ba_metrics$rsq_trad)``), while lifting mean per-group conditional BA `rsq_trad` to **`r sprintf("%.3f", tc$ensemble_summary$cond_ba$mean_rsq_trad[tc$ensemble_summary$cond_ba$model == "convex_stack"])`** (`RMSE = `r sprintf("%.2f m²/ha", tc$ensemble_summary$cond_ba$mean_rmse[tc$ensemble_summary$cond_ba$model == "convex_stack"])``):
 
 ```{r total-ba-table}
 bind_rows(
-  tc$total_ba_sum_metrics |> mutate(Method = "Hurdle sum (sqrt, unreconciled)"),
-  tc$total_ba_metrics |> mutate(Method = "Reconciled direct total BA (non-forest gated)"),
-  tba$cv_metrics |> mutate(Method = "Direct total BA ensemble (ungated)")
+  tc$total_ba_metrics_sr |> mutate(Method = "Reconciled hurdle total BA (Strict SR)"),
+  tc$total_ba_metrics |> mutate(Method = "Reconciled hurdle total BA (SR + buffer)"),
+  tba$cv_metrics_sr |> mutate(Method = "Direct hurdle total BA (Strict SR, ungated)"),
+  tba$cv_metrics |> mutate(Method = "Direct hurdle total BA (SR + buffer, ungated)"),
+  tba$temporal_metrics_unseen |> mutate(Method = "Direct hurdle total BA (2024+ unseen plots)")
 ) |>
   transmute(
     Method,
     N = n,
     `RMSE (m²/ha)` = round(rmse, 2),
     `MAE (m²/ha)` = round(mae, 2),
-    `R²` = round(rsq, 3),
+    `rsq_trad` = round(rsq_trad, 3),
+    `cor²` = round(rsq, 3),
     `Bias (m²/ha)` = round(bias, 3)
   ) |>
   kable()
 ```
 
-## 3. 4-Season Structural Ensembles & Cross-Protocol Harmonization
+## 3. 30 m Forest Structure Ensembles (`cover_tree_pct` & `tree_height_m`)
 
-Upgrading `cover_tree_pct` and harmonizing `tree_height_m` (setting treeless AIM/FIA plots to `0 m` while dropping shrub-contaminated `Hgt_Woody_Avg` on treed AIM plots so forest height reflects true FIA/NEON 95th-percentile tree canopies) with **4-season multi-sensor 3-engine (`ranger` + `lightgbm` + `xgboost`) convex-stacking ensembles** delivered major cross-protocol gains—lifting exact-coordinate BLM AIM tree cover $R^2$ from `0.642` to **`r sprintf("%.3f", mc_tree$cv_metrics_by_source$rsq[mc_tree$cv_metrics_by_source$source == "blm_aim"])`** (`RMSE = `r sprintf("%.1f%%", mc_tree$cv_metrics_by_source$rmse[mc_tree$cv_metrics_by_source$source == "blm_aim"])``), boosting FIA tree height $R^2$ from `0.306` to **`r sprintf("%.3f", mc_hgt$cv_metrics_by_source$rsq[mc_hgt$cv_metrics_by_source$source == "fia"])`** (cutting FIA height bias from `-2.91 m` to **`r sprintf("%+.2f m", mc_hgt$cv_metrics_by_source$bias[mc_hgt$cv_metrics_by_source$source == "fia"])`** and overall height bias to **`r sprintf("%+.3f m", mc_hgt$cv_metrics$bias)`**, overall $R^2 = `r sprintf("%.3f", mc_hgt$cv_metrics$rsq)`$; `2024+` temporal holdout $R^2 = `r sprintf("%.3f", mc_hgt$temporal_metrics$rsq)`$, `MAE = `r sprintf("%.2f m", mc_hgt$temporal_metrics$mae)``), while keeping nested-OOF 90% prediction interval coverage right on target (`r sprintf("%.1f%%", 100 * mc_tree$cv_metrics$coverage)` and `r sprintf("%.1f%%", 100 * mc_hgt$cv_metrics$coverage)`):
+Both structural models use two-stage hurdle 3-engine convex-stacking ensembles (`P(Y > 0) × E[Y | Y > 0]`) gated continuously only by the sharp physical water/barren gate (`NDVI < 0.14 | MNDWI > 0.05`)—preserving nonzero cover and height in sparse `1%–9%` woodlands while eliminating green-meadow overprediction floors:
 
 ```{r structural-table}
 bind_rows(
   mc_cov$cv_metrics_by_source |> mutate(Target = "canopy_cover_pct (unharmonized baseline)"),
-  mc_tree$cv_metrics_by_source |> mutate(Target = "cover_tree_pct (harmonized 3-engine)"),
-  mc_hgt$cv_metrics_by_source |> mutate(Target = "tree_height_m (harmonized 3-engine)")
+  mc_tree$cv_metrics_sr_by_source |> mutate(Target = "cover_tree_pct (Strict SR, exact hurdle)"),
+  mc_tree$cv_metrics_by_source |> mutate(Target = "cover_tree_pct (All eval, exact hurdle)"),
+  mc_hgt$cv_metrics_sr_by_source |> mutate(Target = "tree_height_m (Strict SR, hurdle + visit norm)"),
+  mc_hgt$cv_metrics_by_source |> mutate(Target = "tree_height_m (All eval, hurdle + visit norm)")
 ) |>
   transmute(
     Target,
     Source = source,
     N = n,
     RMSE = round(rmse, 2),
-    `R²` = round(rsq, 3),
+    MAE = round(mae, 2),
+    `rsq_trad` = round(rsq_trad, 3),
     Bias = round(bias, 2),
-    `90% Coverage` = round(coverage, 3)
+    `90% Cov.` = round(coverage, 3)
   ) |>
   kable()
 ```
@@ -221,7 +311,9 @@ bind_rows(
 ```{r cover-harmonization, fig.width=7.8, fig.height=3.8}
 cov_cmp <- bind_rows(
   mc_cov$cv_metrics_by_source |> mutate(Target = "Unharmonized canopy_cover_pct"),
-  mc_tree$cv_metrics_by_source |> mutate(Target = "Harmonized cover_tree_pct")
+  mc_tree$cv_metrics_sr_by_source |>
+    filter(source %in% c("blm_aim", "fia")) |>
+    mutate(Target = "Harmonized cover_tree_pct (Strict SR)")
 )
 
 ggplot(cov_cmp, aes(x = source, y = bias, fill = Target)) +
@@ -236,7 +328,7 @@ ggplot(cov_cmp, aes(x = source, y = bias, fill = Target)) +
   scale_fill_manual(
     values = c(
       "Unharmonized canopy_cover_pct" = "#cbd5e1",
-      "Harmonized cover_tree_pct" = "#2d6a4f"
+      "Harmonized cover_tree_pct (Strict SR)" = "#2d6a4f"
     )
   ) +
   labs(
@@ -250,25 +342,22 @@ ggplot(cov_cmp, aes(x = source, y = bias, fill = Target)) +
 
 ## 4. Wall-to-Wall 30 m Smoke-Tile Prediction (Niwot Ridge, CO)
 
-The 9 km × 9 km smoke tile near Niwot Ridge, CO (`300 × 300 = 90,000` aligned `EPSG:5070` 30 m pixels) was streamed through all 11 fitted 3-engine hurdle ensembles, the 4-season structural ensembles, and the 12-class community meta-classifier to produce Cloud-Optimized GeoTIFFs (`tree_presence_prob_2024.tif`, `tree_expected_ba_2024.tif`, `tree_community_2024.tif`, `forest_structure_2024.tif`).
+The `9 × 9 km` smoke tile near Niwot Ridge, CO (`300 × 300 = 90,000` aligned `EPSG:5070` 30 m pixels) was streamed through the Step 4 compositional bundle (`pin = `r sub("^.*-", "", latest_run$pin_version[[1]])``) to produce Cloud-Optimized GeoTIFFs (`tree_presence_prob_2024`, `tree_expected_ba_2024`, `tree_community_2024`, `forest_structure_2024`) with exact pixel-level BA additivity (`max(|sum(tree_expected_ba) - total_ba_m2_ha|) < 1e-5`).
 
 ```{r niwot-smoke-map, fig.width=8.6, fig.height=4.4}
-pred_files <- targets::tar_read(tree_smoke_prediction_2024, store = store_path)
+pred_all <- targets::tar_read(tree_smoke_prediction_2024, store = store_path)
+pred_files <- if ("niwot_subalpine" %in% names(pred_all)) {
+  pred_all[["niwot_subalpine"]]
+} else {
+  pred_all
+}
 comm_r <- terra::rast(file.path(proj_root, pred_files[["community"]]))
-lu <- utils::read.csv(file.path(proj_root, pred_files[["lookup_csv"]]))
+lu <- utils::read.csv(file.path(proj_root, pred_files[["lookup_csv"]]), stringsAsFactors = FALSE)
 
 dom_df <- as.data.frame(comm_r[["dominant_group_id"]], xy = TRUE, na.rm = TRUE) |>
   left_join(lu, by = "dominant_group_id")
 
-pal <- c(
-  "Non-forest / no dominant tree group" = "#e5e7eb",
-  "Engelmann / blue spruce" = "#1b4332",
-  "Subalpine fir" = "#2d6a4f",
-  "Lodgepole pine" = "#52b788",
-  "Quaking aspen" = "#f59e0b",
-  "Douglas-fir" = "#0f766e",
-  "Ponderosa / Jeffrey pine" = "#92400e"
-)
+pal <- stats::setNames(lu$color, lu$group_label)
 
 ggplot(dom_df, aes(x = x / 1000, y = y / 1000, fill = group_label)) +
   geom_raster() +
@@ -276,7 +365,7 @@ ggplot(dom_df, aes(x = x / 1000, y = y / 1000, fill = group_label)) +
   scale_fill_manual(values = pal, name = "Predicted Dominant Group") +
   labs(
     title = "Predicted 30 m Dominant Tree Species Group — Niwot Ridge 9×9 km Tile (2024)",
-    subtitle = "Derived from 11-group 3-engine hurdle ensembles (EPSG:5070, 30 m USGS ARD grid)",
+    subtitle = paste("Decoupled >=10% forest mask +", n_groups, "-group Stage 3 meta-classifier (EPSG:5070, 30 m USGS ARD grid)"),
     x = "Easting (km, EPSG:5070)",
     y = "Northing (km, EPSG:5070)"
   ) +
@@ -301,7 +390,7 @@ ggplot(ba_df, aes(x = x / 1000, y = y / 1000, fill = total_ba_m2_ha)) +
   scale_fill_viridis_c(option = "mako", direction = -1, name = "Total BA\n(m²/ha)") +
   labs(
     title = "Predicted 30 m Total Live Tree Basal Area — Niwot Ridge 9×9 km Tile (2024)",
-    subtitle = "Reconciled direct total-BA 3-engine sqrt ensemble (EPSG:5070, 30 m)",
+    subtitle = "Hurdle direct total-BA ensemble with exact compositional per-species additivity (EPSG:5070, 30 m)",
     x = "Easting (km, EPSG:5070)",
     y = "Northing (km, EPSG:5070)"
   ) +
@@ -319,7 +408,7 @@ ggplot(cov_df, aes(x = x / 1000, y = y / 1000, fill = cover_tree_pct)) +
   scale_fill_viridis_c(option = "viridis", limits = c(0, 100), name = "Tree Cover\n(%)") +
   labs(
     title = "Predicted 30 m Tree Canopy Cover — Niwot Ridge 9×9 km Tile (2024)",
-    subtitle = "4-season 3-engine convex-stacking ensemble (EPSG:5070, 30 m USGS ARD grid)",
+    subtitle = "Exact-only two-stage hurdle ensemble preserving sparse 1–9% woodlands (EPSG:5070, 30 m)",
     x = "Easting (km, EPSG:5070)",
     y = "Northing (km, EPSG:5070)"
   ) +
@@ -327,13 +416,8 @@ ggplot(cov_df, aes(x = x / 1000, y = y / 1000, fill = cover_tree_pct)) +
   theme(legend.position = "right")
 ```
 
-## Key Takeaways & Next Experiments
+## Next Experiments (Stage A Remote Expansion — Step 5+)
 
-1. **Visual Quality, Sharp 30 m Forest/Water Gate & Exact-Plot Weighting (Iteration 12):** Building on Iteration 11's NASA GEDI L2A/L2B/L4B 500 m LiDAR sweep (`175` predictors, **`0.933`** ROC-AUC / **`0.741`** PR-AUC, **`0.681`** `2024+` height $R^2$ / `3.68 m` MAE, **`65.7%`** `2024+` 12-class accuracy / `0.527` Macro-F1), Iteration 12 resolved the major 30 m map artifacts discovered in QGIS visual review:
-   - **Exact-Weighted `cover_tree_pct` (`exact_weight = 4.0`):** Up-weighting exact 30 m BLM AIM plots relative to fuzzed FIA lifted exact-coordinate tree canopy cover from $R^2 = 0.716 \rightarrow$ **`r sprintf("R² = %.3f", mc_tree$cv_metrics_by_source$rsq[mc_tree$cv_metrics_by_source$source == "blm_aim"])` (`RMSE = `r sprintf("%.1f%%", mc_tree$cv_metrics_by_source$rmse[mc_tree$cv_metrics_by_source$source == "blm_aim"])``, `MAE = `r sprintf("%.1f%%", mc_tree$cv_metrics_by_source$mae[mc_tree$cv_metrics_by_source$source == "blm_aim"])``)**—nearly 2 percentage points better than NLCD TCC (~13% CONUS RMSE) under strict 50 km spatial block CV.
-   - **Sharp 30 m Forest Mask (`model_forest_mask`) + Spectral Water/Barren Gate:** A dedicated 30 m-only 3-engine binary forest classifier (`0.956` ROC-AUC / `0.967` PR-AUC on exact plots) paired with physical Landsat `NDVI < 0.14 | MNDWI > 0.05` masking eliminated 500 m GEDI/focal bleed—dropping barren/water/granite forest hallucinations from **`15.3% → 0.0%`** (`0.0%` median cover, `0.0 m` height).
-   - **Forest-Masked `3×3` Gaussian Stand Smoothing & Canonical QGIS `.qml`:** Applying weight-normalized `3×3` Gaussian smoothing to species probabilities strictly inside the 30 m forest mask cut adjacent-pixel salt-and-pepper class flips on the `45×45 km` Front Range tile (`r12_c09`) from **`18.6% → 5.1%`** while keeping 30 m forest boundaries razor-sharp, with fixed canonical species IDs (`config/tree_species_groups.yml`) and auto-generated `.qml` symbology.
-2. **Public LANDFIRE Reference Database (LFRDB) Audit:** Inspecting `SW_Public_LFRDB_LF2025.accdb` across the Southern Rockies showed that `97%` of `2018+` plots (`3,515 / 3,610`) are already BLM AIM plots ingested live in `vmap`. An additional `10,619` non-AIM treed plots exist in `2000–2017` (mostly `2000–2006` NPS/USFS surveys), which predate the 2008–2015 mountain pine beetle outbreaks and recent megafires and would require historical Landsat 5/7 matching before inclusion.
-3. **Next high-leverage steps:**
-   - **Phase 2 Regional Mapping:** Launch resumable 30 m tiled prediction across the full Southern Rockies ecoregion (`129` 45×45 km tiles, `145,702 km²`) using the Iteration 12 `vmap_trees_sr` bundle (`20261225T220541Z-e2acc`).
-   - **Shrub & Functional Group Expansion:** Replicate the same `config/*_species_groups.yml` + hurdle + meta-stack pipeline for **Western US shrub species groups** and overlapping functional group cover (`cover_shrub_pct`, `cover_peren_grass_pct`, `cover_ann_grass_pct`, `cover_bare_soil_pct`).
+1. **Buffered `+50 km` FIA + Utah FIA + GEDI Re-Export (Step 5):** Acquire `SQLite_FIADB_UT.zip`, extend FIA & GEE 500 m GEDI coverage to the full `+50 km` buffer around the Southern Rockies (boosting rare `cottonwood_riparian`, `white_grand_fir`, and lower-montane `pinyon_juniper` / `western_oak` edge sample sizes), and stage 3 additional `9 × 9 km` validation smoke tiles (`san_juan_montane`, `rio_grande_pj_riparian`, `medicine_bow_burn`).
+2. **Shrub & Functional Group Expansion:** Replicate the same YAML-driven hurdle + compositional architecture for Western US shrub species groups and overlapping functional group cover (`cover_shrub_pct`, `cover_peren_grass_pct`, `cover_ann_grass_pct`, `cover_bare_soil_pct`).
+3. **Full Regional 30 m Mapping:** Launch resumable 30 m tiled prediction across the full Southern Rockies ecoregion (`129` `45 × 45 km` tiles, `145,702 km²`) once the Step 5+ multi-tile validation passes all visual and quantitative gates.
