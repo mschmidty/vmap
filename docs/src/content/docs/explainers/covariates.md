@@ -145,7 +145,7 @@ Computed identically during training and 30 m tile prediction by `compute_ecolog
 
 - **Source:** Microsoft Planetary Computer `naip` 4-band RGB+NIR aerial imagery (`2019–2025`, `R/covariates_naip.R`), streamed at `OVERVIEW_LEVEL = 1` (~1.2 m GSD, ~25×25 = 625 sub-pixels per 30 m Landsat pixel) to capture sub-pixel tree-crown shadow structure without downloading full-resolution 0.6 m imagery.
 - **Why NAIP texture transformed 30 m tree cover & forest masking:** At 30 m resolution, a dense green willow/oak/sagebrush patch can share the exact same Landsat NDVI as a 35% canopy ponderosa or aspen stand. At 1.2 m resolution, individual tree crowns cast crisp dark shadows (`p10`) next to sunlit crowns (`p90`), whereas shrubs and meadows remain texturally smooth. `naip_crown_contrast` immediately became the **#2 most important predictor overall** for tree canopy cover, pushing strict Southern Rockies exact cover RMSE below `9%` (`8.99%`) and exact forest mask ROC-AUC to **`0.9807`** (cutting dense-shrub false positives to **`4.1%`**).
-- **Predictors (`8`):** `naip_ndvi_mean`, `naip_ndvi_sd`, `naip_ndvi_p90`, `naip_ndvi_p10`, `naip_nir_sd`, `naip_bright_sd`, `naip_shadow_frac` (fraction of dark shadowed sub-pixels), and `naip_crown_contrast` $= (\text{bright}_{p90} - \text{bright}_{p10}) / \max(\text{bright}_{p50}, 1)$.
+- **Predictors (`8`):** `naip_ndvi_mean`, `naip_ndvi_sd`, `naip_nir_sd`, `naip_bright_sd`, `naip_bright_p10`, `naip_bright_p90`, `naip_crown_contrast` $= (\text{bright}_{p90} - \text{bright}_{p10}) / \max(\text{bright}_{p50}, 1)$, and `naip_shadow_frac` (fraction of dark shadowed sub-pixels).
 
 ### 9. Multi-Scale Focal Stand Context (`33` predictors, full set only)
 

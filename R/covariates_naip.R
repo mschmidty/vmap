@@ -361,6 +361,7 @@ extract_naip_texture_at_plots <- function(
 #' @param min_year Integer earliest NAIP flight year (`2019L`).
 #' @param max_year Integer latest NAIP flight year (`2025L`).
 #' @param overview_level Integer COG overview level (`1L` = ~1.2 m).
+#' @param workers Integer PSOCK workers for parallel DOQQ processing (`10L`).
 #' @param stac_url Character Planetary Computer STAC URL.
 #' @param collection Character STAC collection ID (`"naip"`).
 #'
@@ -371,6 +372,7 @@ build_naip_texture_tile <- function(
   min_year = 2019L,
   max_year = 2025L,
   overview_level = 1L,
+  workers = 10L,
   stac_url = "https://planetarycomputer.microsoft.com/api/stac/v1",
   collection = "naip"
 ) {
@@ -423,98 +425,278 @@ build_naip_texture_tile <- function(
   )
   feats <- feats[!duplicated(qkeys)]
 
-  items$features <- feats
-  signed <- rstac::items_sign(items, sign_fn = rstac::sign_planetary_computer())
-
-  # Stream each DOQQ, crop to tile extent, compute exact 30 m cell summaries via
-  # fast vectorized block aggregation (factor ~25 -> 30 m), then mosaic onto template_grid
   out_nms <- naip_feature_names()
-  tile_poly_5070 <- terra::as.polygons(
-    terra::ext(template_grid),
-    crs = terra::crs(template_grid)
-  )
+  tpl_ext <- as.vector(terra::ext(template_grid))
+  tpl_res <- terra::res(template_grid)
+  tpl_crs <- as.character(terra::crs(template_grid))
 
   tmp_dir <- tempfile("naip_tile_")
   dir.create(tmp_dir, recursive = TRUE)
   on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
 
-  part_paths <- character()
-  for (i in seq_along(signed$features)) {
-    href <- signed$features[[i]]$assets$image$href
+  # Worker: stream one NAIP DOQQ at OVERVIEW_LEVEL, compute fast vectorized
+  # 30 m sub-pixel block texture stats, and project only onto its overlapping
+  # cropped footprint of template_grid.
+  process_one_quad <- function(
+    task,
+    ovr_lvl,
+    out_nms,
+    tpl_ext,
+    tpl_res,
+    tpl_crs
+  ) {
+    terra::setGDALconfig("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
+    terra::setGDALconfig("GDAL_HTTP_MERGE_CONSECUTIVE_RANGES", "YES")
+    terra::setGDALconfig("GDAL_HTTP_MULTIPLEX", "YES")
+    terra::setGDALconfig("GDAL_HTTP_TIMEOUT", "45")
+    terra::setGDALconfig("GDAL_HTTP_MAX_RETRY", "3")
+
     r <- tryCatch(
       terra::rast(
-        paste0("/vsicurl/", href),
-        opts = paste0("OVERVIEW_LEVEL=", as.integer(overview_level))
+        paste0("/vsicurl/", task$href),
+        opts = paste0("OVERVIEW_LEVEL=", as.integer(ovr_lvl))
       ),
       error = function(e) NULL
     )
-    if (is.null(r)) {
-      next
+    if (is.null(r) || terra::nlyr(r) < 4L) {
+      return(NULL)
     }
-    tp_utm <- terra::project(tile_poly_5070, terra::crs(r))
+    tpl_full <- terra::rast(
+      xmin = tpl_ext[["xmin"]],
+      xmax = tpl_ext[["xmax"]],
+      ymin = tpl_ext[["ymin"]],
+      ymax = tpl_ext[["ymax"]],
+      resolution = tpl_res,
+      crs = tpl_crs
+    )
+    tp_utm <- terra::project(
+      terra::as.polygons(terra::ext(tpl_full), crs = tpl_crs),
+      terra::crs(r)
+    )
     e_ov <- terra::intersect(terra::ext(r), terra::ext(tp_utm))
     if (is.null(e_ov)) {
-      next
+      return(NULL)
     }
-    r_sub <- terra::crop(r, e_ov)
-    fact <- max(2L, as.integer(round(30 / terra::res(r_sub)[[1]])))
+    # Pad overlap slightly so edge 30 m cells stay complete before projection
+    pad_m <- 60
+    e_pad <- terra::intersect(
+      terra::ext(r),
+      terra::ext(
+        e_ov$xmin - pad_m,
+        e_ov$xmax + pad_m,
+        e_ov$ymin - pad_m,
+        e_ov$ymax + pad_m
+      )
+    )
+    r_sub <- tryCatch(terra::crop(r, e_pad), error = function(e) NULL)
+    if (is.null(r_sub)) {
+      return(NULL)
+    }
 
-    # Vectorized 30 m sub-pixel summaries inside native UTM grid
-    r_b <- r_sub[[1]]
-    g_b <- r_sub[[2]]
-    bl_b <- r_sub[[3]]
-    nir_b <- r_sub[[4]]
-    valid <- (r_b + g_b + bl_b + nir_b) > 0
-    ndvi_r <- terra::ifel(
-      valid,
-      (nir_b - r_b) / terra::ifel(nir_b + r_b < 1, 1, nir_b + r_b),
-      NA
-    )
-    bright_r <- terra::ifel(valid, (r_b + g_b + bl_b + nir_b) / 4, NA)
-    nir_v <- terra::ifel(valid, nir_b, NA)
+    dx <- terra::res(r_sub)[[1]]
+    dy <- terra::res(r_sub)[[2]]
+    fact <- max(2L, as.integer(round(30 / dx)))
+    nr_f <- terra::nrow(r_sub)
+    nc_f <- terra::ncol(r_sub)
+    nr_out <- as.integer(floor(nr_f / fact))
+    nc_out <- as.integer(floor(nc_f / fact))
+    if (nr_out < 1L || nc_out < 1L) {
+      return(NULL)
+    }
+    nc_use <- nc_out * fact
 
-    ndvi_m <- terra::aggregate(ndvi_r, fact = fact, fun = "mean", na.rm = TRUE)
-    ndvi_s <- terra::aggregate(ndvi_r, fact = fact, fun = "sd", na.rm = TRUE)
-    nir_s <- terra::aggregate(nir_v, fact = fact, fun = "sd", na.rm = TRUE)
-    br_s <- terra::aggregate(bright_r, fact = fact, fun = "sd", na.rm = TRUE)
-    br_p10 <- terra::aggregate(
-      bright_r,
-      fact = fact,
-      fun = function(x) stats::quantile(x, 0.10, na.rm = TRUE, names = FALSE)
-    )
-    br_p50 <- terra::aggregate(
-      bright_r,
-      fact = fact,
-      fun = "median",
-      na.rm = TRUE
-    )
-    br_p90 <- terra::aggregate(
-      bright_r,
-      fact = fact,
-      fun = function(x) stats::quantile(x, 0.90, na.rm = TRUE, names = FALSE)
-    )
-    contrast_r <- (br_p90 - br_p10) / terra::ifel(br_p50 < 1, 1, br_p50)
-    # Shadow fraction: proportion of sub-pixels < 0.65 * cell median brightness
-    p50_fine <- terra::disagg(br_p50, fact = fact, method = "near")
-    p50_fine <- terra::crop(p50_fine, bright_r)
-    sh_flag <- terra::ifel(bright_r < 0.65 * p50_fine, 1, 0)
-    sh_frac <- terra::aggregate(
-      sh_flag,
-      fact = fact,
-      fun = "mean",
-      na.rm = TRUE
-    )
+    n_cells <- nr_out * nc_out
+    out_mat <- matrix(NA_real_, nrow = n_cells, ncol = 8L)
 
-    stk_i <- c(ndvi_m, ndvi_s, nir_s, br_s, br_p10, br_p90, contrast_r, sh_frac)
-    names(stk_i) <- out_nms
-    p_i <- file.path(tmp_dir, sprintf("part_%03d.tif", i))
+    col_sd_fast <- function(mat, n_ok, mu) {
+      s2 <- colSums(mat * mat, na.rm = TRUE)
+      v <- (s2 - n_ok * mu * mu) / pmax(n_ok - 1, 1)
+      ifelse(n_ok >= 4L, sqrt(pmax(v, 0)), NA_real_)
+    }
+
+    strip_out <- 32L
+    for (r0 in seq(1L, nr_out, by = strip_out)) {
+      s_out <- min(strip_out, nr_out - r0 + 1L)
+      n_fine_r <- s_out * fact
+      vals <- tryCatch(
+        terra::values(
+          r_sub,
+          row = (r0 - 1L) * fact + 1L,
+          nrows = n_fine_r,
+          mat = TRUE
+        ),
+        error = function(e) NULL
+      )
+      if (is.null(vals)) {
+        next
+      }
+      if (nc_use < nc_f) {
+        keep_c <- rep(
+          c(rep(TRUE, nc_use), rep(FALSE, nc_f - nc_use)),
+          times = n_fine_r
+        )
+        vals <- vals[keep_c, , drop = FALSE]
+      }
+      rv <- as.numeric(vals[, 1])
+      gv <- as.numeric(vals[, 2])
+      bv <- as.numeric(vals[, 3])
+      nv <- as.numeric(vals[, 4])
+      ok <- is.finite(rv) &
+        is.finite(gv) &
+        is.finite(bv) &
+        is.finite(nv) &
+        (rv + gv + bv + nv > 0)
+
+      ndvi <- ifelse(ok, (nv - rv) / pmax(nv + rv, 1), NA_real_)
+      bright <- ifelse(ok, (rv + gv + bv + nv) / 4, NA_real_)
+      nir_v <- ifelse(ok, nv, NA_real_)
+
+      to_blk <- function(v) {
+        dim(v) <- c(fact, nc_out, fact, s_out)
+        matrix(
+          aperm(v, c(1L, 3L, 2L, 4L)),
+          nrow = fact * fact,
+          ncol = nc_out * s_out
+        )
+      }
+      m_ndvi <- to_blk(ndvi)
+      m_nir <- to_blk(nir_v)
+      m_br <- to_blk(bright)
+
+      n_ok <- colSums(!is.na(m_br))
+      good <- which(n_ok >= 4L)
+      if (length(good) == 0L) {
+        next
+      }
+
+      mu_ndvi <- ifelse(n_ok >= 4L, colMeans(m_ndvi, na.rm = TRUE), NA_real_)
+      sd_ndvi <- col_sd_fast(m_ndvi, n_ok, mu_ndvi)
+      mu_nir <- ifelse(n_ok >= 4L, colMeans(m_nir, na.rm = TRUE), NA_real_)
+      sd_nir <- col_sd_fast(m_nir, n_ok, mu_nir)
+      mu_br <- ifelse(n_ok >= 4L, colMeans(m_br, na.rm = TRUE), NA_real_)
+      sd_br <- col_sd_fast(m_br, n_ok, mu_br)
+
+      n_blk <- nc_out * s_out
+      p10_v <- rep(NA_real_, n_blk)
+      p90_v <- rep(NA_real_, n_blk)
+      con_v <- rep(NA_real_, n_blk)
+      sh_v <- rep(NA_real_, n_blk)
+
+      for (j in good) {
+        x <- m_br[, j]
+        x <- x[!is.na(x)]
+        nx <- length(x)
+        i10 <- max(1L, min(nx, as.integer(round(1 + 0.10 * (nx - 1)))))
+        i50 <- max(1L, min(nx, as.integer(round(1 + 0.50 * (nx - 1)))))
+        i90 <- max(1L, min(nx, as.integer(round(1 + 0.90 * (nx - 1)))))
+        xs <- sort.int(x, partial = unique(c(i10, i50, i90)))
+        q10 <- xs[[i10]]
+        q50 <- xs[[i50]]
+        q90 <- xs[[i90]]
+        p10_v[[j]] <- q10
+        p90_v[[j]] <- q90
+        con_v[[j]] <- (q90 - q10) / max(q50, 1)
+        sh_v[[j]] <- mean(x < 0.65 * q50)
+      }
+
+      idx_out <- ((r0 - 1L) * nc_out + 1L):((r0 + s_out - 1L) * nc_out)
+      out_mat[idx_out, 1L] <- mu_ndvi
+      out_mat[idx_out, 2L] <- sd_ndvi
+      out_mat[idx_out, 3L] <- sd_nir
+      out_mat[idx_out, 4L] <- sd_br
+      out_mat[idx_out, 5L] <- p10_v
+      out_mat[idx_out, 6L] <- p90_v
+      out_mat[idx_out, 7L] <- con_v
+      out_mat[idx_out, 8L] <- sh_v
+    }
+
+    e_sub <- terra::ext(r_sub)
+    r_utm30 <- terra::rast(
+      nrows = nr_out,
+      ncols = nc_out,
+      nlyrs = 8L,
+      xmin = e_sub$xmin,
+      xmax = e_sub$xmin + nc_out * fact * dx,
+      ymin = e_sub$ymax - nr_out * fact * dy,
+      ymax = e_sub$ymax,
+      crs = terra::crs(r_sub)
+    )
+    terra::values(r_utm30) <- out_mat
+    names(r_utm30) <- out_nms
+
+    # Project ONLY onto the overlapping footprint of template_grid (snapped exactly!)
+    poly_5070 <- terra::project(
+      terra::as.polygons(terra::ext(r_utm30), crs = terra::crs(r_utm30)),
+      tpl_crs
+    )
+    e_5070 <- terra::intersect(terra::ext(tpl_full), terra::ext(poly_5070))
+    if (is.null(e_5070)) {
+      return(NULL)
+    }
+    tpl_crop <- terra::crop(tpl_full, e_5070, snap = "out")
+    r_proj <- terra::project(r_utm30, tpl_crop, method = "bilinear")
+    names(r_proj) <- out_nms
     terra::writeRaster(
-      terra::project(stk_i, template_grid, method = "bilinear"),
-      filename = p_i,
+      r_proj,
+      filename = task$out_file,
       datatype = "FLT4S",
       overwrite = TRUE
     )
-    part_paths <- c(part_paths, p_i)
+    task$out_file
+  }
+
+  # Sign & process in chunks of 40 DOQQs so Planetary Computer SAS tokens stay fresh
+  feat_chunks <- split(
+    seq_along(feats),
+    ceiling(seq_along(feats) / 40L)
+  )
+  part_paths <- character()
+  for (ch in feat_chunks) {
+    sub_fc <- structure(
+      list(type = "FeatureCollection", features = feats[ch]),
+      class = c("doc_items", "rstac_doc", "list")
+    )
+    signed <- rstac::items_sign(
+      sub_fc,
+      sign_fn = rstac::sign_planetary_computer()
+    )
+    tasks <- lapply(seq_along(ch), function(k) {
+      idx_global <- ch[[k]]
+      list(
+        href = signed$features[[k]]$assets$image$href,
+        out_file = file.path(tmp_dir, sprintf("part_%04d.tif", idx_global))
+      )
+    })
+
+    n_w <- min(as.integer(workers), length(tasks))
+    res_ch <- if (n_w > 1L) {
+      cl <- parallel::makeCluster(n_w)
+      out_ch <- tryCatch(
+        parallel::parLapply(
+          cl,
+          tasks,
+          process_one_quad,
+          ovr_lvl = overview_level,
+          out_nms = out_nms,
+          tpl_ext = tpl_ext,
+          tpl_res = tpl_res,
+          tpl_crs = tpl_crs
+        ),
+        finally = parallel::stopCluster(cl)
+      )
+      out_ch
+    } else {
+      lapply(
+        tasks,
+        process_one_quad,
+        ovr_lvl = overview_level,
+        out_nms = out_nms,
+        tpl_ext = tpl_ext,
+        tpl_res = tpl_res,
+        tpl_crs = tpl_crs
+      )
+    }
+    part_paths <- c(part_paths, unlist(purrr::compact(res_ch)))
   }
 
   if (length(part_paths) == 0L) {
@@ -530,6 +712,10 @@ build_naip_texture_tile <- function(
     sprc <- terra::sprc(part_paths)
     aligned <- terra::mosaic(sprc, fun = "mean")
   }
+  aligned <- terra::crop(
+    terra::extend(aligned, template_grid),
+    template_grid
+  )
   names(aligned) <- out_nms
   write_zstd_cog(aligned, out_path)
   assert_grid_aligned(terra::rast(out_path), template_grid, check_extent = TRUE)
