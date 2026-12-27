@@ -61,6 +61,10 @@ tree_species:
   cover_hurdle: true
   height_hurdle: true
   total_ba_hurdle: true
+  ba_exact_weight: 1.0
+  height_exact_weight: 1.0
+  stage2_compositional_share: true
+  stage2_top_k_stand_features: 45
   forest_mask_exact_weight: 3.0
   forest_mask_exact_only: true
   forest_mask_cover_threshold: 10
@@ -75,7 +79,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "Step 3: Inner Spatial ES, Native GBDT NAs & Stage 3 Meta Upgrade"
+  run_label: "Step 4: Stage 2 Compositional BA Shares (Pie x Slice) & Visit-Normalized Weights"
   max_versions: 10
 
 terra:

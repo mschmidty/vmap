@@ -265,4 +265,41 @@ test_that("build_mtbs_raster_stack and predict_tree_species_tile write aligned 3
   qml_txt <- paste(readLines(out_files[["community_qml"]]), collapse = "\n")
   expect_true(grepl('value="4"', qml_txt, fixed = TRUE))
   expect_true(grepl("Engelmann spruce / subalpine fir", qml_txt, fixed = TRUE))
+
+  # Compositional Stage 2 tile prediction preserves exact pixel-level additivity
+  comp_grp <- fit_compositional_ba_shares(
+    splits_obj = sp,
+    group_models = list(m_spruce, m_pine),
+    total_ba_model = m_tot,
+    cover_tree_model = m_cov,
+    canopy_height_model = m_hgt,
+    top_k_stand = 5L,
+    min_pos_ba = 15L,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    num_trees = 40L,
+    seed = 7L,
+    num_threads = 2L
+  )
+  out_comp <- predict_tree_species_tile(
+    cov_stack = c(r_elev, r_ndvi),
+    group_models = comp_grp,
+    group_defs = defs,
+    year = 2024L,
+    out_dir = file.path(tmp_dir, "pred_comp"),
+    non_forest_prob_thresh = 0.25,
+    total_ba_model = m_tot,
+    cover_tree_model = m_cov,
+    canopy_height_model = m_hgt,
+    community_meta_model = m_meta,
+    forest_mask_model = m_fmask,
+    smooth_forest_probs = TRUE
+  )
+  r_ba_c <- terra::rast(out_comp[["expected_ba"]])
+  r_comm_c <- terra::rast(out_comp[["community"]])
+  expect_true(all(terra::values(r_ba_c) >= 0))
+  expect_equal(
+    rowSums(terra::values(r_ba_c)),
+    as.numeric(terra::values(r_comm_c[["total_ba_m2_ha"]])),
+    tolerance = 1e-4
+  )
 })

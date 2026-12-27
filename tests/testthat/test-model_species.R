@@ -338,3 +338,159 @@ test_that("Step 3 spatial early-stop splitting, native NA baking, and multiclass
   expect_equal(sum(w_mc), 1.0, tolerance = 1e-8)
   expect_gt(w_mc[["good"]], 0.9)
 })
+
+test_that("Step 4 visit-normalized weights and compositional BA shares preserve exact additivity", {
+  # Repeat-visit weight normalization: 4-visit exact plot sums to same weight as 1-visit exact plot
+  w_df <- tibble::tibble(
+    plot_id = c("p_rep", "p_rep", "p_rep", "p_rep", "p_one", "p_fuz"),
+    coord_precision = c("exact", "exact", "exact", "exact", "exact", "fuzzed")
+  )
+  w_norm <- compute_plot_visit_weights(
+    w_df,
+    exact_weight = 3.0,
+    normalize_visits = TRUE
+  )
+  expect_equal(sum(w_norm[w_df$plot_id == "p_rep"]), 3.0, tolerance = 1e-8)
+  expect_equal(sum(w_norm[w_df$plot_id == "p_one"]), 3.0, tolerance = 1e-8)
+  expect_equal(w_norm[w_df$plot_id == "p_fuz"], 1.0, tolerance = 1e-8)
+  expect_null(compute_plot_visit_weights(
+    tibble::tibble(
+      plot_id = c("a", "b"),
+      coord_precision = c("fuzzed", "fuzzed")
+    ),
+    exact_weight = 1.0,
+    normalize_visits = TRUE
+  ))
+
+  # Compact 2-group compositional BA share workflow (including sparse constant-share fallback)
+  set.seed(2027)
+  n <- 110L
+  elev <- runif(n, 2000, 3400)
+  ndvi <- runif(n, 0.1, 0.85)
+  pres_a <- rbinom(n, 1, plogis((elev - 2650) / 140 + 2.5 * (ndvi - 0.3)))
+  pres_b <- rbinom(n, 1, plogis((2700 - elev) / 140 + 2.5 * (ndvi - 0.3)))
+  ba_a <- ifelse(pres_a == 1L, exp(1.2 + (elev - 2500) / 800), 0.0)
+  ba_b <- ifelse(pres_b == 1L, exp(1.0 + (3000 - elev) / 800), 0.0)
+  tot_ba <- ba_a + ba_b
+
+  pts <- tibble::tibble(
+    plot_id = sprintf("p:%03d", seq_len(n)),
+    source = "fia",
+    source_plot_id = sprintf("sp:%03d", seq_len(n)),
+    obs_year = ifelse(seq_len(n) <= 95L, 2022L, 2024L),
+    coord_precision = ifelse(seq_len(n) %% 4L == 0L, "exact", "fuzzed"),
+    ecoregion_l3 = "Southern Rockies",
+    in_pilot_aoi = seq_len(n) <= 80L,
+    elev_m = elev,
+    ls_ndvi = ndvi,
+    ls_ndvi_f500 = ndvi * 0.9 + 0.05,
+    pres_spruce_fir = pres_a,
+    ba_spruce_fir = ba_a,
+    pres_aspen = pres_b,
+    ba_aspen = ba_b,
+    total_tree_ba_m2_ha = tot_ba,
+    dominant_tree_group = ifelse(
+      tot_ba <= 0,
+      "non_forest",
+      ifelse(ba_a >= ba_b, "spruce_fir", "aspen")
+    ),
+    px = runif(n, -950000, -850000),
+    py = runif(n, 1700000, 1900000)
+  ) |>
+    sf::st_as_sf(coords = c("px", "py"), crs = "EPSG:5070")
+
+  sp <- make_spatial_temporal_splits(
+    pts,
+    target_col = NULL,
+    v = 3L,
+    block_size_m = 30000,
+    temporal_holdout_year = 2024L,
+    seed = 2027L
+  )
+  preds <- c("elev_m", "ls_ndvi", "ls_ndvi_f500")
+  m_s1_a <- fit_tree_hurdle_group(
+    sp,
+    group_id = "spruce_fir",
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    fit_stage2 = FALSE,
+    num_trees = 40L,
+    seed = 2027L,
+    num_threads = 2L
+  )
+  m_s1_b <- fit_tree_hurdle_group(
+    sp,
+    group_id = "aspen",
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    fit_stage2 = FALSE,
+    num_trees = 40L,
+    seed = 2027L,
+    num_threads = 2L
+  )
+  expect_identical(m_s1_a$stage2_mode, "stage1_only")
+  expect_null(m_s1_a$final_stage2_fits)
+
+  m_tot <- fit_total_tree_ba(
+    sp,
+    predictor_cols = preds,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    hurdle = TRUE,
+    exact_weight = 3.0,
+    normalize_visits = TRUE,
+    num_trees = 40L,
+    seed = 2027L,
+    num_threads = 2L
+  )
+  expect_true(".pred_total_ba_cond" %in% names(m_tot$cv_predictions))
+
+  comp_models <- fit_compositional_ba_shares(
+    splits_obj = sp,
+    group_models = list(m_s1_a, m_s1_b),
+    total_ba_model = m_tot,
+    top_k_stand = 5L,
+    min_pos_ba = 15L,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    exact_weight = 3.0,
+    normalize_visits = TRUE,
+    num_trees = 40L,
+    seed = 2027L,
+    num_threads = 2L
+  )
+  expect_identical(comp_models[[1]]$stage2_mode, "compositional_share")
+  expect_equal(nrow(comp_models[[1]]$stage2_comparison), 5L)
+  expect_false(is.null(comp_models[[1]]$cond_ba_cv_metrics_sr))
+  expect_false(is.null(comp_models[[1]]$temporal_cond_ba_metrics))
+
+  # Exact additivity on fresh data
+  new_df <- sf::st_drop_geometry(pts)[1:10, ]
+  pmat <- cbind(
+    spruce_fir = predict_tree_presence_group_df(comp_models[[1]], new_df),
+    aspen = predict_tree_presence_group_df(comp_models[[2]], new_df)
+  )
+  tot_res <- predict_total_tree_ba_df(m_tot, new_df, return_components = TRUE)
+  pr_comp <- predict_compositional_ba_shares_df(
+    group_models = comp_models,
+    new_df = new_df,
+    prob_matrix = pmat,
+    total_ba_vec = tot_res$total_ba,
+    total_ba_cond_vec = tot_res$total_ba_cond
+  )
+  expect_equal(
+    as.numeric(rowSums(pr_comp$ba_expected_mat)),
+    as.numeric(tot_res$total_ba),
+    tolerance = 1e-6
+  )
+
+  # Community meta classifier temporal holdout works with compositional Stage 2
+  m_meta_c <- fit_community_meta_classifier(
+    splits_obj = sp,
+    group_models = comp_models,
+    total_ba_model = m_tot,
+    engines = c("ranger", "lightgbm", "xgboost"),
+    num_trees = 40L,
+    seed = 2027L,
+    num_threads = 2L
+  )
+  expect_false(is.null(m_meta_c$temporal_metrics))
+})

@@ -479,6 +479,10 @@ list(
       ensemble_method = model_config$tree_species$ensemble_method,
       lower_bound = 0,
       upper_bound = NULL,
+      exact_weight = as.numeric(
+        model_config$tree_species$height_exact_weight %||% 1.0
+      ),
+      normalize_visits = TRUE,
       hurdle = isTRUE(model_config$tree_species$height_hurdle),
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,
@@ -513,6 +517,9 @@ list(
           model_config$tree_species$species_exact_weight %||% 1.0
         ),
         ba_fallback_cols = fb_cols,
+        fit_stage2 = !isTRUE(
+          model_config$tree_species$stage2_compositional_share
+        ),
         num_trees = as.integer(model_config$tree_species$num_trees),
         seed = model_config$seed,
         num_threads = 8L
@@ -530,16 +537,46 @@ list(
       ensemble_method = model_config$tree_species$ensemble_method,
       ba_transform = model_config$tree_species$ba_transform,
       hurdle = isTRUE(model_config$tree_species$total_ba_hurdle),
+      exact_weight = as.numeric(
+        model_config$tree_species$ba_exact_weight %||% 1.0
+      ),
+      normalize_visits = TRUE,
       num_trees = as.integer(model_config$tree_species$num_trees),
       seed = model_config$seed,
       num_threads = 8L
     )
   ),
   tar_target(
+    tree_group_models,
+    if (isTRUE(model_config$tree_species$stage2_compositional_share)) {
+      fit_compositional_ba_shares(
+        splits_obj = tree_shared_splits,
+        group_models = tree_hurdle_models,
+        total_ba_model = tree_total_ba_model,
+        cover_tree_model = model_cover_tree,
+        canopy_height_model = model_canopy_height,
+        top_k_stand = as.integer(
+          model_config$tree_species$stage2_top_k_stand_features %||% 45L
+        ),
+        engines = unlist(model_config$tree_species$engines),
+        ensemble_method = model_config$tree_species$ensemble_method,
+        exact_weight = as.numeric(
+          model_config$tree_species$ba_exact_weight %||% 1.0
+        ),
+        normalize_visits = TRUE,
+        num_trees = as.integer(model_config$tree_species$num_trees),
+        seed = model_config$seed,
+        num_threads = 8L
+      )
+    } else {
+      tree_hurdle_models
+    }
+  ),
+  tar_target(
     tree_community_meta_model,
     fit_community_meta_classifier(
       splits_obj = tree_shared_splits,
-      group_models = tree_hurdle_models,
+      group_models = tree_group_models,
       total_ba_model = tree_total_ba_model,
       cover_tree_model = model_cover_tree,
       canopy_height_model = model_canopy_height,
@@ -558,7 +595,7 @@ list(
   tar_target(
     tree_community_eval,
     derive_community_predictions(
-      group_models = tree_hurdle_models,
+      group_models = tree_group_models,
       non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh,
       total_ba_model = if (
         isTRUE(model_config$tree_species$reconcile_total_ba)
@@ -671,7 +708,7 @@ list(
         tag_prefix <- if (is_legacy_niwot) "smoke" else tid
         preds <- predict_tree_species_tile(
           cov_stack = sub_man$path,
-          group_models = tree_hurdle_models,
+          group_models = tree_group_models,
           group_defs = tree_group_defs,
           year = pred_yr,
           out_dir = out_dir,
@@ -745,7 +782,7 @@ list(
         return(NULL)
       }
       register_model_run(
-        group_models = tree_hurdle_models,
+        group_models = tree_group_models,
         total_ba_model = tree_total_ba_model,
         cover_tree_model = model_cover_tree,
         canopy_height_model = model_canopy_height,

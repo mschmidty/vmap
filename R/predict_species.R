@@ -533,6 +533,7 @@ predict_tree_species_tile <- function(
   group_ids <- vapply(group_models, `[[`, character(1), "group_id")
   req_preds <- unique(c(
     unlist(lapply(group_models, `[[`, "predictor_cols")),
+    unlist(lapply(group_models, `[[`, "stage2_stand_cols")),
     if (!is.null(total_ba_model)) total_ba_model$predictor_cols,
     if (!is.null(cover_tree_model)) cover_tree_model$predictor_cols,
     if (!is.null(canopy_height_model)) canopy_height_model$predictor_cols,
@@ -581,9 +582,14 @@ predict_tree_species_tile <- function(
   hydrated_list <- purrr::map(group_models, function(gm) {
     list(
       stage1 = purrr::map(gm$final_stage1_fits, hydrate_base_engine),
-      stage2 = purrr::map(gm$final_stage2_fits, hydrate_base_engine)
+      stage2 = if (!is.null(gm$final_stage2_fits)) {
+        purrr::map(gm$final_stage2_fits, hydrate_base_engine)
+      } else {
+        NULL
+      }
     )
   })
+  is_comp_ba <- identical(group_models[[1]]$stage2_mode, "compositional_share")
   hydrated_tot_ba <- if (!is.null(total_ba_model)) {
     if (
       isTRUE(total_ba_model$hurdle) &&
@@ -828,29 +834,6 @@ predict_tree_species_tile <- function(
       NULL
     }
 
-    if (length(valid_idx) > 0L) {
-      valid_df <- blk_df[valid_idx, , drop = FALSE]
-      if (needs_eco) {
-        cell_offset <- (row_i - 1L) * total_cols
-        valid_cells <- cell_offset + valid_idx
-        valid_df$lon_deg <- as.numeric(tile_ll[valid_cells, 1])
-        valid_df$lat_deg <- as.numeric(tile_ll[valid_cells, 2])
-        valid_df <- compute_ecological_features(valid_df)
-      }
-      for (g in seq_len(k)) {
-        pr_g <- predict_tree_hurdle_group_df(
-          group_models[[g]],
-          valid_df,
-          hydrated = hydrated_list[[g]],
-          compute_intervals = isTRUE(compute_species_intervals),
-          num_threads = num_threads
-        )
-        prob_mat[valid_idx, g] <- pr_g$.pred_prob
-        ba_mat[valid_idx, g] <- pr_g$.pred_ba_expected
-        width_mat[valid_idx, g] <- pr_g$.pred_ba_width
-      }
-    }
-
     comm_mat <- matrix(NA_real_, nrow = n_cells, ncol = 4L)
     sp_prob_mat <- if (do_smooth) {
       matrix(NA_real_, nrow = n_cells, ncol = k)
@@ -860,12 +843,14 @@ predict_tree_species_tile <- function(
     fmask_vec <- if (do_smooth) rep(NA_real_, n_cells) else NULL
 
     if (length(valid_idx) > 0L) {
-      p_sub <- prob_mat[valid_idx, , drop = FALSE]
-      b_sub <- ba_mat[valid_idx, , drop = FALSE]
-      w_sub <- width_mat[valid_idx, , drop = FALSE]
-
-      max_p <- apply(p_sub, 1L, max)
-      tot_ba_sum <- rowSums(b_sub)
+      valid_df <- blk_df[valid_idx, , drop = FALSE]
+      if (needs_eco) {
+        cell_offset <- (row_i - 1L) * total_cols
+        valid_cells <- cell_offset + valid_idx
+        valid_df$lon_deg <- as.numeric(tile_ll[valid_cells, 1])
+        valid_df$lat_deg <- as.numeric(tile_ll[valid_cells, 2])
+        valid_df <- compute_ecological_features(valid_df)
+      }
 
       cov_pred <- if (!is.null(cover_tree_model)) {
         predict_structural_ensemble_df(
@@ -888,6 +873,64 @@ predict_tree_species_tile <- function(
         NULL
       }
 
+      tot_ba_res <- if (!is.null(total_ba_model)) {
+        predict_total_tree_ba_df(
+          total_ba_model,
+          valid_df,
+          hydrated = hydrated_tot_ba,
+          return_components = TRUE,
+          num_threads = num_threads
+        )
+      } else {
+        NULL
+      }
+      tot_ba_direct <- if (!is.null(tot_ba_res)) tot_ba_res$total_ba else NULL
+
+      if (is_comp_ba && !is.null(tot_ba_res)) {
+        for (g in seq_len(k)) {
+          prob_mat[valid_idx, g] <- predict_tree_presence_group_df(
+            group_models[[g]],
+            valid_df,
+            hydrated = hydrated_list[[g]],
+            num_threads = num_threads
+          )
+        }
+        comp_res <- predict_compositional_ba_shares_df(
+          group_models = group_models,
+          new_df = valid_df,
+          prob_matrix = prob_mat[valid_idx, , drop = FALSE],
+          total_ba_vec = tot_ba_res$total_ba,
+          total_ba_cond_vec = tot_ba_res$total_ba_cond,
+          cover_tree_vec = if (!is.null(cov_pred)) cov_pred$.pred else NULL,
+          canopy_height_vec = if (!is.null(hgt_pred)) hgt_pred$.pred else NULL,
+          hydrated_list = hydrated_list,
+          compute_intervals = isTRUE(compute_species_intervals),
+          num_threads = num_threads
+        )
+        ba_mat[valid_idx, ] <- comp_res$ba_expected_mat
+        width_mat[valid_idx, ] <- comp_res$width_mat
+      } else {
+        for (g in seq_len(k)) {
+          pr_g <- predict_tree_hurdle_group_df(
+            group_models[[g]],
+            valid_df,
+            hydrated = hydrated_list[[g]],
+            compute_intervals = isTRUE(compute_species_intervals),
+            num_threads = num_threads
+          )
+          prob_mat[valid_idx, g] <- pr_g$.pred_prob
+          ba_mat[valid_idx, g] <- pr_g$.pred_ba_expected
+          width_mat[valid_idx, g] <- pr_g$.pred_ba_width
+        }
+      }
+
+      p_sub <- prob_mat[valid_idx, , drop = FALSE]
+      b_sub <- ba_mat[valid_idx, , drop = FALSE]
+      w_sub <- width_mat[valid_idx, , drop = FALSE]
+
+      max_p <- apply(p_sub, 1L, max)
+      tot_ba_sum <- rowSums(b_sub)
+
       # Sharp 30 m physical water / bare-rock / snow gate
       is_wb <- if (has_wb_bands) {
         nd_v <- as.numeric(valid_df$ls_ndvi)
@@ -907,17 +950,6 @@ predict_tree_species_tile <- function(
           num_threads = num_threads
         )
         ifelse(is_wb, 0.0, pf)
-      } else {
-        NULL
-      }
-
-      tot_ba_direct <- if (!is.null(total_ba_model)) {
-        predict_total_tree_ba_df(
-          total_ba_model,
-          valid_df,
-          hydrated = hydrated_tot_ba,
-          num_threads = num_threads
-        )
       } else {
         NULL
       }
