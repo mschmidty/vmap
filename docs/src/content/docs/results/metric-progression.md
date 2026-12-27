@@ -15,20 +15,22 @@ cross-validation** (plus a `2024+` temporal holdout) so no remeasurement
 or nearby plot ever leaks between training and validation.
 
 This page plots how every accuracy, calibration, and uncertainty metric
-evolved across **all 16 pilot iterations**, paired with a plain-English
+evolved across **all 17 pilot iterations**, paired with a plain-English
 guide to what each metric measures, how to interpret it, and which
 modeling changes moved the needle most.
 
-> **Note on Iterations 14–16 (`+50 km Buffer` +
-> `BLM LMF & Riparian AIM` + `2× Exact-Wt`):** Iterations 1–13 evaluate
+> **Note on Iterations 14–17 (`+50 km Buffer` + `BLM LMF/Riparian` +
+> `NEON` + `Bayes 0.50 Decoupled Mask`):** Iterations 1–13 evaluate
 > strictly on plots inside the Southern Rockies polygon (`N = 1,671` →
-> `5,302`). Iterations 14–16 add exact-coordinate BLM TerrADat, LMF, and
-> Riparian/Wetland AIM plots inside the Southern Rockies and a `+50 km`
-> buffer ring (`N = 9,319` → `10,448` pre-2024 train plots). A dashed
-> vertical divider marks that evaluation-set expansion on each chart,
-> and red diamond markers show the **strictly inside Southern Rockies**
-> core score on the latest iteration so apples-to-apples gains stay
-> transparent.
+> `5,302`). Iterations 14–17 add exact-coordinate BLM TerrADat, LMF,
+> Riparian AIM, and NEON woody plots (`N = 11,023` pre-2024 train
+> plots). At Iteration 17, switching to a **Bayes `0.50` USFS `≥10%`
+> exact-only 30 m forest mask + decoupled 11-class conditional species
+> meta-classifier** cuts green-meadow false positives in half
+> (`19.9% → 9.5%`) and lifts consistent-USFS (`≥10%`) exact accuracy to
+> **`80.1%`** (`75.4%` strict SR), while ledger `dom_acc` appears lower
+> only because `946` sparse `1–9%` cover plots retain tree labels in the
+> legacy `>0%` target column.
 
 ### Iteration Index
 
@@ -50,6 +52,7 @@ modeling changes moved the needle most.
 | 14 | \+ 50km Buffer AIM Plots (5,005 Exact Plots) | 9,319 | 175 | `10f33` |
 | 15 | \+ BLM LMF & Riparian AIM Exact Plots | 10,448 | 175 | `9e61e` |
 | 16 | Drop Riparian BA Outliers + Exact-Weighted Species & Meta (2x) | 10,448 | 175 | `5c2f7` |
+| 17 | \+ NEON Exact Plots, Bayes 0.50 Forest Mask & Decoupled Species Meta | 11,023 | 175 | `360c7` |
 
 ------------------------------------------------------------------------
 
@@ -153,10 +156,10 @@ winning class at each plot against field inventory dominance.
 ## 3. Basal Area Metrics (Conditional & Total Live Tree BA)
 
 Basal area (`m²/ha`, live stems) is measured strictly on public FIA and
-NEON forest plots inside the Southern Rockies (after confirming in Iter
-15 that Riparian AIM’s narrow-belt BA spikes were protocol-incompatible,
-Iter 16 excluded riparian BA and restored best reconciled Total BA RMSE
-**`11.74 m²/ha`**).
+exact-coordinate NEON forest plots (`NIWO`, `RMNP`, `CPER`, `MOAB` added
+in Iter 17). Adding exact-coordinate NEON plots (`R² = 0.642`,
+`MAE = 8.02 m²/ha` on NEON alone) lifted overall Direct Total BA **`R²`
+to `0.424`**.
 
 ![](metric-progression_files/figure-commonmark/ba-progression-1.png)
 

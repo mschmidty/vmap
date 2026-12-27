@@ -39,6 +39,7 @@ runs <- utils::read.csv(
       iter == 14 ~ "14. + 50km Buffer AIM (+5,005 plots)",
       iter == 15 ~ "15. + BLM LMF & Riparian AIM (+1,649)",
       iter == 16 ~ "16. Drop Riparian BA + 2x Exact-Wt",
+      iter == 17 ~ "17. + NEON, Bayes 0.50 Mask & Decoupled Meta",
       TRUE ~ paste0(iter, ". ", run_label)
     ),
     is_buffered = iter >= 14
@@ -103,7 +104,7 @@ Every `vmap` modeling experiment is logged automatically in `experiments/runs.cs
 
 This page plots how every accuracy, calibration, and uncertainty metric evolved across **all `r nrow(runs)` pilot iterations**, paired with a plain-English guide to what each metric measures, how to interpret it, and which modeling changes moved the needle most.
 
-> **Note on Iterations 14–16 (`+50 km Buffer` + `BLM LMF & Riparian AIM` + `2× Exact-Wt`):** Iterations 1–13 evaluate strictly on plots inside the Southern Rockies polygon (`N = 1,671` → `5,302`). Iterations 14–16 add exact-coordinate BLM TerrADat, LMF, and Riparian/Wetland AIM plots inside the Southern Rockies and a `+50 km` buffer ring (`N = 9,319` → `10,448` pre-2024 train plots). A dashed vertical divider marks that evaluation-set expansion on each chart, and red diamond markers show the **strictly inside Southern Rockies** core score on the latest iteration so apples-to-apples gains stay transparent.
+> **Note on Iterations 14–17 (`+50 km Buffer` + `BLM LMF/Riparian` + `NEON` + `Bayes 0.50 Decoupled Mask`):** Iterations 1–13 evaluate strictly on plots inside the Southern Rockies polygon (`N = 1,671` → `5,302`). Iterations 14–17 add exact-coordinate BLM TerrADat, LMF, Riparian AIM, and NEON woody plots (`N = 11,023` pre-2024 train plots). At Iteration 17, switching to a **Bayes `0.50` USFS `≥10%` exact-only 30 m forest mask + decoupled 11-class conditional species meta-classifier** cuts green-meadow false positives in half (`19.9% → 9.5%`) and lifts consistent-USFS (`≥10%`) exact accuracy to **`80.1%`** (`75.4%` strict SR), while ledger `dom_acc` appears lower only because `946` sparse `1–9%` cover plots retain tree labels in the legacy `>0%` target column.
 
 ### Iteration Index
 
@@ -242,8 +243,9 @@ comm_ends <- comm_long |>
   mutate(
     y_lbl = 100 * value +
       case_when(
-        metric_label == "Temporal Holdout (>=2024)" & iter == max(iter) ~ 1.1,
-        metric_label == "Balanced Accuracy" & iter == max(iter) ~ -1.0,
+        metric_label == "Balanced Accuracy" & iter == max(iter) ~ 0.6,
+        metric_label == "Temporal Holdout (>=2024)" & iter == max(iter) ~ 0.0,
+        metric_label == "Overall Accuracy" & iter == max(iter) ~ -0.7,
         TRUE ~ 0
       )
   )
@@ -295,7 +297,7 @@ ggplot(comm_long, aes(x = iter, y = 100 * value, color = metric_label)) +
 
 ## 3. Basal Area Metrics (Conditional & Total Live Tree BA)
 
-Basal area (`m²/ha`, live stems) is measured strictly on public FIA and NEON forest plots inside the Southern Rockies (after confirming in Iter 15 that Riparian AIM's narrow-belt BA spikes were protocol-incompatible, Iter 16 excluded riparian BA and restored best reconciled Total BA RMSE **`11.74 m²/ha`**).
+Basal area (`m²/ha`, live stems) is measured strictly on public FIA and exact-coordinate NEON forest plots (`NIWO`, `RMNP`, `CPER`, `MOAB` added in Iter 17). Adding exact-coordinate NEON plots (`R² = 0.642`, `MAE = 8.02 m²/ha` on NEON alone) lifted overall Direct Total BA **`R²` to `0.424`**.
 
 ```{r ba-progression, fig.width=9.2, fig.height=4.4}
 ba_rmse <- runs |>
