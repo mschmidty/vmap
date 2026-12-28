@@ -1,11 +1,11 @@
 ---
 title: "Covariates & Feature Engineering"
-description: "Complete reference to the 208 remote sensing, NAIP texture, LiDAR, 800 m PRISM water balance, hydrologic topography, soil, disturbance, and derived ecological predictors used in vmap—plus the dual-scale 30 m vs. 500 m architecture."
+description: "Complete reference to the 209 remote sensing, NAIP texture, 500 m & 25 m GEDI LiDAR, 800 m PRISM water balance, hydrologic topography, soil, disturbance, and derived ecological predictors used in vmap—plus the 30 m NLCD developed screen."
 sidebar:
   order: 3
 ---
 
-`vmap` predicts vegetation attributes from **208 predictors** spanning optical phenology, 1.2 m NAIP crown-shadow texture, C-band radar, spaceborne LiDAR, 10-year disturbance trajectories, hydrologic topography, 800 m climate/water balance, soils, and ecological interactions. Crucially, **no competing vegetation map products** (such as NLCD Tree Canopy Cover, TreeMap, LANDFIRE, or GLAD) are ever used as inputs—every predictor comes from physical Earth observation or environmental data, and every dynamic predictor is strictly matched to each plot's observation year (`obs_year`) to prevent temporal leakage.
+`vmap` predicts vegetation attributes from **209 predictors** spanning optical phenology, 1.2 m NAIP crown-shadow texture, C-band radar, spaceborne LiDAR (both 500 m gridded summaries and a sharp 30 m LiDAR height pre-model trained on 25 m GEDI L2A footprints), 10-year disturbance trajectories, hydrologic topography, 800 m climate/water balance, soils, and ecological interactions. Crucially, **no competing vegetation map products** (such as NLCD Tree Canopy Cover, TreeMap, LANDFIRE, RAP, or GLAD) are ever used as model predictors—every predictor comes from physical Earth observation or environmental data, and every dynamic predictor is strictly matched to each plot's observation year (`obs_year`) to prevent temporal leakage. (USGS NLCD Land Cover & Impervious Surface are used *strictly post-prediction* as an urban/developed land-use screen.)
 
 ## Summary of Covariate Groups
 
@@ -25,16 +25,18 @@ sidebar:
 | 12 | **10-Year Landsat Disturbance Trajectory** | Planetary Computer STAC (`R/covariates_trajectory.R`) | 120 m → 30 m | Causal `[obs_year - 9, obs_year]` | 11 | Sharp+Traj (`162`) | 100.0% |
 | 13 | **Multi-Scale Focal Stand Context (250 m / 500 m)** | Landsat, S1, 3DEP (`R/covariates_focal.R`) | 250 m & 500 m | Plot `obs_year` / static | 33 | No | 93–100% |
 | 14 | **NASA GEDI LiDAR Structure (L2A / L2B / L4B)** | Google Earth Engine (`python/export_gedi_gee.py`) | 500 m | `+50 km` archive, causal fire mask | 13 | No | 99.0% |
-| | **Total** | | | | **208** | **151 sharp / 162 sharp+traj** | |
+| 15 | **Sharp 30 m GEDI L2A Height Pre-Model (`pred_lidar_rh98_30m`)** | GEE 25 m shots (`python/export_gedi_shots_gee.py` + `R/model_lidar_height.R`) | 25 m → 30 m | Leak-free spatial-fold OOF (`29,504` shots) | 1 | Sharp+Traj+LiDAR (`163`) | 100.0% |
+| | **Total Model Predictors** | | | | **209** | **151 sharp / 163 sharp+traj+lidar** | |
+| *Post* | **USGS NLCD Developed Screen (`nlcd_developed_30m.tif`)** | MRLC WCS (`R/covariates_nlcd.R`) | 30 m (`EPSG:5070`) | Post-prediction urban gate only (never a predictor) | 2 *(mask)* | Post-prediction gate | 100.0% |
 
 ---
 
-## Dual-Scale Architecture: 162 Sharp+Traj 30 m vs. 208 Full Predictors
+## Dual-Scale Architecture: 163 Sharp+Traj+LiDAR 30 m vs. 209 Full Predictors
 
-One of the key design lessons from our Southern Rockies pilot is that **canopy edges and species niches operate at different spatial scales**:
+One of the key design lessons from our Southern Rockies pilot is that **canopy edges, understory cover, and stand-scale species niches operate at different spatial scales**:
 
-- **Sharp 30 m + Causal Trajectory predictor set (`tree_sharp_traj_predictor_cols`, `162` predictors = `151` sharp 30 m + `11` 10-year disturbance trajectory):** Used by `model_cover_tree` (exact-only two-stage hurdle tree canopy cover `%`) and `model_forest_mask` (Bayes `0.50` exact-only `≥10%` binary forest/non-forest gate). Combining 30 m optical/SAR/hydrology/800 m water balance with **1.2 m NAIP crown-shadow texture** (which immediately jumped to #2 predictor overall for tree cover) and 10-year disturbance trajectories keeps clearcuts, meadows, alpine treeline, dense-shrub transitions, rivers, and recent wildfires crisp at true 30 m resolution without 500 m halo blurring (`8.88%` exact SR tree cover RMSE, trad. `R² = 0.827`). During raster prediction, `model_forest_mask` gates categorical `dominant_group_id = 0` while continuous cover/height/BA use only the physical 30 m spectral water/barren gate (`ls_ndvi < 0.14` or `MNDWI > 0.05`) so sparse `1–9%` woodlands retain continuous nonzero structure.
-- **Full stand-scale predictor set (`tree_predictor_cols`, `208` predictors):** Used by Stage 1 species presence, Stage 2 compositional BA shares, hurdle total live tree basal area, 10-alliance conditional forest species meta-classification, and hurdle canopy height (`tree_height_m`). Adding 250 m / 500 m focal neighborhoods and 500 m GEDI 3D structure captures stand-level texture, compensates for FIA public coordinate fuzzing (~1 mile), and drives strict-SR canopy height (**`5.41 m` RMSE**, trad. `R² = 0.685`; **`3.43 m`** unseen `2024+`), strict-SR total BA (**`11.83 m²/ha` RMSE**, trad. `R² = 0.414`, bias `-0.18`; **`10.30 m²/ha` / `R² = 0.516`** full), and within-forest species discrimination (**`83.4%`** 10-alliance `2024+` accuracy, `0.687` Macro-F1).
+- **Sharp 30 m + Causal Trajectory + 30 m LiDAR predictor set (`163` predictors = `151` sharp 30 m + `11` 10-yr trajectory + `pred_lidar_rh98_30m`):** Used by `model_cover_tree`, `model_forest_mask`, `model_functional_cover` (5 overlapping functional cover layers), `shrub_group_models` (15 Western shrub alliances), and `invasive_group_models` (9 noxious/invasive herbs). Combining 30 m optical/SAR/hydrology/800 m water balance with **1.2 m NAIP crown-shadow texture** and **sharp 30 m `pred_lidar_rh98_30m`** keeps clearcuts, meadows, alpine treeline, shrub-to-forest transitions, rivers, and recent wildfires crisp at true 30 m resolution without 500 m halo blurring (`8.83%` exact SR tree cover RMSE, trad. `R² = 0.829`).
+- **Full stand-scale predictor set (`209` predictors = `208` base + `pred_lidar_rh98_30m`):** Used by Stage 1 tree species presence, Stage 2 compositional BA shares, hurdle total live tree basal area, 10-alliance conditional forest species meta-classification, and hurdle canopy height (`tree_height_m`). Adding 250 m / 500 m focal neighborhoods and 500 m GEDI 3D structure captures stand-level texture, compensates for FIA public coordinate fuzzing (~1 mile), and drives strict-SR canopy height (**`5.41 m` RMSE**, trad. `R² = 0.685`; **`3.43 m`** unseen `2024+`) and strict-SR total BA (**`11.83 m²/ha` RMSE**, trad. `R² = 0.415`; **`10.31 m²/ha` / `R² = 0.517`** full).
 
 ---
 
@@ -174,6 +176,20 @@ While MTBS only maps large wildfires ($\ge 1,000$ acres in the West), Western fo
   - **L2B canopy cover & vertical complexity (`3`):** `gedi_cover_mean` (fractional canopy cover), `gedi_pai_mean` (Plant Area Index), `gedi_fhd_mean` (Foliage Height Diversity—the #1 predictor of tree height in our models).
   - **L4B biomass (`2`):** `gedi_agbd_mean` and `gedi_agbd_se` (aboveground biomass density and standard error, `Mg/ha`).
   - **Derived structural interactions (`2`):** `gedi_canopy_ratio` (`gedi_rh50_mean / max(gedi_rh98_mean, 1)`, crown vertical shape) and `gedi_rh98_x_cover` (`gedi_rh98_mean * gedi_cover_mean`, volumetric height × cover proxy).
+
+### 12. Sharp 30 m GEDI L2A Canopy Height Pre-Model (`pred_lidar_rh98_30m`, Step 6a)
+
+- **Motivation:** 500 m GEDI composites blur narrow clearcuts, roads, and riparian galleries, and cannot be fed into sharp 30 m exact-GPS cover, forest-mask, shrub, or invasive models without introducing 500 m halo artifacts.
+- **Training Data (`python/export_gedi_shots_gee.py`):** Samples **`29,504`** disturbance-screened (`mtbs_years_since_fire > 4`, `ls_traj_nbr_drop10 <= 0.20`), nighttime (`solar_elevation < 0`), flat-terrain (`slope < 15°`), high-sensitivity (`sensitivity >= 0.98`, `quality_flag == 1`, `degrade_flag == 0`) **25 m GEDI L2A footprints** (`2019–2022`) stratified across 4 height bins (`< 3.5`, `3.5–9`, `9–18`, `>= 18 m`) over the `+50 km` Southern Rockies buffer, paired with `117` bit-identical sharp 30 m + trajectory + NAIP + 800 m PRISM predictors.
+- **Leak-Free Spatial Fold Alignment (`R/model_lidar_height.R`):** Every GEDI shot is assigned via `assign_shots_to_plot_folds()` to the exact held-out spatial block fold of `tree_shared_splits`, so every training plot receives strictly out-of-fold `pred_lidar_rh98_30m` predictions (`lightgbm` + `xgboost` convex stack: **`RMSE = 4.67 m`**, **`R²_trad = 0.635`**, bias `+0.015 m` on 25 m GEDI spatial-block CV).
+- **Zero-Shot Field Signal & Downstream Impact:** Without ever seeing a field plot, `pred_lidar_rh98_30m` correlates at **`r² = 0.748`** against exact-GPS NEON tree heights (`N = 563`) versus `r² = 0.497` on fuzzed FIA (`N = 5,814`)—directly isolating the `−0.251 r²` FIA coordinate-fuzzing penalty. It enters **`#4` in LightGBM gain (`6.1%`)** in `model_canopy_height` Stage 1 and **`#9`** in exact-GPS `model_cover_tree`, lifting strict-SR exact tree cover to `8.83%` RMSE (`R²_trad = 0.829`). During tiled inference, `pred_lidar_rh98_30m` is computed dynamically per streaming block in `predict_tree_species_tile()`.
+
+### 13. Post-Prediction Physical & Land-Use Screens (Water/Barren + 30 m NLCD Developed)
+
+Two deterministic 30 m post-prediction screens are applied during tiled COG generation in `predict_tree_species_tile()` (never used as model predictors):
+
+1. **Physical Water / Barren / Snow Gate (`water_barren_gate = TRUE`):** Flags open water (`MNDWI > 0.05`) and bare rock/snow (`ls_ndvi < 0.14`).
+2. **30 m USGS NLCD Developed Screen (`developed_gate = TRUE`, `R/covariates_nlcd.R`):** Streams native `EPSG:5070` 30 m NLCD Land Cover & Fractional Impervious Surface from MRLC WCS (`nlcd_developed_30m.tif`) and flags cities, towns, subdivisions, commercial zones, and major paved corridors where `nlcd_landcover %in% c(22, 23, 24)` or `nlcd_impervious_pct >= 20%`. Because lawns, street trees, and building shadows mimic open-woodland `NDVI`, NAIP texture, and Sentinel-1 double-bounce backscatter, unscreened towns in Salida (`arkansas_pj_cottonwood`) and Pagosa Springs (`san_juan_oak_mixed_conifer`) were previously mapped as `52–78%` forested; `developed_gate` drops urban forest false positives and urban wildland-cover predictions strictly to **`0.00%`** while leaving wildland forests and rural `< 20%` impervious corridors untouched.
 
 ---
 

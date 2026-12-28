@@ -1,16 +1,16 @@
 ---
 title: vmap Documentation
-description: Reproducible 30 m vegetation species-group and forest structure mapping across the 11 Western CONUS states.
+description: Reproducible 30 m vegetation species-group, forest structure, functional cover, shrub alliance, and invasive weed mapping across the 11 Western CONUS states.
 template: doc
 tableOfContents: false
 ---
 
 <div class="stripe-hero">
   <div>
-    <div class="stripe-eyebrow">Southern Rockies Pilot · EPSG:5070 · 30 m · Step 5</div>
+    <div class="stripe-eyebrow">Southern Rockies Pilot · EPSG:5070 · 30 m · Steps 0–9 Complete</div>
     <h1>Western US Vegetation Mapping</h1>
     <p class="stripe-lead">
-      End-to-end geospatial modeling pipeline combining 4-season Landsat, Sentinel-1 SAR, Sentinel-2 Red-Edge, NASA GEDI LiDAR, 800 m PRISM, 3DEP hydro, 1.2 m NAIP texture, SoilGrids, and MTBS to map tree species alliances, canopy cover, height, and additive basal area.
+      End-to-end geospatial modeling pipeline combining 4-season Landsat, Sentinel-1 SAR, Sentinel-2 Red-Edge, NASA GEDI 500 m &amp; 25 m LiDAR, 800 m PRISM CWD, 3DEP hydrology, 1.2 m NAIP texture, SoilGrids, MTBS, and an NLCD urban screen to map 10 tree alliances, forest structure, 5 functional cover layers, 15 Western shrub groups, and 9 noxious/invasive herbs.
     </p>
     <div class="stripe-actions">
       <a class="stripe-btn stripe-btn-primary" href="results/southern-rockies-pilot/">
@@ -25,72 +25,72 @@ tableOfContents: false
   <div class="stripe-code-card">
     <div class="stripe-code-bar">
       <span class="stripe-code-dots"><span></span><span></span><span></span></span>
-      <span>vmap · Stage B Offline Pipeline (Pin 58509)</span>
+      <span>vmap · Stage B Offline Pipeline (Pin 00903)</span>
     </div>
-    <pre class="stripe-code-body"><code><span class="c-dim"># Run offline spatial CV, ensembles &amp; 30 m COGs</span>{'\n'}<span class="c-kw">targets::tar_make</span>(){'\n\n'}<span class="c-dim"># Load latest versioned model bundle from pins</span>{'\n'}bundle &lt;- <span class="c-kw">load_model_bundle</span>(<span class="c-str">"vmap_trees_sr"</span>){'\n'}<span class="c-dim"># 208 predictors · 13.5k plots · +50 km FIA/UT/GEDI</span>{'\n'}<span class="c-dim"># Within-Forest 2024+ = <span class="c-num">83.4%</span> · Full BA R² = <span class="c-num">0.516</span></span></code></pre>
+    <pre class="stripe-code-body"><code><span class="c-dim"># Run offline spatial CV, ensembles &amp; 30 m COGs</span>{'\n'}<span class="c-kw">targets::tar_make</span>(){'\n\n'}<span class="c-dim"># Load latest versioned model bundle from pins</span>{'\n'}bundle &lt;- <span class="c-kw">load_model_bundle</span>(<span class="c-str">"vmap_trees_sr"</span>){'\n'}<span class="c-dim"># 209 predictors · 10 trees + 5 func + 15 shrubs + 9 invasives</span>{'\n'}<span class="c-dim"># Exact Tree Cover R² = <span class="c-num">0.829</span> · Big Sagebrush ROC = <span class="c-num">0.976</span></span></code></pre>
   </div>
 </div>
 
 <div class="stripe-kpi-grid">
   <div class="stripe-kpi">
-    <div class="stripe-kpi-label">Dominant Alliance (11-Class)</div>
-    <div class="stripe-kpi-value">83.4%</div>
-    <div class="stripe-kpi-sub">Unseen 2024+ &amp; within-forest (0.687 F1) · 67.4% strict SR</div>
-  </div>
-  <div class="stripe-kpi">
-    <div class="stripe-kpi-label">Total Live Tree BA</div>
-    <div class="stripe-kpi-value">10.30</div>
-    <div class="stripe-kpi-sub">m²/ha full RMSE (R² 0.516) · 11.83 SR (R² 0.414, -0.18 bias)</div>
-  </div>
-  <div class="stripe-kpi">
-    <div class="stripe-kpi-label">Tree Height (Strict SR / Unseen)</div>
-    <div class="stripe-kpi-value">3.43 m</div>
-    <div class="stripe-kpi-sub">Unseen 2024+ RMSE · 5.41 m / trad. R² 0.685 strict SR CV</div>
-  </div>
-  <div class="stripe-kpi">
     <div class="stripe-kpi-label">Tree Cover (Exact SR AIM)</div>
-    <div class="stripe-kpi-value">8.88%</div>
-    <div class="stripe-kpi-sub">RMSE · trad. R² 0.827 · 0.0% ghost forest in 2020 burn</div>
+    <div class="stripe-kpi-value">8.83%</div>
+    <div class="stripe-kpi-sub">RMSE · trad. R² 0.829 · 0.0% urban/town false forest</div>
+  </div>
+  <div class="stripe-kpi">
+    <div class="stripe-kpi-label">Tree Height &amp; Total BA</div>
+    <div class="stripe-kpi-value">5.41 m</div>
+    <div class="stripe-kpi-sub">Strict-SR height (R² 0.685; 3.43 m unseen) · BA R² 0.517 full</div>
+  </div>
+  <div class="stripe-kpi">
+    <div class="stripe-kpi-label">Functional Cover (5 Layers)</div>
+    <div class="stripe-kpi-value">0.639</div>
+    <div class="stripe-kpi-sub">Shrub R² (10.2% RMSE) · Bare 0.562 · Peren Grass 0.538</div>
+  </div>
+  <div class="stripe-kpi">
+    <div class="stripe-kpi-label">Shrub &amp; Invasive Species</div>
+    <div class="stripe-kpi-value">0.909</div>
+    <div class="stripe-kpi-sub">15-shrub mean ROC-AUC · 9-invasive 0.870 (Cheatgrass 0.885)</div>
   </div>
 </div>
 
-<h2 class="stripe-section-title">Recent Gains (Steps 0–5 Accuracy Roadmap)</h2>
+<h2 class="stripe-section-title">Recent Gains (Steps 0–9 Roadmap Complete)</h2>
 
 <p>
-  Five isolated, audited upgrades on top of the strict Southern Rockies (<code>in_pilot_aoi == TRUE</code>) and traditional R² (<code>1 - SSE/SST</code>) yardstick produced record accuracy across species dominance, total and per-species basal area, canopy height, and megafire realism across all 4 smoke tiles:
+  Ten isolated, audited upgrades—every step verified with its own <code>targets::tar_make()</code> run, unit-test pass (<strong>496/496</strong>), <code>experiments/runs.csv</code> ledger row, and 4-biome 30 m smoke-tile audit—transformed <code>vmap</code> into a complete multi-lifeform Western vegetation mapping system:
 </p>
 
 <div class="stripe-card-grid">
-  <a class="stripe-card" href="explainers/tree-species-group-selection/">
-    <span class="stripe-card-title">Step 1 · +5.4 pp Strict-SR Dominant Accuracy</span>
-    <p class="stripe-card-desc">
-      Merging spectrally inseparable <code>spruce_fir</code> and <code>pinyon_juniper</code> alliances, stripping prostrate shrubs (<code>JUCO6</code>, <code>PRVI</code>), rescuing <code>cottonwood_riparian</code>, and aligning FIA <code>&lt;10%</code> &amp; <code>SEEDLING</code> dominance jumped strict-SR accuracy from <strong>61.7% → 67.1%</strong> and cut alpine PJ false alarms by <strong>55–64%</strong>.
-    </p>
-    <span class="stripe-card-link">Read taxonomy explainer →</span>
-  </a>
-
   <a class="stripe-card" href="results/metric-progression/">
-    <span class="stripe-card-title">Step 2 · +11.1 pp SR Total BA R² &amp; -87% Bias</span>
+    <span class="stripe-card-title">Steps 1–4 · Tree Alliances, Hurdles &amp; Compositional BA</span>
     <p class="stripe-card-desc">
-      Switching Total BA and Canopy Height to two-stage hurdles (<code>P(Y&gt;0) × E[Y|Y&gt;0]</code>) cut strict-SR Total BA RMSE from <strong>12.91 → 11.87 m²/ha</strong> and bias from <strong>-2.58 → -0.34</strong>, while decoupling <code>1–9%</code> woodlands from the <code>≥10%</code> categorical forest mask preserved continuous structure across sparse woodlands.
+      Merging <code>spruce_fir</code> &amp; <code>pinyon_juniper</code>, stripping prostrate shrubs, two-stage hurdle Total BA &amp; Height, native GBDT <code>NA</code>s, and compositional Stage 2 BA shares lifted strict-SR accuracy by <strong>+5.4 pp</strong>, cut Total BA bias by <strong>93%</strong>, and doubled conditional BA R² with exact pixel additivity.
     </p>
-    <span class="stripe-card-link">See progression charts →</span>
+    <span class="stripe-card-link">See metric progression →</span>
   </a>
 
-  <a class="stripe-card" href="explainers/two-stage-hurdle-ensemble/">
-    <span class="stripe-card-title">Steps 3–4 · Native NAs, Meta &amp; Compositional BA</span>
+  <a class="stripe-card" href="explainers/covariates/">
+    <span class="stripe-card-title">Steps 5–6 · +50 km Buffer, 25 m GEDI Pre-Model &amp; Urban Screen</span>
     <p class="stripe-card-desc">
-      Native GBDT <code>NA</code> routing, stratified <code>plot_id</code> early stopping, 19-anchor Stage 3 convex stacking, repeat-visit weight normalization, and compositional BA shares (<code>BA_g / BA_total</code>) more than doubled conditional BA R² with exact pixel additivity (<code>max err &lt; 4e-6</code>).
+      Adding <strong>+6,530 buffer FIA/UT plots</strong>, causal megafire GEDI masking (<code>0.05% &gt;15 m</code> in 2020 burn), a sharp 30 m LiDAR pre-model (<code>pred_lidar_rh98_30m</code>, 29.5k GEDI shots, <code>r² = 0.748</code> zero-shot vs. NEON), and a 30 m NLCD developed screen cut town forest false positives from <strong>52–78% → 0.0%</strong>.
     </p>
-    <span class="stripe-card-link">Read ensemble architecture →</span>
+    <span class="stripe-card-link">Read covariates &amp; screens →</span>
   </a>
 
   <a class="stripe-card" href="results/southern-rockies-pilot/">
-    <span class="stripe-card-title">Step 5 · +50 km FIA/UT/GEDI &amp; Zero Ghost Forests</span>
+    <span class="stripe-card-title">Step 7 · 5 Exact-GPS Functional Cover Layers + NEON Cover</span>
     <p class="stripe-card-desc">
-      Adding <strong>+6,530 buffer FIA plots</strong> (incl. Utah), 8 EPA L3 strata, <code>+50 km</code> GEDI (<code>sensitivity ≥ 0.95</code>, 0.98% NA), and causal post-fire GEDI masking set new records on strict-SR dominant F1 (<strong>0.435</strong>), within-forest 2024+ (<strong>83.4% / 0.687 F1</strong>), full BA R² (<strong>0.516</strong>), SR height (<strong>5.41 m</strong>), and <strong>0.0% &gt;15 m</strong> ghost forest in the 2020 Cameron Peak burn.
+      Integrating <strong>1,444 NEON <code>DP1.10058.001</code></strong> understory plots with BLM AIM trained exact-GPS hurdle models across 8,221 visits: shrub (<code>R² 0.639 / 10.2%</code>), perennial grass (<code>0.538 / 12.7%</code>), bare soil (<code>0.562 / 6.16% SR</code>), annual grass (<code>0.456 / 6.62%</code>), and forb (<code>0.383 / 9.30%</code>).
     </p>
-    <span class="stripe-card-link">View full Step 5 report →</span>
+    <span class="stripe-card-link">View functional cover results →</span>
+  </a>
+
+  <a class="stripe-card" href="results/published-benchmarks/">
+    <span class="stripe-card-title">Steps 8–9 · 15 Western Shrubs &amp; 9 Noxious/Invasive Herbs</span>
+    <p class="stripe-card-desc">
+      Exact-GPS presence + foliar cover hurdle ensembles map <strong>15 Western shrub alliances</strong> (mean ROC-AUC <strong>0.909</strong>; big sagebrush <code>0.976 / R² 0.716</code>, Gambel oak <code>0.972 / R² 0.705</code>) and <strong>9 noxious/invasive herbs</strong> (mean ROC-AUC <strong>0.870</strong>; cheatgrass <code>0.885 / R² 0.427</code>).
+    </p>
+    <span class="stripe-card-link">Compare published benchmarks →</span>
   </a>
 </div>
 
@@ -103,7 +103,7 @@ tableOfContents: false
     </span>
     <span class="stripe-card-title">Southern Rockies Pilot Results</span>
     <p class="stripe-card-desc">
-      Live Quarto validation report rendered directly from <code>_targets</code> and <code>experiments/runs.csv</code>—covering strict-SR &amp; unseen-2024+ metrics, compositional BA shares, and 30 m Niwot Ridge maps.
+      Live Quarto validation report rendered directly from <code>_targets</code> and <code>experiments/runs.csv</code>—covering trees, structure, 5 functional cover layers, 15 shrub groups, 9 invasive herbs, and 4-biome 30 m smoke tiles.
     </p>
     <span class="stripe-card-link">View pilot report →</span>
   </a>
@@ -114,7 +114,7 @@ tableOfContents: false
     </span>
     <span class="stripe-card-title">Published Product Benchmarks</span>
     <p class="stripe-card-desc">
-      Side-by-side accuracy comparison (using traditional R² and strict-SR metrics) against USFS/NLCD TCC, GLAD GEDI+Landsat canopy height, LANDFIRE Remap EVT, USFS TreeMap, and LEMMA GNN / BIGMAP.
+      Side-by-side accuracy comparison (using traditional R² and strict-SR metrics) against USFS/NLCD TCC, GLAD GEDI+Landsat canopy height, LANDFIRE Remap EVT, USFS TreeMap, LEMMA GNN, RAP, and USGS RCMAP.
     </p>
     <span class="stripe-card-link">Compare benchmarks →</span>
   </a>
@@ -125,7 +125,7 @@ tableOfContents: false
     </span>
     <span class="stripe-card-title">Pipeline Architecture &amp; Versioning</span>
     <p class="stripe-card-desc">
-      Decoupled Stage A acquisition and Stage B offline modeling in <code>{'{targets}'}</code>, FIA coordinate privacy guardrails, <code>pins</code> model registry, multi-smoke-tile harness, and Quarto-to-Astro publishing.
+      Decoupled Stage A acquisition and Stage B offline modeling in <code>{'{targets}'}</code>, FIA coordinate privacy guardrails &amp; SDS Pathway A package, <code>pins</code> model registry, and multi-smoke-tile harness.
     </p>
     <span class="stripe-card-link">Read architecture guide →</span>
   </a>

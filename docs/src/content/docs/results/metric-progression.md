@@ -1,8 +1,8 @@
 ---
 title: Metric Progression & Evaluation Guide
 description: >-
-  Visual progression of every spatial CV validation metric across all vmap pilot
-  iterations, recent Steps 0–5 accuracy breakthroughs, and plain-English
+  Visual progression of every spatial CV validation metric across all 31 vmap
+  pilot iterations (Steps 0–9), multi-lifeform gains, and plain-English
   evaluation explainers.
 sidebar:
   order: 3
@@ -15,32 +15,33 @@ cross-validation** (plus a `2024+` unseen-plot temporal holdout) so no
 remeasurement or nearby plot ever leaks between training and validation.
 
 This page plots how every accuracy, calibration, and uncertainty metric
-evolved across **all 27 pilot iterations**, highlights our **most
-important recent gains (Iterations 22–27 / Steps 0–5)** and where they
+evolved across **all 31 pilot iterations**, highlights our **most
+important recent gains (Iterations 22–31 / Steps 0–9)** and where they
 came from, and provides a plain-English guide to every evaluation
 metric.
 
 ------------------------------------------------------------------------
 
-## Recent Gains: What Drove Iterations 22–27 (Steps 0–5)
+## Recent Gains: What Drove Iterations 22–31 (Steps 0–9)
 
 Starting at **Iteration 22 (Step 0)**, we upgraded the experiment ledger
 so every run records **strict Southern Rockies
-(`in_pilot_aoi == TRUE`)** metrics (separating true ecoregion
-performance from `+50 km` buffer rangelands), **traditional $R^2$
-(`rsq_trad = 1 - SSE/SST`)** (penalizing bias and scale error rather
-than reporting squared correlation alone), and **strictly unseen `2024+`
-`plot_id` temporal holdout** metrics. Five isolated upgrades then drove
-record performance across every target:
+(`in_pilot_aoi == TRUE`)** metrics, **traditional $R^2$
+(`rsq_trad = 1 - SSE/SST`)**, and **strictly unseen `2024+` `plot_id`
+temporal holdout** metrics. Nine isolated upgrades then drove record
+tree/structure accuracy and expanded `vmap` to full multi-lifeform
+Western vegetation mapping:
 
-| Metric | Step 0 (`#22`) | Step 5 (`#27`) | Net Gain | Primary Driver |
+| Metric | Step 0 (`#22`) | Latest (`#31` / Step 9) | Net Gain / Milestone | Primary Driver |
 |:---|---:|---:|:---|:---|
-| **Strict-SR Dominant Accuracy** | 61.7% | **67.4%** | **+5.69 pp** | Step 1 spruce–fir & PJ alliances + FIA `<10%`/`SEEDLING` + Step 5 `+6,530` buffer FIA plots |
-| **Strict-SR Dominant Macro-F1** | 0.427 | **0.435** | **+0.009** | Step 3 Stage 3 19-anchor meta + Step 5 `+50 km` FIA/UT & 8 EPA L3 strata (within-forest `2024+`: `83.4% / 0.687 F1`) |
-| **Strict-SR Total BA RMSE (`rsq_trad`)** | 12.93 (0.297) | **11.83 (0.414)** | **-1.10 m²/ha (+11.7 pp)** | Step 2 hurdle Total BA + Step 4 visit normalization + Step 5 `+50 km` FIA/GEDI (Full `rsq_trad = 0.516`) |
-| **Strict-SR Total BA Bias** | -2.60 m²/ha | **-0.18 m²/ha** | **93% bias reduction** | Step 2 Stage 2-only bias correction + decoupling `1–9%` woodlands + Step 5 buffer FIA |
-| **Stage 2 Cond. BA `cor²` (`9-grp rsq_trad`)** | `0.105` *(Step 3)* | **0.154 (0.120)** | **`+4.8 pp` `cor²` (2× core `r2t`)** | Step 4 compositional BA share models ($s_g = \text{BA}_g / \text{BA}_{\text{total}}$) + Step 5 buffer FIA |
-| **Strict-SR Height RMSE (`rsq_trad`)** | 5.56 m (0.667) | **5.41 m (0.685)** | **-0.15 m (+1.73 pp)** | Step 2 hurdle height + Step 4 visit norm + Step 5 `+50 km` GEDI `sens >= 0.95` & causal fire mask (`3.43 m` unseen) |
+| **Strict-SR Dominant Accuracy** | 61.7% | **67.2%** | **+5.46 pp** | Step 1 alliances + FIA `<10%`/`SEEDLING` + Step 5 `+6,530` buffer FIA + Step 6a 30 m LiDAR (`83.1%` exact SR) |
+| **Strict-SR Total BA RMSE (`rsq_trad`)** | 12.93 (0.297) | **11.83 (0.415)** | **-1.11 m²/ha (+11.8 pp)** | Step 2 hurdle Total BA + Step 4 visit normalization + Step 5 `+50 km` FIA/GEDI (Full `rsq_trad = 0.517`) |
+| **Strict-SR Total BA Bias** | -2.60 m²/ha | **-0.18 m²/ha** | **93% bias reduction** | Step 2 Stage 2-only bias correction + decoupling `1–9%` woodlands |
+| **Strict-SR Exact Tree Cover (`rsq_trad`)** | 8.85% (0.828) | **8.83% (0.829)** | **-0.02% (+0.09 pp)** | Step 6a sharp 30 m `pred_lidar_rh98_30m` + NLCD developed screen (`0.00%` town false forest) |
+| **Strict-SR Height RMSE (`rsq_trad`)** | 5.56 m (0.667) | **5.41 m (0.685)** | **-0.15 m (+1.74 pp)** | Step 2 hurdle + Step 5 causal GEDI fire mask + Step 6a `pred_lidar_rh98_30m` (`3.43 m` unseen) |
+| **Step 7 · 5 Functional Cover Layers** | *New in `#29`* | **Shrub `0.639` · Bare `0.562` · PGrass `0.538`** | **`N = 8,221` exact GPS** | BLM AIM + `1,444` NEON `DP1.10058.001` cover plots on `163` sharp 30 m + LiDAR predictors |
+| **Step 8 · 15 Western Shrub Alliances** | *New in `#30`* | **Mean ROC `0.909` · Big Sage `0.976` (`R² 0.716`)** | **15 active alliances** | Exact-GPS hurdle presence + foliar cover (`Gambel oak 0.972 / R² 0.705`) |
+| **Step 9 · 9 Noxious / Invasive Herbs** | *New in `#31`* | **Mean ROC `0.870` · Cheatgrass `0.885` (`R² 0.427`)** | **9 active weed groups** | Exact-GPS hurdle presence + foliar cover (clean `<= 0.09%` closed-canopy behavior) |
 
 > **Why earlier iterations (`14–21`) matter too:** Iterations `1–13`
 > evaluated strictly inside the Southern Rockies polygon
@@ -86,6 +87,10 @@ record performance across every target:
 | 25 | Step 3: Inner Spatial ES, Native GBDT NAs & Stage 3 Meta Upgrade | 11,047 | 208 | `875e7` |
 | 26 | Step 4: Stage 2 Compositional BA Shares (Pie x Slice) & Visit-Normalized Weights | 11,047 | 208 | `15b90` |
 | 27 | Step 5: +50km FIA/UT/GEDI Buffer, GEDI sens\>=0.95, Causal Disturbance Mask & 4 Smoke Tiles | 13,510 | 208 | `58509` |
+| 28 | Step 6a: 25m GEDI L2A -\> Sharp 30m LiDAR Height Pre-Model (pred_lidar_rh98_30m) | 13,510 | 208 | `86aa6` |
+| 29 | Step 7: Exact-GPS Functional Cover (5 Layers + NEON DP1.10058.001) & NLCD Developed Screen | 13,510 | 208 | `9ac52` |
+| 30 | Step 8: Exact-GPS Western Shrub Species Groups (15 Alliances, Hurdle Presence + Foliar Cover) | 13,510 | 208 | `175ca` |
+| 31 | Step 9: Exact-GPS Noxious & Invasive Grasses/Forbs (9 Active Groups, Hurdle Presence + Cover) | 13,510 | 208 | `00903` |
 
 ------------------------------------------------------------------------
 
@@ -105,7 +110,7 @@ convex stack.
 
 - **ROC-AUC (`0.5` random -\> `1.0` perfect):** Probability that a plot
   *with* species $g$ scores higher than a plot *without* species $g$.
-  Reached **0.956** full-domain (0.919 strict-SR).
+  Reached **0.949** full-domain (0.904 strict-SR).
 - **PR-AUC (Precision–Recall AUC):** Directly rewards sharp positive
   discrimination on rare/zero-inflated species. *Why the mean PR-AUC
   line steps down at Iter 23:* Rescuing ultra-rare `cottonwood_riparian`
@@ -115,7 +120,7 @@ convex stack.
 - **Brier Score & Binary Log-Loss (lower is better):** Measure
   probability calibration. Nested OOF convex stacking (`ranger` +
   `lightgbm` + `xgboost`) plus Step 3’s native GBDT `NA` routing lowered
-  mean log-loss to **0.118** and Brier to **0.0356**.
+  mean log-loss to **0.124** and Brier to **0.0381**.
 
 ------------------------------------------------------------------------
 
@@ -137,7 +142,7 @@ These metrics evaluate the single-label dominant tree community map
   coordinate jitter directly.
 - **Unseen `2024+` Temporal Holdout:** Filtering strictly to never-seen
   `plot_id` locations (`N = 2,181`) prevents repeat-visit inflation and
-  reaches **83.5%** `11`-class accuracy (and **`81.0%`** `10`-class
+  reaches **83.3%** `11`-class accuracy (and **`81.0%`** `10`-class
   within-forest accuracy).
 - **Macro-F1 & Balanced Accuracy:** Unweighted across all classes, so
   adding ultra-rare `cottonwood_riparian` (`8` dominant train plots)

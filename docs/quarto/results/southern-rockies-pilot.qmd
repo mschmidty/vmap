@@ -1,6 +1,6 @@
 ---
 title: "Southern Rockies Pilot Results"
-description: "Spatial block CV validation for the 10-group tree species hurdle ensemble, compositional basal area shares, 30 m forest structure, 4-biome smoke tiles, and Steps 0–5 accuracy gains."
+description: "Spatial block CV validation across 10 tree alliances, compositional BA shares, 30 m forest structure, 25 m GEDI pre-model, 5 functional cover layers, 15 Western shrub groups, 9 noxious/invasive herbs, and 4-biome smoke tiles (Steps 0–9)."
 sidebar:
   order: 1
 ---
@@ -25,6 +25,10 @@ mc_cov <- targets::tar_read(model_canopy_cover, store = store_path)
 mc_hgt <- targets::tar_read(model_canopy_height, store = store_path)
 mfm <- targets::tar_read(model_forest_mask, store = store_path)
 sp_obj <- targets::tar_read(tree_shared_splits, store = store_path)
+mlidar <- targets::tar_read(model_lidar_rh98_30m, store = store_path)
+fc_sum <- targets::tar_read(functional_cover_summary, store = store_path)
+sh_sum <- targets::tar_read(shrub_group_summary, store = store_path)
+iv_sum <- targets::tar_read(invasive_group_summary, store = store_path)
 
 runs_df <- utils::read.csv(
   file.path(proj_root, "experiments", "runs.csv"),
@@ -52,9 +56,9 @@ This report is rendered directly from the `vmap` `{targets}` store via Quarto (`
 
 ---
 
-## Recent Gains: Steps 0–5 Accuracy Roadmap
+## Recent Gains: Steps 0–9 Accuracy & Multi-Lifeform Roadmap
 
-Across **Iterations 22–27 (Steps 0–5)**, we upgraded the evaluation yardstick to report **strict Southern Rockies (`in_pilot_aoi == TRUE`)** and **traditional $R^2$ (`rsq_trad = 1 - SSE/SST`)** alongside unseen-plot temporal holdout, then executed five isolated architectural & data-alignment upgrades—each verified with its own `targets::tar_make()` run, ledger entry, and 30 m smoke-tile audit:
+Across **Iterations 22–31 (Steps 0–9)**, we upgraded the evaluation yardstick to report **strict Southern Rockies (`in_pilot_aoi == TRUE`)** and **traditional $R^2$ (`rsq_trad = 1 - SSE/SST`)** alongside unseen-plot temporal holdout, executed nine isolated architectural & multi-lifeform upgrades plus a 30 m USGS NLCD urban/developed screen—each verified with its own `targets::tar_make()` run, ledger entry, and 4-biome 30 m smoke-tile audit:
 
 ```{r recent-gains-table}
 steps_df <- runs_df |>
@@ -63,8 +67,8 @@ steps_df <- runs_df |>
 
 steps_df |>
   transmute(
-    Step = paste0("Step ", Iter - 22L, " (#", Iter, ")"),
-    `Change` = sub("^Step [0-9]+:\\s*", "", run_label),
+    Step = sub(":.*$", "", run_label),
+    `Change` = sub("^Step [^:]+:\\s*", "", run_label),
     `SR Dom Acc` = sprintf("%.1f%%", 100 * sr_dom_acc),
     `Unseen 2024+ Dom` = sprintf("%.1f%%", 100 * dom_temp_unseen_acc),
     `Cond. BA rsq_trad (RMSE)` = sprintf("%.3f (%.2f)", cond_ba_rsq_trad, cond_ba_rmse),
@@ -102,6 +106,11 @@ steps_df |>
 5. **Stage A `+50 km` Buffer Alignment (FIA + Utah + GEDI `sens >= 0.95`), 8 EPA L3 Strata & Causal Megafire Masking (`Step 5` — All-Time Records Across Dominance, Total BA & Height):**
    - Expanding FIA extraction to the full `+50 km` buffer and adding Utah (`SQLite_FIADB_UT.db`) added **`+6,530` buffer FIA plots** (`13,510` total pre-2024 training visits across `8` real EPA Level III ecoregion strata), lifting strict-SR dominant accuracy to **`67.4%`** (Macro-F1 **`0.435`**, `+1.7 pp`), within-forest `2024+` accuracy to **`83.4%` (`0.687` Macro-F1, `0.504` log-loss)**, full-domain Total BA **`rsq_trad = 0.516`** (`10.30 m²/ha` RMSE), and strict-SR Total BA **`rsq_trad = 0.414`** (`11.83 m²/ha`, bias `-0.18`).
    - Re-exporting `+50 km` GEDI 500 m with `sensitivity >= 0.95` & `algorithmrun_flag == 1` cut GEDI NA rate from **`6.3% -> 0.98%`**, while causal post-disturbance GEDI masking (`mtbs_years_since_fire <= 4` or severe recent NBR drop `> 0.25`) + causal NAIP (`<= obs_year`) lowered strict-SR height RMSE to **`5.41 m`** (`rsq_trad = 0.685`), unseen `2024+` height RMSE to **`3.43 m`**, and produced **`0.0%` pixels `> 15 m`** inside the 2020 Cameron Peak severe burn scar (`mean height = 1.35 m` vs `13.27 m` unburned).
+6. **25 m GEDI L2A → Sharp 30 m LiDAR Height Pre-Model & 30 m NLCD Developed Screen (`Step 6a` + Urban Screen):**
+   - Training a leak-free spatial-block-CV pre-model (`pred_lidar_rh98_30m`) on **`r format(mlidar$n_shots_train, big.mark = ",")` nighttime flat-terrain `sensitivity >= 0.98` 25 m GEDI L2A shots** achieved **`r sprintf("%.2f m", mlidar$gedi_cv_metrics$rmse)` RMSE / `r sprintf("%.3f", mlidar$gedi_cv_metrics$rsq_trad)` `rsq_trad`** on 25 m GEDI and **`r^2 = 0.748`** zero-shot against exact NEON tree height (`#4` LightGBM gain in height Stage 1, `#9` in exact tree cover), lifting strict-SR exact cover RMSE to **`8.83%` (`rsq_trad = 0.829`)**.
+   - Adding a post-prediction **30 m USGS NLCD Developed Screen** (`developed_gate = TRUE` on NLCD classes `22–24` or `impervious >= 20%`) eliminated urban/town forest false positives in Salida (`arkansas_pj_cottonwood`) and Pagosa Springs (`san_juan_oak_mixed_conifer`) from **`52–78%` down to `0.00%`** without touching wildland forests.
+7. **Exact-GPS Multi-Lifeform Understory: 5 Functional Cover Layers, 15 Western Shrubs & 9 Noxious/Invasive Herbs (`Steps 7–9`):**
+   - Ingesting **`1,444` NEON `DP1.10058.001`** plant-cover plot-years alongside BLM AIM enabled exact-GPS hurdle models for **5 overlapping functional cover layers** (shrub `R² = 0.639`, bare soil `0.562` / `6.16%` SR RMSE, perennial grass `0.538`, annual grass `0.456`, forb `0.383`), **15 Western shrub alliances** (mean ROC-AUC **`0.909`**; big sagebrush **`0.976 / R² 0.716`**, Gambel oak **`0.972 / R² 0.705`**), and **9 noxious/invasive herbs** (mean ROC-AUC **`0.870`**; cheatgrass **`0.885 / R² 0.427`**), with clean closed-canopy behavior across all 4 smoke tiles.
 
 ---
 
@@ -349,28 +358,38 @@ Every release is audited across **four `9 × 9 km` (`300 × 300 = 90,000` 30 m p
 
 ```{r smoke-suite-table}
 pred_all <- targets::tar_read(tree_smoke_prediction_2024, store = store_path)
+source(file.path(proj_root, "R", "covariates_nlcd.R"))
 purrr::imap_dfr(pred_all, function(pf, tid) {
   r_ba <- terra::rast(file.path(proj_root, pf[["expected_ba"]]))
   r_cm <- terra::rast(file.path(proj_root, pf[["community"]]))
   r_st <- terra::rast(file.path(proj_root, pf[["structure"]]))
-  lu_t <- utils::read.csv(file.path(proj_root, pf[["lookup_csv"]]), stringsAsFactors = FALSE)
+  r_fc <- terra::rast(file.path(proj_root, pf[["functional_cover"]]))
+  r_ic <- terra::rast(file.path(proj_root, pf[["invasive_expected_cover"]]))
+  cov_dir <- if (tid == "niwot_subalpine") {
+    file.path(proj_root, "outputs/covariates/smoke_2024")
+  } else {
+    file.path(proj_root, sprintf("outputs/covariates/smoke_%s_2024", tid))
+  }
+  is_dev <- is_developed_pixel(terra::values(terra::rast(file.path(cov_dir, "nlcd_developed_30m.tif")), dataframe = TRUE))
   ba_v <- terra::values(r_ba)
   tot_v <- as.numeric(terra::values(r_cm[["total_ba_m2_ha"]]))
   dom_v <- as.numeric(terra::values(r_cm[["dominant_group_id"]]))
   cov_v <- as.numeric(terra::values(r_st[["cover_tree_pct"]]))
   hgt_v <- as.numeric(terra::values(r_st[["canopy_height_m"]]))
+  sh_v <- as.numeric(terra::values(r_fc[["cover_shrub_pct"]]))
+  ch_v <- as.numeric(terra::values(r_ic[["cheatgrass"]]))
   ok <- is.finite(tot_v)
+  nat <- ok & !is_dev
   add_err <- max(abs(rowSums(ba_v[ok, , drop = FALSE]) - tot_v[ok]))
-  tab <- sort(table(dom_v[ok]), decreasing = TRUE)
-  top_nm <- lu_t$group_id[match(as.integer(names(tab)), lu_t$dominant_group_id)]
-  top_str <- paste(sprintf("%s (%.0f%%)", head(top_nm, 3), 100 * head(as.numeric(tab), 3) / sum(ok)), collapse = ", ")
+  dev_for <- if (any(is_dev)) 100 * mean(dom_v[is_dev] > 0, na.rm = TRUE) else 0
   tibble::tibble(
     `Smoke Tile` = tid,
-    `Mean BA (m²/ha)` = round(mean(tot_v[ok]), 2),
-    `Mean Cover (%)` = round(mean(cov_v[ok]), 1),
-    `Mean Height (m)` = round(mean(hgt_v[ok]), 2),
-    `Max BA Add. Err` = sprintf("%.1e", add_err),
-    `Top 3 Predicted Classes` = top_str
+    `Forest (%)` = round(100 * mean(dom_v[ok] > 0), 1),
+    `Dev Px (Forest%)` = sprintf("%d (%.1f%%)", sum(is_dev), dev_for),
+    `Mean BA` = round(mean(tot_v[nat]), 2),
+    `Tree / Shrub / Cheatgrass (%)` = sprintf("%.1f / %.1f / %.2f", mean(cov_v[nat]), mean(sh_v[nat]), mean(ch_v[nat])),
+    `Mean Hgt (m)` = round(mean(hgt_v[nat]), 2),
+    `Max BA Add. Err` = sprintf("%.1e", add_err)
   )
 }) |>
   kable()
@@ -447,8 +466,88 @@ ggplot(cov_df, aes(x = x / 1000, y = y / 1000, fill = cover_tree_pct)) +
   theme(legend.position = "right")
 ```
 
-## Next Experiments (Step 6+)
+## 5. Exact-GPS Overlapping Functional Group Cover (5 Layers, Step 7)
 
-1. **Open-Data 25 m GEDI L2A Footprint → Sharp 30 m LiDAR Height Pre-Model (Step 6a):** Export ~50k–150k high-fidelity nighttime flat-terrain 25 m GEDI L2A footprints (`sensitivity >= 0.98`, `slope < 15°`) via GEE and train a leak-free spatial-block-CV 30 m height pre-model (`pred_lidar_rh98_30m`) from sharp 30 m + trajectory predictors to feed into `model_canopy_height` and `tree_total_ba_model`.
-2. **USFS FIA SDS Spec Refresh (Step 6b):** Update `docs/fia_sds_request/` with Milestone 2 static rasters, merged alliances, and `SEEDLING`/`P2VEG`/`INVASIVE` extraction schemas.
-3. **Exact-GPS Non-Tree Functional Cover, Shrubs & Invasives (Steps 7–9):** Train exact-GPS-only (`BLM AIM + NEON`) hurdle ensembles for 5 overlapping functional cover layers (`cover_shrub_pct`, `cover_peren_grass_pct`, `cover_ann_grass_pct`, `cover_forb_pct`, `cover_bare_soil_pct`), Western shrub species groups, and priority noxious/invasive weeds.
+Trained strictly on exact-coordinate field plots (`BLM AIM + BLM Riparian + NEON DP1.10058.001`, `N = `r format(fc_sum$n_cv[[1]], big.mark = ",")`` pre-2024 visits, `r format(fc_sum$sr_n[[1]], big.mark = ",")` strict-SR, `r format(fc_sum$temp_unseen_n[[1]], big.mark = ",")` unseen `2024+` holdout) using two-stage hurdles on the `163` sharp 30 m + trajectory + `pred_lidar_rh98_30m` predictors with repeat-visit normalization:
+
+```{r functional-cover-table}
+fc_sum |>
+  transmute(
+    `Functional Layer (%)` = target,
+    `Overall RMSE` = sprintf("%.2f%%", rmse),
+    `Overall MAE` = sprintf("%.2f%%", mae),
+    `Overall rsq_trad` = sprintf("%.3f", rsq_trad),
+    `90% Cov.` = sprintf("%.3f", coverage),
+    `SR RMSE` = sprintf("%.2f%%", sr_rmse),
+    `SR rsq_trad` = sprintf("%.3f", sr_rsq_trad),
+    `Unseen 2024+ RMSE (r2t)` = sprintf("%.2f%% (%.3f)", temp_unseen_rmse, temp_unseen_rsq_trad)
+  ) |>
+  kable()
+```
+
+## 6. Exact-GPS Western Shrub Alliances (15 Groups, Step 8) & Noxious/Invasive Herbs (9 Groups, Step 9)
+
+Using the same exact-GPS sharp 30 m + trajectory + `pred_lidar_rh98_30m` hurdle framework (`N = `r format(sh_sum$n_cv[[1]], big.mark = ",")`` surveyed exact-GPS visits from BLM AIM + NEON `DP1.10058.001`), `vmap` maps both **presence probability** and **expected foliar cover (%)** across **`r nrow(sh_sum)` Western shrub alliances** (overall mean `ROC-AUC = `r sprintf("%.3f", mean(sh_sum$roc_auc))``, `PR-AUC = `r sprintf("%.3f", mean(sh_sum$pr_auc))``) and **`r nrow(iv_sum)` noxious/invasive herb groups** (overall mean `ROC-AUC = `r sprintf("%.3f", mean(iv_sum$roc_auc))``):
+
+```{r shrub-invasive-roc, fig.width=8.6, fig.height=6.2}
+si_plot <- bind_rows(
+  sh_sum |> mutate(Lifeform = "Western Shrub Alliance (Step 8)"),
+  iv_sum |> mutate(Lifeform = "Noxious / Invasive Herb (Step 9)")
+) |>
+  mutate(group_id = reorder(group_id, roc_auc))
+
+ggplot(si_plot, aes(x = group_id, y = roc_auc, fill = Lifeform)) +
+  geom_col(width = 0.68) +
+  geom_text(aes(label = sprintf("%.3f", roc_auc)), hjust = -0.12, size = 3.1) +
+  coord_flip(ylim = c(0, 1.07)) +
+  scale_fill_manual(
+    values = c(
+      "Western Shrub Alliance (Step 8)" = "#2d6a4f",
+      "Noxious / Invasive Herb (Step 9)" = "#dc2626"
+    ),
+    name = NULL
+  ) +
+  labs(
+    title = "Spatial Block CV Presence ROC-AUC — 15 Shrub Alliances & 9 Noxious/Invasive Herbs",
+    subtitle = "Exact-GPS BLM AIM + NEON DP1.10058.001 (50 km spatial blocks, sharp 30 m + trajectory + 30 m LiDAR)",
+    x = NULL,
+    y = "Spatial CV ROC-AUC"
+  ) +
+  theme_vmap
+```
+
+```{r shrub-species-table}
+sh_sum |>
+  arrange(desc(sr_roc_auc)) |>
+  transmute(
+    `Shrub Alliance` = group_id,
+    `Pos. Visits` = n_pos,
+    `ROC (SR)` = sprintf("%.3f (%.3f)", roc_auc, sr_roc_auc),
+    `PR-AUC (SR)` = sprintf("%.3f (%.3f)", pr_auc, sr_pr_auc),
+    `RMSE (SR)` = sprintf("%.2f%% (%.2f%%)", rmse, sr_rmse),
+    `rsq_trad (SR)` = sprintf("%.3f (%.3f)", rsq_trad, sr_rsq_trad),
+    `Unseen 2024+ rsq_trad` = sprintf("%.3f", temp_unseen_rsq_trad)
+  ) |>
+  kable()
+```
+
+```{r invasive-species-table}
+iv_sum |>
+  arrange(desc(n_pos)) |>
+  transmute(
+    `Noxious / Invasive Group` = group_id,
+    `Pos. Visits` = n_pos,
+    `ROC (SR)` = sprintf("%.3f (%.3f)", roc_auc, sr_roc_auc),
+    `PR-AUC (SR)` = sprintf("%.3f (%.3f)", pr_auc, sr_pr_auc),
+    `RMSE (SR)` = sprintf("%.2f%% (%.2f%%)", rmse, sr_rmse),
+    `Overall rsq_trad` = sprintf("%.3f", rsq_trad),
+    `Unseen 2024+ rsq_trad` = sprintf("%.3f", temp_unseen_rsq_trad)
+  ) |>
+  kable()
+```
+
+## Next Steps (Post-Pilot Scaling)
+
+1. **USFS FIA SDS Pathway A Submission:** Submit the refreshed package in `docs/fia_sds_request/` (Milestone 2 + Step 6a static rasters, merged 10-alliance taxonomy, `SEEDLING`/`P2VEG`/`INVASIVE` firewall extraction) to eliminate the ~27-point public FIA coordinate-fuzzing ceiling on tree species and basal area.
+2. **Full Southern Rockies Wall-to-Wall Mosaic (`129` Tiles):** Stream the finalized Step 9 bundle (`pin = 00903`) across all `129` Southern Rockies 30 m tiles to generate wall-to-wall COGs for trees, structure, 5 functional cover layers, 15 shrubs, and 9 invasives.
+3. **11-State Western CONUS Expansion:** Scale Stage A incremental extraction and regional tiling ecoregion-by-ecoregion across WA, OR, CA, ID, NV, MT, WY, UT, CO, AZ, and NM (activating Pacific Northwest conifers, chaparral shrubs, medusahead/ventenata, knapweeds, and leafy spurge automatically via YAML configs).

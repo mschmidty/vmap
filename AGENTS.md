@@ -43,14 +43,14 @@ Instructions and project context for AI coding agents working in `vmap`.
 ## 3. Data Sources & Storage
 
 - **Response / Field Data:**
-  - FIA, BLM AIM, USFS plots, NEON, LandPKS
+  - FIA (`TREE` + `SEEDLING`), BLM AIM (TerrADat, LMF, Riparian), NEON (`DP1.10098.001` woody + `DP1.10058.001` plant cover), USFS plots, LandPKS
   - **Location:** local path for now during experimentation
   - **Sensitivity / Privacy:** True FIA coordinates are restricted — NEVER commit, log, print, or upload raw coordinates or plot-level data
 - **Predictors / Covariates:**
-  - **Remote Sensing:** Landsat Collection 2 (4-season + 10-yr disturbance trajectory + 250 m/500 m focal), Sentinel-1 RTC SAR (summer + winter + focal), Sentinel-2 L2A Red-Edge (summer + fall), NASA GEDI L2A/L2B/L4B 500 m LiDAR via GEE
-  - **Climate & Weather:** PRISM (annual + seasonal)
-  - **Topography & Soils:** 3DEP DEM derivatives, SoilGrids
-  - **Disturbance & Ancillary:** MTBS
+  - **Remote Sensing:** Landsat Collection 2 (4-season + 10-yr disturbance trajectory + 250 m/500 m focal), Sentinel-1 RTC SAR (summer + winter + focal), Sentinel-2 L2A Red-Edge (summer + fall), 1.2 m USDA NAIP crown-shadow texture, NASA GEDI L2A/L2B/L4B 500 m LiDAR + 25 m GEDI L2A → sharp 30 m height pre-model (`pred_lidar_rh98_30m`) via GEE
+  - **Climate & Weather:** PRISM 4 km (annual + seasonal weather) & PRISM 800 m 30-yr normals + Thornthwaite/Hargreaves CWD
+  - **Topography & Soils:** 3DEP DEM derivatives + D8 hydrology (`TWI`, `HAND`, multi-TPI, valley depth), SoilGrids
+  - **Disturbance & Post-Prediction Screens:** MTBS (causal), 30 m USGS NLCD developed screen (`nlcd_developed_30m.tif`, `developed_gate = TRUE` on classes `22–24` or `impervious >= 20%`, post-prediction only)
 - **Storage Policy:**
   - **API-first & ephemeral downloads:** Only acquire raw data as needed. For cloud-hosted datasets with a good API/STAC endpoint (e.g., Landsat C2, 3DEP, SoilGrids), stream/extract on demand and delete temporary local raw files after derived products are saved instead of mirroring cloud datasets locally.
   - **Local staging (current):** Keep needed raw downloads, large rasters, and model artifacts in `data/raw/` (git-ignored) for now.
@@ -65,10 +65,10 @@ Instructions and project context for AI coding agents working in `vmap`.
 vmap/
 ├── AGENTS.md           # Agent instructions (this file)
 ├── R/                  # Reusable R functions (modular, pure where possible)
-├── python/             # uv-managed Python helpers (Google Earth Engine NASA GEDI export)
+├── python/             # uv-managed Python helpers (GEE 500 m GEDI & 25 m GEDI L2A shot export)
 ├── _targets_data.R     # Stage A {targets} pipeline: remote acquisition & incremental staging -> data/processed/
-├── _targets.R          # Stage B {targets} pipeline: offline modeling, spatial CV, ensembles, & COG prediction
-├── config/             # Split configs: data.yml, model.yml, tree_species_groups.yml
+├── _targets.R          # Stage B {targets} pipeline: offline modeling (trees, structure, 5 functional cover, 15 shrub, 9 invasive) & 30 m COGs
+├── config/             # Split configs: data.yml, model.yml, tree_species_groups.yml, shrub_species_groups.yml, invasive_species_groups.yml
 ├── experiments/        # Git-tracked append-only experiment ledger (runs.csv)
 ├── data/               # Git-ignored local data staging (data/raw/, data/processed/)
 ├── tests/              # Unit & integration tests (e.g., testthat)

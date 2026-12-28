@@ -13,8 +13,8 @@ Slow cloud/API extractions are separated from rapid modeling iteration at `data/
 
 | Stage | Entry Point | Config | Store | Responsibility |
 | :--- | :--- | :--- | :--- | :--- |
-| **Stage A (Acquisition & Staging)** | `_targets_data.R` | `config/data.yml` | `_targets_data/` | EPA AOI (`+50 km` buffer), BLM AIM (TerrADat, LMF, Riparian), NEON, FIA SQLite extraction (incl. `SEEDLING` dominance), MTBS, SoilGrids, 3DEP + hydrologic TWI/HAND, 800 m/4 km PRISM, 4-season Landsat C2 L2 + 10-yr trajectories, 2-season Sentinel-1 SAR & Sentinel-2 Red-Edge, NASA GEDI 500 m LiDAR, 1.2 m NAIP texture, and multi-tile `9 × 9 km` smoke covariate COGs. Writes compact `.qs2` tables to `data/processed/`. |
-| **Stage B (Offline Modeling & Prediction)** | `_targets.R` | `config/model.yml` + `config/tree_species_groups.yml` | `_targets/` | Reads staged `data/processed/*.qs2` via `format = "file"` hash tracking. Runs alliance rollup, 50 km `plot_id`-grouped spatial block CV + unseen-`plot_id` `2024+` temporal holdout across `208` predictors, Stage 1 presence (`tree_hurdle_models`), hurdle Total BA (`tree_total_ba_model`), hurdle cover & height, Stage 2 compositional BA shares (`tree_group_models`), decoupled Stage 3 community meta-classifier (`tree_community_meta_model`), ledger/pins registration, and block-streamed 30 m smoke-tile COGs in **~10 minutes** offline. |
+| **Stage A (Acquisition & Staging)** | `_targets_data.R` | `config/data.yml` | `_targets_data/` | EPA AOI (`+50 km` buffer), BLM AIM (TerrADat, LMF, Riparian), NEON (`DP1.10098.001` woody + `DP1.10058.001` plant cover), FIA SQLite extraction (CO/NM/UT/WY, incl. `SEEDLING` dominance), MTBS, SoilGrids, 3DEP + hydrologic TWI/HAND, 800 m/4 km PRISM, 4-season Landsat C2 L2 + 10-yr trajectories, 2-season Sentinel-1 SAR & Sentinel-2 Red-Edge, NASA GEDI 500 m LiDAR + 25 m GEDI L2A footprint shots, 1.2 m NAIP texture, 30 m NLCD developed screen, and 4 `9 × 9 km` smoke covariate COGs. Writes compact `.qs2` tables to `data/processed/`. |
+| **Stage B (Offline Modeling & Prediction)** | `_targets.R` | `config/model.yml` + `config/{tree,shrub,invasive}_species_groups.yml` | `_targets/` | Reads staged `data/processed/*.qs2` via `format = "file"` hash tracking. Fits the leak-free 25 m GEDI → 30 m LiDAR pre-model (`model_lidar_rh98_30m`), 50 km `plot_id`-grouped spatial block CV + unseen-`plot_id` `2024+` holdout across `209` predictors: `10` tree alliances (presence + compositional BA shares + decoupled Stage 3 meta), hurdle Total BA/cover/height, `5` exact-GPS functional cover layers, `15` Western shrub alliances, `9` noxious/invasive herb groups, slim-recipe `pins` bundle (`~2s` write), and block-streamed 30 m smoke-tile COGs with water/barren & NLCD developed gates. |
 
 ### Incremental Extraction
 
@@ -28,7 +28,7 @@ True FIA plot coordinates are federally protected under 7 U.S.C. § 2276. Rather
 2. **Published FIA plot topography (`use_fia_plot_topo: true`):** Substitutes FIA's field-recorded `PLOT.ELEV`, `COND.SLOPE`, and `COND.ASPECT` (plus recomputed McCune & Keon Heat Load Index `hli`) during training, falling back to 3DEP where `NA`. Wall-to-wall 30 m prediction uses 3DEP in identical units.
 3. **Stand-scale focal & LiDAR covariates:** `250 m`/`500 m` focal windows, NASA GEDI 500 m LiDAR, and top-45 fold-screened stand predictors in Stage 2 compositional BA shares absorb coordinate jitter cleanly.
 4. **Precision-stratified & strict-SR validation:** Reports spatial CV metrics separately on `exact` (BLM AIM / NEON) vs. `fuzzed` (public FIA) plots, strictly inside `in_pilot_aoi == TRUE` alongside full `+50 km` buffer metrics.
-5. **Privacy-stripped model bundles:** `register_model_run()` strips all plot-level prediction tables (`cv_predictions`, `temporal_predictions`) before writing `pins` bundles.
+5. **Privacy-stripped model bundles & SDS Pathway A package:** `register_model_run()` strips all plot-level prediction tables (`cv_predictions`, `temporal_predictions`) and slims stored recipes before writing `pins` bundles; for future true-coordinate FIA access behind the USFS firewall, `docs/fia_sds_request/` packages the refreshed Milestone 2 + Step 6a technical specification, study plan, and offline extraction script (`SEEDLING`, `P2VEG`, `INVASIVE` support with zero PII/coordinate release).
 
 ## Model Versioning (`pins`), Multi-Smoke-Tile Harness & Experiment Ledger
 
@@ -48,13 +48,13 @@ bundle <- load_model_bundle("vmap_trees_sr", version = NULL)
 ## Common Commands
 
 ```bash
-# Run unit tests (426 assertions)
+# Run unit tests (496 assertions)
 Rscript -e 'testthat::test_local()'
 
 # Format R code
 air format .
 
-# Run Stage B offline modeling & 4-smoke-tile prediction (~19 min)
+# Run Stage B offline modeling & 4-smoke-tile prediction (cached incremental runs)
 Rscript -e 'targets::tar_make()'
 
 # Run/refresh Stage A incremental remote acquisition

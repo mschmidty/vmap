@@ -1,9 +1,10 @@
 ---
 title: Southern Rockies Pilot Results
 description: >-
-  Spatial block CV validation for the 10-group tree species hurdle ensemble,
-  compositional basal area shares, 30 m forest structure, 4-biome smoke tiles,
-  and Steps 0–5 accuracy gains.
+  Spatial block CV validation across 10 tree alliances, compositional BA shares,
+  30 m forest structure, 25 m GEDI pre-model, 5 functional cover layers, 15
+  Western shrub groups, 9 noxious/invasive herbs, and 4-biome smoke tiles (Steps
+  0–9).
 sidebar:
   order: 1
 ---
@@ -14,9 +15,9 @@ Quarto (`docs/quarto/results/southern-rockies-pilot.qmd`) into Astro
 Markdown. All validation metrics use **50 km `plot_id`-grouped spatial
 block cross-validation** (zero remeasurement leakage) plus a **`2024+`
 unseen-plot temporal holdout** (`N = 2,391` never-seen locations out of
-2,484 `2024+` visits) on the **Southern Rockies EPA Level III ecoregion
-(`US_L3CODE = 21`)** plus `+50 km` exact-coordinate buffer (`N = 13,538`
-pre-2024 training visits; **`N = 5,908` strictly inside the Southern
+2,718 `2024+` visits) on the **Southern Rockies EPA Level III ecoregion
+(`US_L3CODE = 21`)** plus `+50 km` exact-coordinate buffer (`N = 14,356`
+pre-2024 training visits; **`N = 6,278` strictly inside the Southern
 Rockies polygon**). Models use **208 multi-sensor predictors** (with
 `cover_tree_pct` and `model_forest_mask` trained on sharp 30 m + 10-yr
 trajectory predictors): 4-season Landsat C2 L2 + 10-yr causal
@@ -27,23 +28,28 @@ m/500 m focal stand context, SoilGrids, and MTBS fire history.
 
 ------------------------------------------------------------------------
 
-## Recent Gains: Steps 0–5 Accuracy Roadmap
+## Recent Gains: Steps 0–9 Accuracy & Multi-Lifeform Roadmap
 
-Across **Iterations 22–27 (Steps 0–5)**, we upgraded the evaluation
+Across **Iterations 22–31 (Steps 0–9)**, we upgraded the evaluation
 yardstick to report **strict Southern Rockies (`in_pilot_aoi == TRUE`)**
 and **traditional $R^2$ (`rsq_trad = 1 - SSE/SST`)** alongside
-unseen-plot temporal holdout, then executed five isolated architectural
-& data-alignment upgrades—each verified with its own
-`targets::tar_make()` run, ledger entry, and 30 m smoke-tile audit:
+unseen-plot temporal holdout, executed nine isolated architectural &
+multi-lifeform upgrades plus a 30 m USGS NLCD urban/developed
+screen—each verified with its own `targets::tar_make()` run, ledger
+entry, and 4-biome 30 m smoke-tile audit:
 
 | Step | Change | SR Dom Acc | Unseen 2024+ Dom | Cond. BA rsq_trad (RMSE) | SR Total BA RMSE (rsq_trad, bias) | Unseen Height RMSE (rsq_trad) |
 |:---|:---|:---|:---|:---|:---|:---|
-| Step 0 (#22) | Strict-SR + Trad-R2 Baseline Yardstick | 61.7% | 78.7% | 0.085 (8.04) | 12.93 (0.297, -2.60) | 3.62 m (0.760) |
-| Step 1 (#23) | Spruce-Fir & PJ Alliances, JUCO6 Clean-Up & Cottonwood Rescue | 67.1% | 83.3% | 0.047 (8.49) | 12.91 (0.299, -2.58) | 3.62 m (0.760) |
-| Step 2 (#24) | Hurdle Total BA & Height + 1-9% Woodland Decoupling | 67.1% | 83.4% | 0.047 (8.49) | 11.87 (0.408, -0.34) | 3.57 m (0.768) |
-| Step 3 (#25) | Inner Spatial ES, Native GBDT NAs & Stage 3 Meta Upgrade | 67.3% | 83.7% | 0.038 (8.51) | 11.89 (0.406, -0.33) | 3.56 m (0.770) |
-| Step 4 (#26) | Stage 2 Compositional BA Shares (Pie x Slice) & Visit-Normalized Weights | 66.9% | 83.5% | 0.087 (8.36) | 11.87 (0.408, -0.34) | 3.51 m (0.777) |
-| Step 5 (#27) | +50km FIA/UT/GEDI Buffer, GEDI sens\>=0.95, Causal Disturbance Mask & 4 Smoke Tiles | 67.4% | 83.5% | 0.067 (8.79) | 11.83 (0.414, -0.18) | 3.43 m (0.769) |
+| Step 0 | Strict-SR + Trad-R2 Baseline Yardstick | 61.7% | 78.7% | 0.085 (8.04) | 12.93 (0.297, -2.60) | 3.62 m (0.760) |
+| Step 1 | Spruce-Fir & PJ Alliances, JUCO6 Clean-Up & Cottonwood Rescue | 67.1% | 83.3% | 0.047 (8.49) | 12.91 (0.299, -2.58) | 3.62 m (0.760) |
+| Step 2 | Hurdle Total BA & Height + 1-9% Woodland Decoupling | 67.1% | 83.4% | 0.047 (8.49) | 11.87 (0.408, -0.34) | 3.57 m (0.768) |
+| Step 3 | Inner Spatial ES, Native GBDT NAs & Stage 3 Meta Upgrade | 67.3% | 83.7% | 0.038 (8.51) | 11.89 (0.406, -0.33) | 3.56 m (0.770) |
+| Step 4 | Stage 2 Compositional BA Shares (Pie x Slice) & Visit-Normalized Weights | 66.9% | 83.5% | 0.087 (8.36) | 11.87 (0.408, -0.34) | 3.51 m (0.777) |
+| Step 5 | +50km FIA/UT/GEDI Buffer, GEDI sens\>=0.95, Causal Disturbance Mask & 4 Smoke Tiles | 67.4% | 83.5% | 0.067 (8.79) | 11.83 (0.414, -0.18) | 3.43 m (0.769) |
+| Step 6a | 25m GEDI L2A -\> Sharp 30m LiDAR Height Pre-Model (pred_lidar_rh98_30m) | 67.6% | 83.3% | 0.071 (8.78) | 11.85 (0.412, -0.18) | 3.42 m (0.771) |
+| Step 7 | Exact-GPS Functional Cover (5 Layers + NEON DP1.10058.001) & NLCD Developed Screen | 67.2% | 83.3% | 0.066 (8.80) | 11.83 (0.415, -0.18) | 3.43 m (0.770) |
+| Step 8 | Exact-GPS Western Shrub Species Groups (15 Alliances, Hurdle Presence + Foliar Cover) | 67.2% | 83.3% | 0.066 (8.80) | 11.83 (0.415, -0.18) | 3.43 m (0.770) |
+| Step 9 | Exact-GPS Noxious & Invasive Grasses/Forbs (9 Active Groups, Hurdle Presence + Cover) | 67.2% | 83.3% | 0.066 (8.80) | 11.83 (0.415, -0.18) | 3.43 m (0.770) |
 
 ### Where the Biggest Gains Came From
 
@@ -143,6 +149,32 @@ unseen-plot temporal holdout, then executed five isolated architectural
       RMSE to **`3.43 m`**, and produced **`0.0%` pixels `> 15 m`**
       inside the 2020 Cameron Peak severe burn scar
       (`mean height = 1.35 m` vs `13.27 m` unburned).
+6.  **25 m GEDI L2A → Sharp 30 m LiDAR Height Pre-Model & 30 m NLCD
+    Developed Screen (`Step 6a` + Urban Screen):**
+    - Training a leak-free spatial-block-CV pre-model
+      (`pred_lidar_rh98_30m`) on **29,504 nighttime flat-terrain
+      `sensitivity >= 0.98` 25 m GEDI L2A shots** achieved **4.67 m RMSE
+      / 0.635 `rsq_trad`** on 25 m GEDI and **`r^2 = 0.748`** zero-shot
+      against exact NEON tree height (`#4` LightGBM gain in height Stage
+      1, `#9` in exact tree cover), lifting strict-SR exact cover RMSE
+      to **`8.83%` (`rsq_trad = 0.829`)**.
+    - Adding a post-prediction **30 m USGS NLCD Developed Screen**
+      (`developed_gate = TRUE` on NLCD classes `22–24` or
+      `impervious >= 20%`) eliminated urban/town forest false positives
+      in Salida (`arkansas_pj_cottonwood`) and Pagosa Springs
+      (`san_juan_oak_mixed_conifer`) from **`52–78%` down to `0.00%`**
+      without touching wildland forests.
+7.  **Exact-GPS Multi-Lifeform Understory: 5 Functional Cover Layers, 15
+    Western Shrubs & 9 Noxious/Invasive Herbs (`Steps 7–9`):**
+    - Ingesting **`1,444` NEON `DP1.10058.001`** plant-cover plot-years
+      alongside BLM AIM enabled exact-GPS hurdle models for **5
+      overlapping functional cover layers** (shrub `R² = 0.639`, bare
+      soil `0.562` / `6.16%` SR RMSE, perennial grass `0.538`, annual
+      grass `0.456`, forb `0.383`), **15 Western shrub alliances** (mean
+      ROC-AUC **`0.909`**; big sagebrush **`0.976 / R² 0.716`**, Gambel
+      oak **`0.972 / R² 0.705`**), and **9 noxious/invasive herbs**
+      (mean ROC-AUC **`0.870`**; cheatgrass **`0.885 / R² 0.427`**),
+      with clean closed-canopy behavior across all 4 smoke tiles.
 
 ------------------------------------------------------------------------
 
@@ -181,6 +213,10 @@ Auto-rendered from the git-tracked experiment ledger
 | 25 | Step 3: Inner Spatial ES, Native GBDT NAs & Stage 3 Meta Upgrade | 208 | 0.949 / 0.690 | 8.51 (0.038) | 11.5 (11.9) | 78.6% (67.3% / 83.4%) | 0.820 | `875e7` |
 | 26 | Step 4: Stage 2 Compositional BA Shares (Pie x Slice) & Visit-Normalized Weights | 208 | 0.949 / 0.690 | 8.36 (0.087) | 11.5 (11.9) | 78.4% (66.9% / 83.3%) | 0.820 | `15b90` |
 | 27 | Step 5: +50km FIA/UT/GEDI Buffer, GEDI sens\>=0.95, Causal Disturbance Mask & 4 Smoke Tiles | 208 | 0.956 / 0.679 | 8.79 (0.067) | 10.3 (11.8) | 79.1% (67.4% / 82.9%) | 0.817 | `58509` |
+| 28 | Step 6a: 25m GEDI L2A -\> Sharp 30m LiDAR Height Pre-Model (pred_lidar_rh98_30m) | 208 | 0.956 / 0.679 | 8.78 (0.071) | 10.3 (11.9) | 79.2% (67.6% / 83.1%) | 0.818 | `86aa6` |
+| 29 | Step 7: Exact-GPS Functional Cover (5 Layers + NEON DP1.10058.001) & NLCD Developed Screen | 208 | 0.949 / 0.607 | 8.80 (0.066) | 10.3 (11.8) | 79.0% (67.2% / 82.8%) | 0.818 | `9ac52` |
+| 30 | Step 8: Exact-GPS Western Shrub Species Groups (15 Alliances, Hurdle Presence + Foliar Cover) | 208 | 0.949 / 0.607 | 8.80 (0.066) | 10.3 (11.8) | 79.0% (67.2% / 82.8%) | 0.818 | `175ca` |
+| 31 | Step 9: Exact-GPS Noxious & Invasive Grasses/Forbs (9 Active Groups, Hurdle Presence + Cover) | 208 | 0.949 / 0.607 | 8.80 (0.066) | 10.3 (11.8) | 79.0% (67.2% / 82.8%) | 0.818 | `00903` |
 
 ## 1. Multi-Model Ensemble Comparison (Stage 1 Presence)
 
@@ -192,16 +228,16 @@ strictly on training folds to minimize binary log-loss).
 
 | Model        | Mean ROC-AUC | Mean PR-AUC | Mean Brier | Mean Log-Loss |
 |:-------------|-------------:|------------:|-----------:|--------------:|
-| convex_stack |        0.956 |       0.679 |     0.0356 |         0.118 |
-| equal_blend  |        0.956 |       0.678 |     0.0357 |         0.119 |
-| xgboost      |        0.951 |       0.678 |     0.0359 |         0.119 |
-| lightgbm     |        0.951 |       0.680 |     0.0360 |         0.120 |
-| ranger       |        0.947 |       0.648 |     0.0388 |         0.131 |
+| equal_blend  |        0.949 |       0.614 |     0.0379 |         0.124 |
+| convex_stack |        0.949 |       0.607 |     0.0381 |         0.124 |
+| xgboost      |        0.947 |       0.611 |     0.0389 |         0.127 |
+| lightgbm     |        0.947 |       0.611 |     0.0390 |         0.129 |
+| ranger       |        0.939 |       0.593 |     0.0398 |         0.134 |
 
 ![](southern-rockies-pilot_files/figure-commonmark/ensemble-comparison-1.png)
 
-Both `convex_stack` (`log-loss = 0.118`, `Brier = 0.0356`,
-`ROC-AUC = 0.956`) and `equal_blend` beat every individual learner on
+Both `convex_stack` (`log-loss = 0.124`, `Brier = 0.0381`,
+`ROC-AUC = 0.949`) and `equal_blend` beat every individual learner on
 probability calibration—combining `lightgbm` and `xgboost`’s native `NA`
 split routing with `ranger`’s smooth probability estimates.
 
@@ -211,23 +247,23 @@ split routing with `ranger`’s smooth probability estimates.
 
 | Species Group | Pos. Plots | ROC (SR) | PR-AUC (SR) | TSS | Cond. BA RMSE | Cond. BA rsq_trad | Hurdle BA rsq_trad | 90% BA Cov. |
 |:---|---:|:---|:---|---:|---:|---:|---:|---:|
-| Lodgepole pine | 753 | 0.980 (0.955) | 0.808 (0.808) | 0.862 | 11.03 | 0.081 | 0.408 | 0.897 |
-| Engelmann spruce / subalpine fir | 1617 | 0.975 (0.936) | 0.855 (0.855) | 0.858 | 12.49 | 0.299 | 0.499 | 0.890 |
-| White / grand fir | 254 | 0.974 (0.956) | 0.651 (0.662) | 0.842 | 7.63 | 0.007 | 0.271 | 0.880 |
-| Western oak | 1309 | 0.970 (0.960) | 0.808 (0.757) | 0.843 | 5.85 | -0.055 | 0.189 | 0.904 |
-| Ponderosa / Jeffrey pine | 803 | 0.967 (0.952) | 0.729 (0.753) | 0.822 | 7.46 | 0.117 | 0.389 | 0.899 |
-| Pinyon / western juniper | 3874 | 0.963 (0.958) | 0.919 (0.869) | 0.793 | 11.43 | 0.284 | 0.547 | 0.895 |
-| Quaking aspen | 1297 | 0.962 (0.915) | 0.752 (0.755) | 0.817 | 9.15 | 0.236 | 0.378 | 0.898 |
-| Douglas-fir | 945 | 0.959 (0.922) | 0.728 (0.742) | 0.788 | 6.86 | 0.097 | 0.330 | 0.902 |
-| High-elevation five-needle pines | 440 | 0.942 (0.881) | 0.453 (0.455) | 0.733 | 6.39 | 0.012 | 0.109 | 0.899 |
-| Cottonwood / poplar | 39 | 0.868 (0.757) | 0.088 (0.022) | 0.620 | 9.59 | -0.407 | -0.001 | 0.842 |
+| White / grand fir | 254 | 0.975 (0.958) | 0.654 (0.666) | 0.840 | 7.66 | -0.001 | 0.272 | 0.893 |
+| Western oak | 1309 | 0.971 (0.962) | 0.804 (0.755) | 0.845 | 5.81 | -0.043 | 0.193 | 0.898 |
+| Pinyon / western juniper | 3874 | 0.962 (0.959) | 0.903 (0.868) | 0.793 | 11.34 | 0.296 | 0.549 | 0.898 |
+| Ponderosa / Jeffrey pine | 803 | 0.961 (0.941) | 0.644 (0.660) | 0.809 | 7.49 | 0.110 | 0.389 | 0.899 |
+| Lodgepole pine | 753 | 0.961 (0.912) | 0.548 (0.547) | 0.824 | 11.17 | 0.058 | 0.365 | 0.900 |
+| Engelmann spruce / subalpine fir | 1617 | 0.958 (0.893) | 0.676 (0.676) | 0.837 | 12.62 | 0.285 | 0.488 | 0.893 |
+| Quaking aspen | 1297 | 0.955 (0.900) | 0.712 (0.716) | 0.804 | 9.15 | 0.236 | 0.380 | 0.899 |
+| Douglas-fir | 945 | 0.955 (0.913) | 0.653 (0.663) | 0.789 | 6.93 | 0.078 | 0.328 | 0.901 |
+| High-elevation five-needle pines | 440 | 0.935 (0.864) | 0.385 (0.386) | 0.709 | 6.37 | 0.020 | 0.117 | 0.896 |
+| Cottonwood / poplar | 39 | 0.858 (0.736) | 0.088 (0.018) | 0.594 | 9.50 | -0.381 | -0.005 | 0.842 |
 
 ### Community Dominant Tree Group: Decoupled Forest Mask + Stage 3 Meta-Classifier
 
 `vmap` separates **where forest occurs (`>= 10%` tree canopy cover)**
 from **which species dominates inside forest**: - `model_forest_mask`
 (exact-only 30 m binary classifier, Bayes `0.50` threshold;
-`ROC-AUC = 0.939` full / 0.916 strict-SR) + the physical water/barren
+`ROC-AUC = 0.940` full / 0.917 strict-SR) + the physical water/barren
 gate (`NDVI < 0.14 | MNDWI > 0.05`) own the categorical `non_forest`
 boundary. - `tree_community_meta_model` stacks strictly out-of-fold
 predictions from all 10 compositional hurdle models, `cover_tree_pct`,
@@ -238,40 +274,40 @@ weights and strict-SR prior-exponent adjustment ($\alpha = 0.30$):
 
 | Domain | Stratum | N | Accuracy | Macro-F1 | Balanced Accuracy |
 |:---|:---|---:|:---|---:|---:|
-| Strict Southern Rockies | All plots | 5903 | 67.4% | 0.435 | 0.695 |
-| Strict Southern Rockies | coord_precision = exact | 2527 | 82.9% | 0.492 | 0.730 |
-| Strict Southern Rockies | coord_precision = fuzzed | 3376 | 55.8% | 0.404 | 0.675 |
-| SR + 50 km Buffer | All plots | 13510 | 79.1% | 0.460 | 0.711 |
-| SR + 50 km Buffer | coord_precision = exact | 7697 | 88.9% | 0.449 | 0.711 |
-| SR + 50 km Buffer | coord_precision = fuzzed | 5813 | 66.2% | 0.442 | 0.700 |
-| 2024+ Temporal Holdout | Unseen plot_id (11-class) | 2350 | 83.4% | 0.566 | 0.776 |
-| 2024+ Temporal Holdout | Within-forest only (10-class) | 923 | 83.4% | 0.687 | 0.827 |
+| Strict Southern Rockies | All plots | 5903 | 67.2% | 0.428 | 0.691 |
+| Strict Southern Rockies | coord_precision = exact | 2527 | 82.7% | 0.488 | 0.729 |
+| Strict Southern Rockies | coord_precision = fuzzed | 3376 | 55.5% | 0.395 | 0.670 |
+| SR + 50 km Buffer | All plots | 13510 | 79.0% | 0.447 | 0.703 |
+| SR + 50 km Buffer | coord_precision = exact | 7697 | 88.9% | 0.441 | 0.708 |
+| SR + 50 km Buffer | coord_precision = fuzzed | 5813 | 66.0% | 0.429 | 0.690 |
+| 2024+ Temporal Holdout | Unseen plot_id (11-class) | 2350 | 83.3% | 0.529 | 0.765 |
+| 2024+ Temporal Holdout | Within-forest only (10-class) | 923 | 82.4% | 0.639 | 0.806 |
 
 Strictly inside the Southern Rockies, 11-class spatial CV accuracy
-reaches **67.4%** overall and **82.9%** on exact-coordinate plots
-(versus **55.8%** on coordinate-fuzzed FIA plots—demonstrating the
+reaches **67.2%** overall and **82.7%** on exact-coordinate plots
+(versus **55.5%** on coordinate-fuzzed FIA plots—demonstrating the
 ~29-point public FIA fuzzing ceiling). On the untouched `2024+`
 unseen-plot holdout (`N = 2,350`), the decoupled system achieves
-**83.4%** 11-class accuracy and **83.4%** within-forest 10-class
-accuracy (`Macro-F1 = 0.687`, `log-loss = 0.504`).
+**83.3%** 11-class accuracy and **82.4%** within-forest 10-class
+accuracy (`Macro-F1 = 0.639`, `log-loss = 0.507`).
 
 ### Stage 2 Compositional Basal Area (“Total Pie × Percentage Slice”)
 
 Step 2’s two-stage hurdle `tree_total_ba_model` paired with Step 4’s
 compositional Stage 2 share models (`fit_compositional_ba_shares()`) and
 repeat-visit weight normalization (`1 / n_visits`) cut strict-SR Total
-Tree BA RMSE to **11.83 m²/ha** (`rsq_trad = 0.414`, bias -0.18 m²/ha)
-and full-domain Total BA RMSE to **10.30 m²/ha** (`rsq_trad = 0.516`),
-while lifting mean per-group conditional BA `rsq_trad` to **0.067**
-(`RMSE = 8.79 m²/ha`):
+Tree BA RMSE to **11.83 m²/ha** (`rsq_trad = 0.415`, bias -0.18 m²/ha)
+and full-domain Total BA RMSE to **10.29 m²/ha** (`rsq_trad = 0.517`),
+while lifting mean per-group conditional BA `rsq_trad` to **0.066**
+(`RMSE = 8.80 m²/ha`):
 
 | Method | N | RMSE (m²/ha) | MAE (m²/ha) | rsq_trad | cor² | Bias (m²/ha) |
 |:---|---:|---:|---:|---:|---:|---:|
-| Reconciled hurdle total BA (Strict SR) | 3677 | 11.83 | 8.53 | 0.414 | 0.414 | -0.177 |
-| Reconciled hurdle total BA (SR + buffer) | 6389 | 10.30 | 6.64 | 0.516 | 0.517 | -0.190 |
-| Direct hurdle total BA (Strict SR, ungated) | 3677 | 11.82 | 8.55 | 0.415 | 0.415 | -0.146 |
-| Direct hurdle total BA (SR + buffer, ungated) | 6389 | 10.29 | 6.65 | 0.518 | 0.518 | -0.139 |
-| Direct hurdle total BA (2024+ unseen plots) | 509 | 10.92 | 7.41 | 0.413 | 0.419 | 0.318 |
+| Reconciled hurdle total BA (Strict SR) | 3677 | 11.83 | 8.51 | 0.415 | 0.415 | -0.184 |
+| Reconciled hurdle total BA (SR + buffer) | 6389 | 10.29 | 6.62 | 0.517 | 0.517 | -0.185 |
+| Direct hurdle total BA (Strict SR, ungated) | 3677 | 11.81 | 8.52 | 0.416 | 0.416 | -0.155 |
+| Direct hurdle total BA (SR + buffer, ungated) | 6389 | 10.28 | 6.63 | 0.519 | 0.519 | -0.136 |
+| Direct hurdle total BA (2024+ unseen plots) | 509 | 10.93 | 7.41 | 0.412 | 0.418 | 0.257 |
 
 ## 3. 30 m Forest Structure Ensembles (`cover_tree_pct` & `tree_height_m`)
 
@@ -287,20 +323,20 @@ floors:
 | canopy_cover_pct (unharmonized baseline) | blm_aim | 7023 | 26.68 | 21.58 | -0.711 | -20.30 | 0.899 |
 | canopy_cover_pct (unharmonized baseline) | blm_riparian | 119 | 53.89 | 51.41 | -10.093 | -51.28 | 0.664 |
 | canopy_cover_pct (unharmonized baseline) | fia | 11177 | 21.13 | 17.39 | 0.053 | 12.13 | 0.990 |
-| cover_tree_pct (Strict SR, exact hurdle) | blm_aim | 2158 | 8.88 | 5.01 | 0.827 | -0.49 | 0.899 |
-| cover_tree_pct (Strict SR, exact hurdle) | blm_riparian | 72 | 12.40 | 6.65 | -13.375 | 6.23 | 0.667 |
-| cover_tree_pct (Strict SR, exact hurdle) | fia | 3376 | 22.51 | 16.70 | 0.074 | -0.02 | 0.634 |
-| cover_tree_pct (All eval, exact hurdle) | blm_aim | 7023 | 7.23 | 3.88 | 0.816 | -0.13 | 0.906 |
-| cover_tree_pct (All eval, exact hurdle) | blm_riparian | 119 | 13.78 | 7.99 | -0.614 | 5.19 | 0.681 |
-| cover_tree_pct (All eval, exact hurdle) | fia | 5814 | 18.77 | 12.40 | 0.339 | -0.94 | 0.682 |
-| tree_height_m (Strict SR, hurdle + visit norm) | blm_aim | 1147 | 2.05 | 0.73 | NA | 0.73 | 0.971 |
-| tree_height_m (Strict SR, hurdle + visit norm) | blm_riparian | 53 | 4.31 | 1.96 | NA | 1.96 | 0.830 |
-| tree_height_m (Strict SR, hurdle + visit norm) | fia | 3376 | 6.23 | 4.35 | 0.561 | -0.28 | 0.879 |
-| tree_height_m (Strict SR, hurdle + visit norm) | neon | 289 | 4.46 | 3.15 | 0.518 | 2.21 | 0.875 |
-| tree_height_m (All eval, hurdle + visit norm) | blm_aim | 3964 | 1.29 | 0.38 | NA | 0.38 | 0.962 |
-| tree_height_m (All eval, hurdle + visit norm) | blm_riparian | 70 | 3.84 | 1.63 | NA | 1.63 | 0.857 |
-| tree_height_m (All eval, hurdle + visit norm) | fia | 5814 | 4.98 | 3.01 | 0.700 | -0.26 | 0.859 |
-| tree_height_m (All eval, hurdle + visit norm) | neon | 563 | 3.20 | 1.65 | 0.707 | 1.16 | 0.933 |
+| cover_tree_pct (Strict SR, exact hurdle) | blm_aim | 2158 | 8.83 | 5.00 | 0.829 | -0.51 | 0.904 |
+| cover_tree_pct (Strict SR, exact hurdle) | blm_riparian | 72 | 12.67 | 6.52 | -13.994 | 6.18 | 0.722 |
+| cover_tree_pct (Strict SR, exact hurdle) | fia | 3376 | 22.47 | 16.66 | 0.078 | 0.05 | 0.634 |
+| cover_tree_pct (All eval, exact hurdle) | blm_aim | 7023 | 7.21 | 3.87 | 0.817 | -0.13 | 0.906 |
+| cover_tree_pct (All eval, exact hurdle) | blm_riparian | 119 | 13.89 | 7.91 | -0.640 | 5.10 | 0.731 |
+| cover_tree_pct (All eval, exact hurdle) | fia | 5814 | 18.73 | 12.36 | 0.342 | -0.90 | 0.681 |
+| tree_height_m (Strict SR, hurdle + visit norm) | blm_aim | 1147 | 2.06 | 0.74 | NA | 0.74 | 0.974 |
+| tree_height_m (Strict SR, hurdle + visit norm) | blm_riparian | 53 | 4.21 | 1.94 | NA | 1.94 | 0.811 |
+| tree_height_m (Strict SR, hurdle + visit norm) | fia | 3376 | 6.23 | 4.36 | 0.560 | -0.26 | 0.872 |
+| tree_height_m (Strict SR, hurdle + visit norm) | neon | 289 | 4.39 | 3.05 | 0.533 | 2.06 | 0.872 |
+| tree_height_m (All eval, hurdle + visit norm) | blm_aim | 3964 | 1.30 | 0.38 | NA | 0.38 | 0.967 |
+| tree_height_m (All eval, hurdle + visit norm) | blm_riparian | 70 | 3.78 | 1.62 | NA | 1.62 | 0.843 |
+| tree_height_m (All eval, hurdle + visit norm) | fia | 5814 | 4.98 | 3.02 | 0.700 | -0.25 | 0.854 |
+| tree_height_m (All eval, hurdle + visit norm) | neon | 563 | 3.15 | 1.60 | 0.716 | 1.08 | 0.931 |
 
 ![](southern-rockies-pilot_files/figure-commonmark/cover-harmonization-1.png)
 
@@ -312,46 +348,101 @@ Every release is audited across **four `9 × 9 km` (`300 × 300 = 90,000`
 pinyon–juniper savanna + cottonwood river valley
 (`arkansas_pj_cottonwood`), and mixed conifer / Gambel oak foothills
 (`san_juan_oak_mixed_conifer`) streamed through the latest compositional
-bundle (`pin = 58509`):
+bundle (`pin = 00903`):
 
-| Smoke Tile | Mean BA (m²/ha) | Mean Cover (%) | Mean Height (m) | Max BA Add. Err | Top 3 Predicted Classes |
-|:---|---:|---:|---:|:---|:---|
-| niwot_subalpine | 22.22 | 41.4 | 11.06 | 3.9e-06 | spruce_fir (42%), non_forest (28%), lodgepole_pine (28%) |
-| arkansas_pj_cottonwood | 14.27 | 27.6 | 5.31 | 2.1e-06 | pinyon_juniper (72%), non_forest (24%), cottonwood_riparian (3%) |
-| cameron_peak_burn | 3.18 | 15.7 | 2.65 | 2.0e-06 | non_forest (68%), lodgepole_pine (12%), aspen (10%) |
-| san_juan_oak_mixed_conifer | 12.15 | 21.7 | 7.52 | 2.0e-06 | ponderosa_jeffrey_pine (49%), non_forest (42%), pinyon_juniper (7%) |
+| Smoke Tile | Forest (%) | Dev Px (Forest%) | Mean BA | Tree / Shrub / Cheatgrass (%) | Mean Hgt (m) | Max BA Add. Err |
+|:---|---:|:---|---:|:---|---:|:---|
+| niwot_subalpine | 71.0 | 106 (0.0%) | 21.86 | 40.5 / 11.4 / 0.06 | 11.03 | 3.9e-06 |
+| arkansas_pj_cottonwood | 67.9 | 11033 (0.0%) | 15.23 | 29.1 / 9.4 / 0.51 | 5.58 | 2.1e-06 |
+| cameron_peak_burn | 33.2 | 312 (0.0%) | 3.51 | 15.9 / 14.7 / 0.35 | 2.58 | 2.0e-06 |
+| san_juan_oak_mixed_conifer | 54.8 | 3873 (0.0%) | 12.25 | 21.9 / 26.4 / 2.47 | 7.86 | 2.0e-06 |
 
 ![](southern-rockies-pilot_files/figure-commonmark/niwot-smoke-map-1.png)
 
 | Predicted Group                     | Pixels (30 m) | Area (%) |
 |:------------------------------------|--------------:|---------:|
-| Engelmann spruce / subalpine fir    |         37469 |     41.6 |
-| Non-forest / no dominant tree group |         25266 |     28.1 |
-| Lodgepole pine                      |         24887 |     27.7 |
-| Quaking aspen                       |           871 |      1.0 |
-| High-elevation five-needle pines    |           782 |      0.9 |
-| Douglas-fir                         |           586 |      0.7 |
-| Ponderosa / Jeffrey pine            |           139 |      0.2 |
+| Engelmann spruce / subalpine fir    |         44586 |     49.5 |
+| Non-forest / no dominant tree group |         26089 |     29.0 |
+| Lodgepole pine                      |         16833 |     18.7 |
+| Quaking aspen                       |          1396 |      1.6 |
+| High-elevation five-needle pines    |           527 |      0.6 |
+| Douglas-fir                         |           380 |      0.4 |
+| Ponderosa / Jeffrey pine            |           189 |      0.2 |
 
 ![](southern-rockies-pilot_files/figure-commonmark/niwot-ba-map-1.png)
 
 ![](southern-rockies-pilot_files/figure-commonmark/niwot-structure-map-1.png)
 
-## Next Experiments (Step 6+)
+## 5. Exact-GPS Overlapping Functional Group Cover (5 Layers, Step 7)
 
-1.  **Open-Data 25 m GEDI L2A Footprint → Sharp 30 m LiDAR Height
-    Pre-Model (Step 6a):** Export ~50k–150k high-fidelity nighttime
-    flat-terrain 25 m GEDI L2A footprints (`sensitivity >= 0.98`,
-    `slope < 15°`) via GEE and train a leak-free spatial-block-CV 30 m
-    height pre-model (`pred_lidar_rh98_30m`) from sharp 30 m +
-    trajectory predictors to feed into `model_canopy_height` and
-    `tree_total_ba_model`.
-2.  **USFS FIA SDS Spec Refresh (Step 6b):** Update
-    `docs/fia_sds_request/` with Milestone 2 static rasters, merged
-    alliances, and `SEEDLING`/`P2VEG`/`INVASIVE` extraction schemas.
-3.  **Exact-GPS Non-Tree Functional Cover, Shrubs & Invasives (Steps
-    7–9):** Train exact-GPS-only (`BLM AIM + NEON`) hurdle ensembles for
-    5 overlapping functional cover layers (`cover_shrub_pct`,
-    `cover_peren_grass_pct`, `cover_ann_grass_pct`, `cover_forb_pct`,
-    `cover_bare_soil_pct`), Western shrub species groups, and priority
-    noxious/invasive weeds.
+Trained strictly on exact-coordinate field plots
+(`BLM AIM + BLM Riparian + NEON DP1.10058.001`, `N = 8,221` pre-2024
+visits, 2,756 strict-SR, 1,882 unseen `2024+` holdout) using two-stage
+hurdles on the `163` sharp 30 m + trajectory + `pred_lidar_rh98_30m`
+predictors with repeat-visit normalization:
+
+| Functional Layer (%) | Overall RMSE | Overall MAE | Overall rsq_trad | 90% Cov. | SR RMSE | SR rsq_trad | Unseen 2024+ RMSE (r2t) |
+|:---|:---|:---|:---|:---|:---|:---|:---|
+| cover_shrub_pct | 10.16% | 7.56% | 0.639 | 0.899 | 11.97% | 0.599 | 10.62% (0.656) |
+| cover_peren_grass_pct | 12.73% | 9.64% | 0.538 | 0.899 | 13.49% | 0.572 | 14.80% (0.495) |
+| cover_ann_grass_pct | 6.62% | 2.84% | 0.456 | 0.901 | 2.98% | 0.108 | 8.36% (0.431) |
+| cover_forb_pct | 9.30% | 6.12% | 0.383 | 0.898 | 11.92% | 0.342 | 8.88% (0.454) |
+| cover_bare_soil_pct | 12.50% | 8.03% | 0.561 | 0.890 | 6.16% | 0.569 | 9.82% (0.666) |
+
+## 6. Exact-GPS Western Shrub Alliances (15 Groups, Step 8) & Noxious/Invasive Herbs (9 Groups, Step 9)
+
+Using the same exact-GPS sharp 30 m + trajectory + `pred_lidar_rh98_30m`
+hurdle framework (`N = 8,102` surveyed exact-GPS visits from BLM AIM +
+NEON `DP1.10058.001`), `vmap` maps both **presence probability** and
+**expected foliar cover (%)** across **15 Western shrub alliances**
+(overall mean `ROC-AUC = 0.909`, `PR-AUC = 0.591`) and **9
+noxious/invasive herb groups** (overall mean `ROC-AUC = 0.870`):
+
+![](southern-rockies-pilot_files/figure-commonmark/shrub-invasive-roc-1.png)
+
+| Shrub Alliance | Pos. Visits | ROC (SR) | PR-AUC (SR) | RMSE (SR) | rsq_trad (SR) | Unseen 2024+ rsq_trad |
+|:---|---:|:---|:---|:---|:---|:---|
+| big_sagebrush | 3477 | 0.929 (0.977) | 0.903 (0.961) | 6.49% (6.57%) | 0.626 (0.716) | 0.665 |
+| gambel_shrub_oak | 777 | 0.965 (0.972) | 0.831 (0.857) | 4.53% (4.96%) | 0.669 (0.705) | 0.803 |
+| chokecherry | 120 | 0.966 (0.944) | 0.455 (0.544) | 1.62% (2.07%) | 0.257 (0.260) | 0.365 |
+| serviceberry | 909 | 0.940 (0.915) | 0.712 (0.718) | 3.35% (3.69%) | 0.530 (0.577) | 0.572 |
+| subalpine_ericaceous_shrub | 549 | 0.961 (0.915) | 0.616 (0.644) | 2.92% (4.78%) | 0.324 (0.311) | 0.365 |
+| mountain_mahogany | 735 | 0.902 (0.905) | 0.462 (0.456) | 1.81% (1.77%) | 0.167 (0.140) | 0.232 |
+| rabbitbrush_snakeweed | 4315 | 0.799 (0.897) | 0.793 (0.840) | 3.84% (3.27%) | 0.222 (0.325) | 0.330 |
+| common_juniper | 337 | 0.960 (0.894) | 0.489 (0.496) | 1.79% (3.04%) | 0.171 (0.141) | 0.301 |
+| willow | 81 | 0.911 (0.885) | 0.144 (0.170) | 0.92% (1.56%) | 0.055 (0.059) | 0.037 |
+| snowberry | 1141 | 0.941 (0.878) | 0.756 (0.738) | 3.49% (4.29%) | 0.519 (0.486) | 0.522 |
+| bitterbrush_cliffrose | 787 | 0.880 (0.872) | 0.388 (0.398) | 2.38% (2.69%) | 0.122 (0.132) | 0.322 |
+| low_mountain_sagebrush | 1776 | 0.811 (0.858) | 0.586 (0.726) | 3.73% (4.24%) | 0.151 (0.203) | 0.217 |
+| saltbush_greasewood | 2087 | 0.850 (0.832) | 0.723 (0.429) | 3.41% (1.37%) | 0.398 (0.236) | 0.457 |
+| currant_rose_montane_shrub | 983 | 0.900 (0.794) | 0.549 (0.581) | 1.78% (2.71%) | 0.153 (0.100) | 0.316 |
+| desert_shrub_ephedra_blackbrush | 449 | 0.916 (0.484) | 0.460 (0.001) | 1.31% (0.05%) | 0.293 (-5.592) | 0.292 |
+
+| Noxious / Invasive Group | Pos. Visits | ROC (SR) | PR-AUC (SR) | RMSE (SR) | Overall rsq_trad | Unseen 2024+ rsq_trad |
+|:---|---:|:---|:---|:---|:---|:---|
+| cheatgrass | 1695 | 0.885 (0.873) | 0.697 (0.327) | 6.22% (2.50%) | 0.427 | 0.420 |
+| invasive_annual_mustard | 1134 | 0.829 (0.796) | 0.466 (0.217) | 2.96% (1.37%) | 0.236 | 0.195 |
+| halogeton_russian_thistle | 737 | 0.894 (0.955) | 0.458 (0.275) | 1.95% (0.70%) | 0.121 | 0.202 |
+| invasive_brome | 225 | 0.833 (0.835) | 0.157 (0.189) | 2.06% (2.16%) | 0.031 | 0.018 |
+| bur_buttercup | 179 | 0.864 (0.963) | 0.155 (0.504) | 0.92% (0.14%) | 0.023 | 0.018 |
+| redstem_filaree | 148 | 0.884 (0.685) | 0.213 (0.002) | 0.74% (0.12%) | 0.059 | 0.047 |
+| invasive_thistle | 90 | 0.835 (0.767) | 0.050 (0.057) | 0.30% (0.41%) | -0.001 | 0.163 |
+| kochia | 58 | 0.880 (0.886) | 0.163 (0.146) | 1.41% (0.16%) | 0.024 | 0.065 |
+| toadflax_mullein_houndstongue | 49 | 0.927 (0.865) | 0.065 (0.050) | 0.22% (0.28%) | -0.002 | 0.008 |
+
+## Next Steps (Post-Pilot Scaling)
+
+1.  **USFS FIA SDS Pathway A Submission:** Submit the refreshed package
+    in `docs/fia_sds_request/` (Milestone 2 + Step 6a static rasters,
+    merged 10-alliance taxonomy, `SEEDLING`/`P2VEG`/`INVASIVE` firewall
+    extraction) to eliminate the ~27-point public FIA coordinate-fuzzing
+    ceiling on tree species and basal area.
+2.  **Full Southern Rockies Wall-to-Wall Mosaic (`129` Tiles):** Stream
+    the finalized Step 9 bundle (`pin = 00903`) across all `129`
+    Southern Rockies 30 m tiles to generate wall-to-wall COGs for trees,
+    structure, 5 functional cover layers, 15 shrubs, and 9 invasives.
+3.  **11-State Western CONUS Expansion:** Scale Stage A incremental
+    extraction and regional tiling ecoregion-by-ecoregion across WA, OR,
+    CA, ID, NV, MT, WY, UT, CO, AZ, and NM (activating Pacific Northwest
+    conifers, chaparral shrubs, medusahead/ventenata, knapweeds, and
+    leafy spurge automatically via YAML configs).
