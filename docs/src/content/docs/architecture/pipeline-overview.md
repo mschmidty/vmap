@@ -36,7 +36,7 @@ At the end of every Stage B run (`targets::tar_make()`):
 
 1. **Versioned `pins` Model Board (`outputs/model_board/`, git-ignored):** Writes a `qs2`-compressed, privacy-safe bundle (all fitted recipes, portable `ranger`/`lightgbm`/`xgboost` models, compositional share calibration constants, `config/model.yml`, `sessionInfo()`, git SHA, and MD5 data fingerprint). Automatically prunes to `registry$max_versions` (`10` by default).
 2. **Append-Only Experiment Ledger (`experiments/runs.csv`, git-tracked):** Appends one summary row per unique pin version recording **strict-SR**, **traditional $R^2$ (`1 - SSE/SST`)**, **unseen-`plot_id` `2024+` temporal holdout**, and legacy columns—feeding the live Quarto reports automatically.
-3. **Multi-Smoke-Tile Verification (`tree_smoke_prediction_2024`):** Streams predictions onto every staged `9 × 9 km` smoke tile (`niwot_subalpine` currently staged; `san_juan_montane`, `rio_grande_pj_riparian`, and `medicine_bow_burn` registered in `config/data.yml` for Step 5) to verify grid alignment, exact pixel BA additivity (`max error < 1e-5`), water/barren zeros, and sparse `1–9%` woodland continuity before any regional mapping job.
+3. **Multi-Smoke-Tile Verification (`tree_smoke_prediction_2024`):** Streams predictions onto all 4 staged `9 × 9 km` smoke tiles (`niwot_subalpine`, `cameron_peak_burn`, `arkansas_pj_cottonwood`, and `san_juan_oak_mixed_conifer`) to verify grid alignment, exact pixel BA additivity (`max error < 1e-5`), zero ghost-forests in 2020 severe burns, water/barren zeros, and sparse `1–9%` woodland continuity before any regional mapping job.
 
 ```r
 # List saved model versions & load a specific bundle for prediction
@@ -48,13 +48,13 @@ bundle <- load_model_bundle("vmap_trees_sr", version = NULL)
 ## Common Commands
 
 ```bash
-# Run unit tests (420 assertions)
+# Run unit tests (426 assertions)
 Rscript -e 'testthat::test_local()'
 
 # Format R code
 air format .
 
-# Run Stage B offline modeling & smoke-tile prediction (~10 min)
+# Run Stage B offline modeling & 4-smoke-tile prediction (~19 min)
 Rscript -e 'targets::tar_make()'
 
 # Run/refresh Stage A incremental remote acquisition

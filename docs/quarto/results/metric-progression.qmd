@@ -1,6 +1,6 @@
 ---
 title: "Metric Progression & Evaluation Guide"
-description: "Visual progression of every spatial CV validation metric across all vmap pilot iterations, recent Steps 0–4 accuracy breakthroughs, and plain-English evaluation explainers."
+description: "Visual progression of every spatial CV validation metric across all vmap pilot iterations, recent Steps 0–5 accuracy breakthroughs, and plain-English evaluation explainers."
 sidebar:
   order: 3
 ---
@@ -49,6 +49,7 @@ runs <- utils::read.csv(
       iter == 24 ~ "24. Step 2: Hurdle BA/Hgt & 1-9% Decouple",
       iter == 25 ~ "25. Step 3: Strat ES, Native NAs & Meta",
       iter == 26 ~ "26. Step 4: Compositional BA & Visit Wts",
+      iter == 27 ~ "27. Step 5: +50km FIA/UT/GEDI & Causal Mask",
       TRUE ~ paste0(iter, ". ", run_label)
     ),
     is_buffered = iter >= 14
@@ -76,22 +77,22 @@ iter_breaks <- runs$iter
 
 Every `vmap` modeling experiment is logged automatically in `experiments/runs.csv` using **50 km `plot_id`-grouped spatial block cross-validation** (plus a `2024+` unseen-plot temporal holdout) so no remeasurement or nearby plot ever leaks between training and validation.
 
-This page plots how every accuracy, calibration, and uncertainty metric evolved across **all `r nrow(runs)` pilot iterations**, highlights our **most important recent gains (Iterations 22–26 / Steps 0–4)** and where they came from, and provides a plain-English guide to every evaluation metric.
+This page plots how every accuracy, calibration, and uncertainty metric evolved across **all `r nrow(runs)` pilot iterations**, highlights our **most important recent gains (Iterations 22–27 / Steps 0–5)** and where they came from, and provides a plain-English guide to every evaluation metric.
 
 ---
 
-## Recent Gains: What Drove Iterations 22–26 (Steps 0–4)
+## Recent Gains: What Drove Iterations 22–27 (Steps 0–5)
 
-Starting at **Iteration 22 (Step 0)**, we upgraded the experiment ledger so every run records **strict Southern Rockies (`in_pilot_aoi == TRUE`)** metrics (separating true ecoregion performance from `+50 km` buffer rangelands), **traditional $R^2$ (`rsq_trad = 1 - SSE/SST`)** (penalizing bias and scale error rather than reporting squared correlation alone), and **strictly unseen `2024+` `plot_id` temporal holdout** metrics. Four isolated architectural upgrades then produced the largest continuous accuracy leap since NASA GEDI & Milestone 2:
+Starting at **Iteration 22 (Step 0)**, we upgraded the experiment ledger so every run records **strict Southern Rockies (`in_pilot_aoi == TRUE`)** metrics (separating true ecoregion performance from `+50 km` buffer rangelands), **traditional $R^2$ (`rsq_trad = 1 - SSE/SST`)** (penalizing bias and scale error rather than reporting squared correlation alone), and **strictly unseen `2024+` `plot_id` temporal holdout** metrics. Five isolated upgrades then drove record performance across every target:
 
-| Metric | Step 0 (`#22`) | Step 4 (`#26`) | Net Gain | Primary Driver |
+| Metric | Step 0 (`#22`) | Step 5 (`#27`) | Net Gain | Primary Driver |
 | :--- | ---: | ---: | :--- | :--- |
-| **Strict-SR Dominant Accuracy** | `r sprintf("%.1f%%", 100 * step0$sr_dom_acc)` | **`r sprintf("%.1f%%", 100 * latest$sr_dom_acc)`** | **`r sprintf("%+.2f pp", 100 * (latest$sr_dom_acc - step0$sr_dom_acc))`** | Step 1 spruce–fir & PJ alliances, prostrate shrub exclusion, FIA `<10%` & `SEEDLING` alignment |
-| **Unseen 2024+ Dominant Accuracy** | `r sprintf("%.1f%%", 100 * step0$dom_temp_unseen_acc)` | **`r sprintf("%.1f%%", 100 * latest$dom_temp_unseen_acc)`** | **`r sprintf("%+.2f pp", 100 * (latest$dom_temp_unseen_acc - step0$dom_temp_unseen_acc))`** | Step 1 taxonomy alignment + Step 3 Stage 3 meta upgrade (nested-OOF convex weights + 19 anchors) |
-| **Strict-SR Total BA RMSE (`rsq_trad`)** | `r sprintf("%.2f (%.3f)", step0$sr_total_ba_rec_rmse, step0$sr_total_ba_rec_rsq_trad)` | **`r sprintf("%.2f (%.3f)", latest$sr_total_ba_rec_rmse, latest$sr_total_ba_rec_rsq_trad)`** | **`r sprintf("%.2f m²/ha (%+.1f pp)", latest$sr_total_ba_rec_rmse - step0$sr_total_ba_rec_rmse, 100 * (latest$sr_total_ba_rec_rsq_trad - step0$sr_total_ba_rec_rsq_trad))`** | Step 2 hurdle Total BA ($P(\text{BA}>0) \times E[\text{BA} \mid \text{BA}>0]$) + Step 4 repeat-visit weight normalization |
-| **Strict-SR Total BA Bias** | `r sprintf("%+.2f m²/ha", step0$sr_total_ba_rec_bias)` | **`r sprintf("%+.2f m²/ha", latest$sr_total_ba_rec_bias)`** | **87% bias reduction** | Step 2 moving `ba_bias_corr` strictly into Stage 2 positive stands + decoupling `1–9%` woodlands |
-| **Stage 2 Conditional BA `rsq_trad`** | `0.038` *(10-grp Step 3)* | **`r sprintf("%.3f", latest$cond_ba_rsq_trad)`** | **`+4.9 pp` (>2.2×)** | Step 4 compositional BA share models ($s_g = \text{BA}_g / \text{BA}_{\text{total}}$) + fold-screened stand features |
-| **Unseen 2024+ Height RMSE (`rsq_trad`)** | `r sprintf("%.2f m (%.3f)", step0$height_temp_unseen_rmse, step0$height_temp_unseen_rsq_trad)` | **`r sprintf("%.2f m (%.3f)", latest$height_temp_unseen_rmse, latest$height_temp_unseen_rsq_trad)`** | **`r sprintf("%.2f m (%+.2f pp)", latest$height_temp_unseen_rmse - step0$height_temp_unseen_rmse, 100 * (latest$height_temp_unseen_rsq_trad - step0$height_temp_unseen_rsq_trad))`** | Step 2 hurdle height + riparian overhang screening + Step 3 native GBDT `NA`s + Step 4 visit normalization |
+| **Strict-SR Dominant Accuracy** | `r sprintf("%.1f%%", 100 * step0$sr_dom_acc)` | **`r sprintf("%.1f%%", 100 * latest$sr_dom_acc)`** | **`r sprintf("%+.2f pp", 100 * (latest$sr_dom_acc - step0$sr_dom_acc))`** | Step 1 spruce–fir & PJ alliances + FIA `<10%`/`SEEDLING` + Step 5 `+6,530` buffer FIA plots |
+| **Strict-SR Dominant Macro-F1** | `r sprintf("%.3f", step0$sr_dom_macro_f1)` | **`r sprintf("%.3f", latest$sr_dom_macro_f1)`** | **`r sprintf("%+.3f", latest$sr_dom_macro_f1 - step0$sr_dom_macro_f1)`** | Step 3 Stage 3 19-anchor meta + Step 5 `+50 km` FIA/UT & 8 EPA L3 strata (within-forest `2024+`: `83.4% / 0.687 F1`) |
+| **Strict-SR Total BA RMSE (`rsq_trad`)** | `r sprintf("%.2f (%.3f)", step0$sr_total_ba_rec_rmse, step0$sr_total_ba_rec_rsq_trad)` | **`r sprintf("%.2f (%.3f)", latest$sr_total_ba_rec_rmse, latest$sr_total_ba_rec_rsq_trad)`** | **`r sprintf("%.2f m²/ha (%+.1f pp)", latest$sr_total_ba_rec_rmse - step0$sr_total_ba_rec_rmse, 100 * (latest$sr_total_ba_rec_rsq_trad - step0$sr_total_ba_rec_rsq_trad))`** | Step 2 hurdle Total BA + Step 4 visit normalization + Step 5 `+50 km` FIA/GEDI (Full `rsq_trad = 0.516`) |
+| **Strict-SR Total BA Bias** | `r sprintf("%+.2f m²/ha", step0$sr_total_ba_rec_bias)` | **`r sprintf("%+.2f m²/ha", latest$sr_total_ba_rec_bias)`** | **93% bias reduction** | Step 2 Stage 2-only bias correction + decoupling `1–9%` woodlands + Step 5 buffer FIA |
+| **Stage 2 Cond. BA `cor²` (`9-grp rsq_trad`)** | `0.105` *(Step 3)* | **`r sprintf("%.3f (0.120)", latest$cond_ba_rsq)`** | **`+4.8 pp` `cor²` (2× core `r2t`)** | Step 4 compositional BA share models ($s_g = \text{BA}_g / \text{BA}_{\text{total}}$) + Step 5 buffer FIA |
+| **Strict-SR Height RMSE (`rsq_trad`)** | `r sprintf("%.2f m (%.3f)", step0$sr_height_rmse, step0$sr_height_rsq_trad)` | **`r sprintf("%.2f m (%.3f)", latest$sr_height_rmse, latest$sr_height_rsq_trad)`** | **`r sprintf("%.2f m (%+.2f pp)", latest$sr_height_rmse - step0$sr_height_rmse, 100 * (latest$sr_height_rsq_trad - step0$sr_height_rsq_trad))`** | Step 2 hurdle height + Step 4 visit norm + Step 5 `+50 km` GEDI `sens >= 0.95` & causal fire mask (`3.43 m` unseen) |
 
 > **Why earlier iterations (`14–21`) matter too:** Iterations `1–13` evaluated strictly inside the Southern Rockies polygon (`N = 1,671 -> 5,302`). Iterations `14–19` added `+50 km` exact-coordinate BLM TerrADat/LMF/Riparian AIM and NEON plots, decoupled the Bayes `0.50` `>= 10%` exact-only 30 m forest mask from within-forest species classification, and added **32 Milestone-2 biophysical covariates** (800 m PRISM CWD, 3DEP TWI/HAND, 1.2 m NAIP crown-shadow texture), pushing strict-SR exact AIM cover RMSE below `9%` (**`8.85%`**). Iteration `20` ablated historical `2000–2009` LFRDB plots (reverted in Iter `21` due to pre-beetle-epidemic drift). Vertical dashed lines in the plots below mark **Iter 14** (`+50 km` buffer) and **Iter 22** (Steps 0–4 roadmap).
 

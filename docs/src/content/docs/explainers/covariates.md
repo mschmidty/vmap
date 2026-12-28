@@ -1,11 +1,11 @@
 ---
 title: "Covariates & Feature Engineering"
-description: "Complete reference to the 207 remote sensing, NAIP texture, LiDAR, 800 m PRISM water balance, hydrologic topography, soil, disturbance, and derived ecological predictors used in vmap—plus the dual-scale 30 m vs. 500 m architecture."
+description: "Complete reference to the 208 remote sensing, NAIP texture, LiDAR, 800 m PRISM water balance, hydrologic topography, soil, disturbance, and derived ecological predictors used in vmap—plus the dual-scale 30 m vs. 500 m architecture."
 sidebar:
   order: 3
 ---
 
-`vmap` predicts vegetation attributes from **207 predictors** spanning optical phenology, 1.2 m NAIP crown-shadow texture, C-band radar, spaceborne LiDAR, 10-year disturbance trajectories, hydrologic topography, 800 m climate/water balance, soils, and ecological interactions. Crucially, **no competing vegetation map products** (such as NLCD Tree Canopy Cover, TreeMap, LANDFIRE, or GLAD) are ever used as inputs—every predictor comes from physical Earth observation or environmental data, and every dynamic predictor is strictly matched to each plot's observation year (`obs_year`) to prevent temporal leakage.
+`vmap` predicts vegetation attributes from **208 predictors** spanning optical phenology, 1.2 m NAIP crown-shadow texture, C-band radar, spaceborne LiDAR, 10-year disturbance trajectories, hydrologic topography, 800 m climate/water balance, soils, and ecological interactions. Crucially, **no competing vegetation map products** (such as NLCD Tree Canopy Cover, TreeMap, LANDFIRE, or GLAD) are ever used as inputs—every predictor comes from physical Earth observation or environmental data, and every dynamic predictor is strictly matched to each plot's observation year (`obs_year`) to prevent temporal leakage.
 
 ## Summary of Covariate Groups
 
@@ -14,27 +14,27 @@ sidebar:
 | 1 | **Landsat C2 L2 (4 Seasons + Deltas)** | Planetary Computer STAC | 30 m | Plot `obs_year` | 44 | Yes | 70–97% |
 | 2 | **Sentinel-1 RTC SAR (Summer + Winter)** | Planetary Computer STAC | 10–20 m → 30 m | Plot `obs_year` | 10 | Yes | 90–94% |
 | 3 | **Sentinel-2 L2A Red-Edge (Summer + Fall)** | AWS Earth Search STAC | 20 m → 30 m | Plot `obs_year` | 20 | Yes | 68–80% |
-| 4 | **NAIP 1.2 m Crown-Shadow Texture** | Planetary Computer STAC (`naip`) | 1.2 m → 30 m | Latest (`2019–2025`) | 8 | Yes | 98.6% |
+| 4 | **NAIP 1.2 m Crown-Shadow Texture** | Planetary Computer STAC (`naip`) | 1.2 m → 30 m | Causal `<= obs_year` (`2015–2025`) | 8 | Yes | 98.6% |
 | 5 | **3DEP Topography & Heat Load** | Planetary Computer STAC (`3dep-seamless`) | 30 m | Static (FIA true topo in train) | 6 | Yes | 100.0% |
 | 6 | **3DEP Hydrologic Topography (TWI, HAND, Multi-TPI)** | Planetary Computer STAC (`3dep-seamless`) | 30 m | Static | 6 | Yes | 100.0% |
 | 7 | **PRISM Weather (Annual + Seasonal)** | NACSE PRISM Web Service | 4 km | Plot `obs_year` | 14 | Yes | 100.0% |
 | 8 | **PRISM 800 m 30-Yr Normals & Water Balance** | NACSE PRISM 800 m (`1991–2020`) | 800 m | 30-yr climatology | 14 | Yes | 100.0% |
 | 9 | **SoilGrids Topsoil (0–5 cm)** | ISRIC SoilGrids WCS | 250 m | Static | 5 | Yes | 100.0% |
 | 10 | **MTBS Fire History** | USGS MTBS (`/vsizip/vsicurl/`) | Vector → 30 m | Causal (`fire_year <= obs_year`) | 4 | Yes | 100.0% |
-| 11 | **Derived Ecological, Tasseled Cap, Anomalies & Interactions** | Deterministic (`R/extract_covariates.R`) | 30 m | Plot `obs_year` | 19 | Yes | 80–100% |
-| 12 | **10-Year Landsat Disturbance Trajectory** | Planetary Computer STAC (`R/covariates_trajectory.R`) | 120 m → 30 m | Causal `[obs_year - 9, obs_year]` | 11 | Sharp+Traj (`161`) | 100.0% |
+| 11 | **Derived Ecological, Tasseled Cap, Snow Flag & Interactions** | Deterministic (`R/extract_covariates.R`) | 30 m | Plot `obs_year` | 20 | Yes | 80–100% |
+| 12 | **10-Year Landsat Disturbance Trajectory** | Planetary Computer STAC (`R/covariates_trajectory.R`) | 120 m → 30 m | Causal `[obs_year - 9, obs_year]` | 11 | Sharp+Traj (`162`) | 100.0% |
 | 13 | **Multi-Scale Focal Stand Context (250 m / 500 m)** | Landsat, S1, 3DEP (`R/covariates_focal.R`) | 250 m & 500 m | Plot `obs_year` / static | 33 | No | 93–100% |
-| 14 | **NASA GEDI LiDAR Structure (L2A / L2B / L4B)** | Google Earth Engine (`python/export_gedi_gee.py`) | 500 m | Growing-season archive (May–Oct) | 13 | No | 98.6–99.8% |
-| | **Total** | | | | **207** | **150 sharp / 161 sharp+traj** | |
+| 14 | **NASA GEDI LiDAR Structure (L2A / L2B / L4B)** | Google Earth Engine (`python/export_gedi_gee.py`) | 500 m | `+50 km` archive, causal fire mask | 13 | No | 99.0% |
+| | **Total** | | | | **208** | **151 sharp / 162 sharp+traj** | |
 
 ---
 
-## Dual-Scale Architecture: 161 Sharp+Traj 30 m vs. 207 Full Predictors
+## Dual-Scale Architecture: 162 Sharp+Traj 30 m vs. 208 Full Predictors
 
 One of the key design lessons from our Southern Rockies pilot is that **canopy edges and species niches operate at different spatial scales**:
 
-- **Sharp 30 m + Causal Trajectory predictor set (`tree_sharp_traj_predictor_cols`, `161` predictors = `150` sharp 30 m + `11` 10-year disturbance trajectory):** Used by `model_cover_tree` (exact-only two-stage hurdle tree canopy cover `%`) and `model_forest_mask` (Bayes `0.50` exact-only `≥10%` binary forest/non-forest gate). Combining 30 m optical/SAR/hydrology/800 m water balance with **1.2 m NAIP crown-shadow texture** (which immediately jumped to #2 predictor overall for tree cover) and 10-year disturbance trajectories keeps clearcuts, meadows, alpine treeline, dense-shrub transitions, rivers, and recent wildfires crisp at true 30 m resolution without 500 m halo blurring. During raster prediction, `model_forest_mask` is also paired with a physical 30 m spectral water/barren gate (`ls_ndvi < 0.14` or `MNDWI > 0.05`).
-- **Full stand-scale predictor set (`tree_predictor_cols`, `207` predictors):** Used by Stage 1 species presence, Stage 2 conditional basal area, total live tree basal area, 11-class conditional forest species meta-classification, and harmonized canopy height (`tree_height_m`). Adding 250 m / 500 m focal neighborhoods and 500 m GEDI 3D structure captures stand-level texture, compensates for FIA public coordinate fuzzing (~1 mile), and drives height (`R² = 0.752`, `3.70 m` temporal RMSE) and species discrimination (`66.9%` 11-class forest temporal accuracy).
+- **Sharp 30 m + Causal Trajectory predictor set (`tree_sharp_traj_predictor_cols`, `162` predictors = `151` sharp 30 m + `11` 10-year disturbance trajectory):** Used by `model_cover_tree` (exact-only two-stage hurdle tree canopy cover `%`) and `model_forest_mask` (Bayes `0.50` exact-only `≥10%` binary forest/non-forest gate). Combining 30 m optical/SAR/hydrology/800 m water balance with **1.2 m NAIP crown-shadow texture** (which immediately jumped to #2 predictor overall for tree cover) and 10-year disturbance trajectories keeps clearcuts, meadows, alpine treeline, dense-shrub transitions, rivers, and recent wildfires crisp at true 30 m resolution without 500 m halo blurring (`8.88%` exact SR tree cover RMSE, trad. `R² = 0.827`). During raster prediction, `model_forest_mask` gates categorical `dominant_group_id = 0` while continuous cover/height/BA use only the physical 30 m spectral water/barren gate (`ls_ndvi < 0.14` or `MNDWI > 0.05`) so sparse `1–9%` woodlands retain continuous nonzero structure.
+- **Full stand-scale predictor set (`tree_predictor_cols`, `208` predictors):** Used by Stage 1 species presence, Stage 2 compositional BA shares, hurdle total live tree basal area, 10-alliance conditional forest species meta-classification, and hurdle canopy height (`tree_height_m`). Adding 250 m / 500 m focal neighborhoods and 500 m GEDI 3D structure captures stand-level texture, compensates for FIA public coordinate fuzzing (~1 mile), and drives strict-SR canopy height (**`5.41 m` RMSE**, trad. `R² = 0.685`; **`3.43 m`** unseen `2024+`), strict-SR total BA (**`11.83 m²/ha` RMSE**, trad. `R² = 0.414`, bias `-0.18`; **`10.30 m²/ha` / `R² = 0.516`** full), and within-forest species discrimination (**`83.4%`** 10-alliance `2024+` accuracy, `0.687` Macro-F1).
 
 ---
 
@@ -107,9 +107,9 @@ One of the key design lessons from our Southern Rockies pilot is that **canopy e
 
 - **Source:** USGS Monitoring Trends in Burn Severity (MTBS) national burned-area perimeters (`1984–present`), streamed directly over `/vsizip/vsicurl/` (`R/covariates_mtbs.R`).
 - **Strict causal join:** Perimeters are filtered strictly to `fire_year <= obs_year` so a plot measured in 2018 never sees a 2020 wildfire.
-- **Predictors:** `mtbs_burned_ever` (`0/1`), `mtbs_burned_10yr` (`0/1`, burned within 10 years prior to `obs_year`), `mtbs_n_fires_prior` (integer reburn count), and `mtbs_years_since_fire` (`years`, `NA` if never burned in MTBS; imputed cleanly inside CV folds).
+- **Predictors:** `mtbs_burned_ever` (`0/1`), `mtbs_burned_10yr` (`0/1`, burned within 10 years prior to `obs_year`), `mtbs_n_fires_prior` (integer reburn count), and `mtbs_years_since_fire` (`years`, capped monotonically at `100` for unburned stands so tree splits separate recent burns from unburned forest cleanly without median-imputation distortion).
 
-### 8. Derived Ecological, Tasseled Cap, Climate Anomaly & Crown Interactions (`19` predictors)
+### 8. Derived Ecological, Tasseled Cap, Climate Anomaly, Snow Flag & Crown Interactions (`20` predictors)
 
 Computed identically during training and 30 m tile prediction by `compute_ecological_features()` (`R/extract_covariates.R`):
 
@@ -123,6 +123,7 @@ Computed identically during training and 30 m tile prediction by `compute_ecolog
 - **SAR × Optical structural interactions (`3`):** `s1_vh_x_ndvi`, `s1_rvi_x_cire`, and `s1_vh_x_tcw` (combine radar woody volume with optical canopy density and chlorophyll).
 - **Observation-year weather anomalies vs. 800 m 30-yr normals (`3`):** `prism_ppt_anom`, `prism_tmean_anom`, and `prism_vpdmax_anom` (separates wet/dry observation-year greenness fluctuations from long-term site climatology).
 - **NAIP crown × greenness interaction (`1`):** `naip_crown_x_ndvi` $= \text{naip\_crown\_contrast} \times \text{naip\_ndvi\_mean}$ (isolates shadowed, dark-green woody tree crowns from bright rock/talus shadows and smooth irrigated meadows).
+- **Spring snow-mask indicator (`1`):** `ls_spring_snow_masked` (`0/1` flag when `ls_spring_ndvi` is `NA` due to persistent spring snowpack—a strong subalpine spruce-fir / alpine treeline indicator).
 
 ### 8b. PRISM 800 m 30-Year Normals & Water Balance (`14` predictors, sharp 30 m set)
 
@@ -143,7 +144,7 @@ Computed identically during training and 30 m tile prediction by `compute_ecolog
 
 ### 8d. NAIP 1.2 m Crown-Shadow Texture (`8` predictors, sharp 30 m set)
 
-- **Source:** Microsoft Planetary Computer `naip` 4-band RGB+NIR aerial imagery (`2019–2025`, `R/covariates_naip.R`), streamed at `OVERVIEW_LEVEL = 1` (~1.2 m GSD, ~25×25 = 625 sub-pixels per 30 m Landsat pixel) to capture sub-pixel tree-crown shadow structure without downloading full-resolution 0.6 m imagery.
+- **Source:** Microsoft Planetary Computer `naip` 4-band RGB+NIR aerial imagery (`2015–2025`, `R/covariates_naip.R`), streamed at `OVERVIEW_LEVEL = 1` (~1.2 m GSD, ~25×25 = 625 sub-pixels per 30 m Landsat pixel) with **causal flight selection** (preferring flights `<= obs_year` so pre-fire field observations are never matched to post-fire aerial imagery).
 - **Why NAIP texture transformed 30 m tree cover & forest masking:** At 30 m resolution, a dense green willow/oak/sagebrush patch can share the exact same Landsat NDVI as a 35% canopy ponderosa or aspen stand. At 1.2 m resolution, individual tree crowns cast crisp dark shadows (`p10`) next to sunlit crowns (`p90`), whereas shrubs and meadows remain texturally smooth. `naip_crown_contrast` immediately became the **#2 most important predictor overall** for tree canopy cover, pushing strict Southern Rockies exact cover RMSE below `9%` (`8.99%`) and exact forest mask ROC-AUC to **`0.9807`** (cutting dense-shrub false positives to **`4.1%`**).
 - **Predictors (`8`):** `naip_ndvi_mean`, `naip_ndvi_sd`, `naip_nir_sd`, `naip_bright_sd`, `naip_bright_p10`, `naip_bright_p90`, `naip_crown_contrast` $= (\text{bright}_{p90} - \text{bright}_{p10}) / \max(\text{bright}_{p50}, 1)$, and `naip_shadow_frac` (fraction of dark shadowed sub-pixels).
 
@@ -166,8 +167,8 @@ While MTBS only maps large wildfires ($\ge 1,000$ acres in the West), Western fo
 
 ### 11. NASA GEDI Spaceborne LiDAR Structure (`13` predictors, full set only)
 
-- **Source:** Official NASA GEDI Level 2A, 2B, and 4B archives exported from Google Earth Engine (`LARSE/GEDI/GEDI02_A_002_MONTHLY`, `GEDI02_B_002_MONTHLY`, `GEDI04_B_002`) via `python/export_gedi_gee.py` and `R/covariates_gedi.R` onto a 500 m `EPSG:5070` regional raster (`outputs/covariates/sr_2024/_regional/gedi_regional_500m.tif`).
-- **Filtering & gap-filling:** Growing-season footprints (May–Oct) with `quality_flag == 1`, `degrade_flag == 0`, and `sensitivity >= 0.95` (L2A) / `algorithmrun_flag == 1` (L2B). At 500 m across the Southern Rockies, valid footprint coverage is `95–96%`; sparse inter-track gaps are filled cleanly with a local `5×5` focal mean (`na.policy = "only"`), achieving `98.6–99.8%` plot completeness.
+- **Source:** Official NASA GEDI Level 2A, 2B, and 4B archives exported from Google Earth Engine (`LARSE/GEDI/GEDI02_A_002_MONTHLY`, `GEDI02_B_002_MONTHLY`, `GEDI04_B_002`) via `python/export_gedi_gee.py` and `R/covariates_gedi.R` onto a 500 m `EPSG:5070` regional raster covering the full `+50 km` buffered AOI (`outputs/covariates/sr_2024/_regional/gedi_regional_500m_buf50km_sens95.tif`).
+- **Filtering, gap-filling & causal megafire masking (Step 5):** Growing-season footprints (May–Oct) strictly filtered to `quality_flag == 1`, `degrade_flag == 0`, and `sensitivity >= 0.95` (L2A) / `algorithmrun_flag == 1` (L2B). Sparse inter-track gaps are filled cleanly with a local `5×5` focal mean (`na.policy = "only"`), achieving **`99.0%`** completeness (`0.98%` NA rate across all 23,276 plot visits). To prevent static pre-fire GEDI height from hallucinating ghost forests inside recent megafires, `compute_ecological_features()` masks all `gedi_*` predictors to `NA` wherever `mtbs_years_since_fire <= 4` or `ls_traj_nbr_drop10 > 0.25 & ls_traj_yrs_since_min_nbr <= 4`—so native-NA GBDTs route seamlessly via current optical, SAR, NAIP, and trajectory bands (`0.0%` pixels `> 15 m` inside the 2020 Cameron Peak severe burn scar).
 - **Predictors (`11` base + `2` derived):**
   - **L2A vertical canopy height profile (`6`):** `gedi_rh98_mean`, `gedi_rh98_p90`, `gedi_rh98_sd` (top-of-canopy height mean, 90th percentile, and structural variability, `m`), plus `gedi_rh75_mean`, `gedi_rh50_mean`, `gedi_rh25_mean` (`m`).
   - **L2B canopy cover & vertical complexity (`3`):** `gedi_cover_mean` (fractional canopy cover), `gedi_pai_mean` (Plant Area Index), `gedi_fhd_mean` (Foliage Height Diversity—the #1 predictor of tree height in our models).
@@ -178,5 +179,5 @@ While MTBS only maps large wildfires ($\ge 1,000$ acres in the West), Western fo
 
 ## Missing Data, Scaling & Storage Policy
 
-- **Leak-free preprocessing (`recipes`):** Missing covariate values (for instance, spring snow cover in Landsat, pre-2016 Sentinel-2 plots before Sentinel-2A operational coverage, or unburned `mtbs_years_since_fire`) are median-imputed strictly inside each spatial CV training fold via `recipes::step_impute_median()`—never across train and validation folds.
-- **Decoupled staging (`_targets_data.R` → `_targets.R`):** Stage A (`_targets_data.R`) extracts each covariate family incrementally to compact `qs2` tables in `data/processed/pilot/` (keeping raw downloads ephemeral except cached PRISM grids and regional 250 m/500 m SoilGrids/GEDI COGs). Stage B (`_targets.R`) reads those staged files completely offline in ~2 minutes.
+- **Leak-free missing-data routing (`recipes` + native GBDT `NA`s):** `lightgbm` and `xgboost` receive raw `NA`s directly (`impute = FALSE`) so trees learn optimal split directions for missing spring snowpack, pre-2016 Sentinel-2 records, or sparse GEDI gaps without artificial median spikes, while `ranger` uses strictly fold-internal `recipes::step_impute_median()`. Unburned `mtbs_years_since_fire` is capped monotonically at `100` years.
+- **Decoupled staging (`_targets_data.R` → `_targets.R`):** Stage A (`_targets_data.R`) extracts each covariate family incrementally to compact `qs2` tables in `data/processed/pilot/` (keeping raw downloads ephemeral except cached PRISM grids, FIA SQLite DBs, and regional 250 m/500 m SoilGrids/GEDI COGs). Stage B (`_targets.R`) reads those staged files completely offline.

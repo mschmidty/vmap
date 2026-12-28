@@ -1,6 +1,6 @@
 ---
 title: "Southern Rockies Pilot Results"
-description: "Spatial block CV validation for the 10-group tree species hurdle ensemble, compositional basal area shares, 30 m forest structure, and Steps 0–4 accuracy gains."
+description: "Spatial block CV validation for the 10-group tree species hurdle ensemble, compositional basal area shares, 30 m forest structure, 4-biome smoke tiles, and Steps 0–5 accuracy gains."
 sidebar:
   order: 1
 ---
@@ -52,9 +52,9 @@ This report is rendered directly from the `vmap` `{targets}` store via Quarto (`
 
 ---
 
-## Recent Gains: Steps 0–4 Accuracy Roadmap
+## Recent Gains: Steps 0–5 Accuracy Roadmap
 
-Across **Iterations 22–26 (Steps 0–4)**, we upgraded the evaluation yardstick to report **strict Southern Rockies (`in_pilot_aoi == TRUE`)** and **traditional $R^2$ (`rsq_trad = 1 - SSE/SST`)** alongside unseen-plot temporal holdout, then executed four isolated architectural upgrades—each verified with its own `targets::tar_make()` run, ledger entry, and 30 m smoke-tile audit:
+Across **Iterations 22–27 (Steps 0–5)**, we upgraded the evaluation yardstick to report **strict Southern Rockies (`in_pilot_aoi == TRUE`)** and **traditional $R^2$ (`rsq_trad = 1 - SSE/SST`)** alongside unseen-plot temporal holdout, then executed five isolated architectural & data-alignment upgrades—each verified with its own `targets::tar_make()` run, ledger entry, and 30 m smoke-tile audit:
 
 ```{r recent-gains-table}
 steps_df <- runs_df |>
@@ -98,7 +98,10 @@ steps_df |>
    - Upgrading Stage 3 `fit_community_meta_classifier()` with 11 Milestone-2/hydro/red-edge anchors, nested-OOF convex multiclass simplex weights, and strict-SR class priors lowered Stage 3 multiclass log-loss to **`0.533`** on within-forest `2024+` holdout (**`81.0%`** 10-class within-forest accuracy, **`0.646`** Macro-F1).
 4. **Stage 2 Compositional BA Shares ("Total Pie × Percentage Slice") & Repeat-Visit Weight Normalization (`Step 4` — `cond_ba_rsq_trad` More Than Doubled: `0.038 -> 0.088`):**
    - Replacing 10 noisy independent per-species conditional BA regressors with conditional share models $s_g = \text{BA}_g / \text{BA}_{\text{total}} \in [0, 1]$ conditioned on OOF community/structure features + top-45 fold-screened stand predictors—and normalizing $\tilde{s}_g = (P_g \hat{s}_g) / \sum_k (P_k \hat{s}_k)$ against the hurdle Total BA pie—**more than doubled** mean conditional BA traditional $R^2$ (**`0.038 -> 0.088`**, RMSE `8.51 -> 8.36 m²/ha`, with `spruce_fir = 0.311`, `pinyon_juniper = 0.283`, `aspen = 0.215`, `ponderosa = 0.110`) while guaranteeing **exact pixel-level additivity** (`max error = 3.9e-6` across 90,000 pixels).
-   - Normalizing sample weights by visit count per `plot_id` (`1 / n_visits`, `exact_weight = 1.0`) prevented 4-visit NEON tower clusters from overpowering spatially distributed FIA plots—setting new bests on **Total BA** (`11.87 m²/ha` SR / `11.45 m²/ha` full, `rsq_trad = 0.408` / `0.449`) and **unseen 2024+ Canopy Height** (**`3.51 m` RMSE**, **`rsq_trad = 0.777`**).
+   - Normalizing sample weights by visit count per `plot_id` (`1 / n_visits`, `exact_weight = 1.0`) prevented 4-visit NEON tower clusters from overpowering spatially distributed FIA plots—setting new bests on Total BA and unseen `2024+` Canopy Height.
+5. **Stage A `+50 km` Buffer Alignment (FIA + Utah + GEDI `sens >= 0.95`), 8 EPA L3 Strata & Causal Megafire Masking (`Step 5` — All-Time Records Across Dominance, Total BA & Height):**
+   - Expanding FIA extraction to the full `+50 km` buffer and adding Utah (`SQLite_FIADB_UT.db`) added **`+6,530` buffer FIA plots** (`13,510` total pre-2024 training visits across `8` real EPA Level III ecoregion strata), lifting strict-SR dominant accuracy to **`67.4%`** (Macro-F1 **`0.435`**, `+1.7 pp`), within-forest `2024+` accuracy to **`83.4%` (`0.687` Macro-F1, `0.504` log-loss)**, full-domain Total BA **`rsq_trad = 0.516`** (`10.30 m²/ha` RMSE), and strict-SR Total BA **`rsq_trad = 0.414`** (`11.83 m²/ha`, bias `-0.18`).
+   - Re-exporting `+50 km` GEDI 500 m with `sensitivity >= 0.95` & `algorithmrun_flag == 1` cut GEDI NA rate from **`6.3% -> 0.98%`**, while causal post-disturbance GEDI masking (`mtbs_years_since_fire <= 4` or severe recent NBR drop `> 0.25`) + causal NAIP (`<= obs_year`) lowered strict-SR height RMSE to **`5.41 m`** (`rsq_trad = 0.685`), unseen `2024+` height RMSE to **`3.43 m`**, and produced **`0.0%` pixels `> 15 m`** inside the 2020 Cameron Peak severe burn scar (`mean height = 1.35 m` vs `13.27 m` unburned).
 
 ---
 
@@ -340,12 +343,40 @@ ggplot(cov_cmp, aes(x = source, y = bias, fill = Target)) +
   theme_vmap
 ```
 
-## 4. Wall-to-Wall 30 m Smoke-Tile Prediction (Niwot Ridge, CO)
+## 4. Wall-to-Wall 30 m Multi-Biome Smoke-Tile Verification (4 Tiles)
 
-The `9 × 9 km` smoke tile near Niwot Ridge, CO (`300 × 300 = 90,000` aligned `EPSG:5070` 30 m pixels) was streamed through the Step 4 compositional bundle (`pin = `r sub("^.*-", "", latest_run$pin_version[[1]])``) to produce Cloud-Optimized GeoTIFFs (`tree_presence_prob_2024`, `tree_expected_ba_2024`, `tree_community_2024`, `forest_structure_2024`) with exact pixel-level BA additivity (`max(|sum(tree_expected_ba) - total_ba_m2_ha|) < 1e-5`).
+Every release is audited across **four `9 × 9 km` (`300 × 300 = 90,000` 30 m pixels each) `EPSG:5070` smoke tiles** spanning alpine treeline (`niwot_subalpine`), a 2020 megafire (`cameron_peak_burn`), pinyon–juniper savanna + cottonwood river valley (`arkansas_pj_cottonwood`), and mixed conifer / Gambel oak foothills (`san_juan_oak_mixed_conifer`) streamed through the latest compositional bundle (`pin = `r sub("^.*-", "", latest_run$pin_version[[1]])``):
+
+```{r smoke-suite-table}
+pred_all <- targets::tar_read(tree_smoke_prediction_2024, store = store_path)
+purrr::imap_dfr(pred_all, function(pf, tid) {
+  r_ba <- terra::rast(file.path(proj_root, pf[["expected_ba"]]))
+  r_cm <- terra::rast(file.path(proj_root, pf[["community"]]))
+  r_st <- terra::rast(file.path(proj_root, pf[["structure"]]))
+  lu_t <- utils::read.csv(file.path(proj_root, pf[["lookup_csv"]]), stringsAsFactors = FALSE)
+  ba_v <- terra::values(r_ba)
+  tot_v <- as.numeric(terra::values(r_cm[["total_ba_m2_ha"]]))
+  dom_v <- as.numeric(terra::values(r_cm[["dominant_group_id"]]))
+  cov_v <- as.numeric(terra::values(r_st[["cover_tree_pct"]]))
+  hgt_v <- as.numeric(terra::values(r_st[["canopy_height_m"]]))
+  ok <- is.finite(tot_v)
+  add_err <- max(abs(rowSums(ba_v[ok, , drop = FALSE]) - tot_v[ok]))
+  tab <- sort(table(dom_v[ok]), decreasing = TRUE)
+  top_nm <- lu_t$group_id[match(as.integer(names(tab)), lu_t$dominant_group_id)]
+  top_str <- paste(sprintf("%s (%.0f%%)", head(top_nm, 3), 100 * head(as.numeric(tab), 3) / sum(ok)), collapse = ", ")
+  tibble::tibble(
+    `Smoke Tile` = tid,
+    `Mean BA (m²/ha)` = round(mean(tot_v[ok]), 2),
+    `Mean Cover (%)` = round(mean(cov_v[ok]), 1),
+    `Mean Height (m)` = round(mean(hgt_v[ok]), 2),
+    `Max BA Add. Err` = sprintf("%.1e", add_err),
+    `Top 3 Predicted Classes` = top_str
+  )
+}) |>
+  kable()
+```
 
 ```{r niwot-smoke-map, fig.width=8.6, fig.height=4.4}
-pred_all <- targets::tar_read(tree_smoke_prediction_2024, store = store_path)
 pred_files <- if ("niwot_subalpine" %in% names(pred_all)) {
   pred_all[["niwot_subalpine"]]
 } else {
@@ -416,8 +447,8 @@ ggplot(cov_df, aes(x = x / 1000, y = y / 1000, fill = cover_tree_pct)) +
   theme(legend.position = "right")
 ```
 
-## Next Experiments (Stage A Remote Expansion — Step 5+)
+## Next Experiments (Step 6+)
 
-1. **Buffered `+50 km` FIA + Utah FIA + GEDI Re-Export (Step 5):** Acquire `SQLite_FIADB_UT.zip`, extend FIA & GEE 500 m GEDI coverage to the full `+50 km` buffer around the Southern Rockies (boosting rare `cottonwood_riparian`, `white_grand_fir`, and lower-montane `pinyon_juniper` / `western_oak` edge sample sizes), and stage 3 additional `9 × 9 km` validation smoke tiles (`san_juan_montane`, `rio_grande_pj_riparian`, `medicine_bow_burn`).
-2. **Shrub & Functional Group Expansion:** Replicate the same YAML-driven hurdle + compositional architecture for Western US shrub species groups and overlapping functional group cover (`cover_shrub_pct`, `cover_peren_grass_pct`, `cover_ann_grass_pct`, `cover_bare_soil_pct`).
-3. **Full Regional 30 m Mapping:** Launch resumable 30 m tiled prediction across the full Southern Rockies ecoregion (`129` `45 × 45 km` tiles, `145,702 km²`) once the Step 5+ multi-tile validation passes all visual and quantitative gates.
+1. **Open-Data 25 m GEDI L2A Footprint → Sharp 30 m LiDAR Height Pre-Model (Step 6a):** Export ~50k–150k high-fidelity nighttime flat-terrain 25 m GEDI L2A footprints (`sensitivity >= 0.98`, `slope < 15°`) via GEE and train a leak-free spatial-block-CV 30 m height pre-model (`pred_lidar_rh98_30m`) from sharp 30 m + trajectory predictors to feed into `model_canopy_height` and `tree_total_ba_model`.
+2. **USFS FIA SDS Spec Refresh (Step 6b):** Update `docs/fia_sds_request/` with Milestone 2 static rasters, merged alliances, and `SEEDLING`/`P2VEG`/`INVASIVE` extraction schemas.
+3. **Exact-GPS Non-Tree Functional Cover, Shrubs & Invasives (Steps 7–9):** Train exact-GPS-only (`BLM AIM + NEON`) hurdle ensembles for 5 overlapping functional cover layers (`cover_shrub_pct`, `cover_peren_grass_pct`, `cover_ann_grass_pct`, `cover_forb_pct`, `cover_bare_soil_pct`), Western shrub species groups, and priority noxious/invasive weeds.

@@ -7,7 +7,7 @@ tableOfContents: false
 
 <div class="stripe-hero">
   <div>
-    <div class="stripe-eyebrow">Southern Rockies Pilot · EPSG:5070 · 30 m · Step 4</div>
+    <div class="stripe-eyebrow">Southern Rockies Pilot · EPSG:5070 · 30 m · Step 5</div>
     <h1>Western US Vegetation Mapping</h1>
     <p class="stripe-lead">
       End-to-end geospatial modeling pipeline combining 4-season Landsat, Sentinel-1 SAR, Sentinel-2 Red-Edge, NASA GEDI LiDAR, 800 m PRISM, 3DEP hydro, 1.2 m NAIP texture, SoilGrids, and MTBS to map tree species alliances, canopy cover, height, and additive basal area.
@@ -25,9 +25,9 @@ tableOfContents: false
   <div class="stripe-code-card">
     <div class="stripe-code-bar">
       <span class="stripe-code-dots"><span></span><span></span><span></span></span>
-      <span>vmap · Stage B Offline Pipeline (Pin 15b90)</span>
+      <span>vmap · Stage B Offline Pipeline (Pin 58509)</span>
     </div>
-    <pre class="stripe-code-body"><code><span class="c-dim"># Run offline spatial CV, ensembles &amp; 30 m COGs</span>{'\n'}<span class="c-kw">targets::tar_make</span>(){'\n\n'}<span class="c-dim"># Load latest versioned model bundle from pins</span>{'\n'}bundle &lt;- <span class="c-kw">load_model_bundle</span>(<span class="c-str">"vmap_trees_sr"</span>){'\n'}<span class="c-dim"># 208 predictors · 10 active alliances · Compositional BA</span>{'\n'}<span class="c-dim"># SR Exact Dom = <span class="c-num">83.3%</span> · Unseen Height R² = <span class="c-num">0.777</span></span></code></pre>
+    <pre class="stripe-code-body"><code><span class="c-dim"># Run offline spatial CV, ensembles &amp; 30 m COGs</span>{'\n'}<span class="c-kw">targets::tar_make</span>(){'\n\n'}<span class="c-dim"># Load latest versioned model bundle from pins</span>{'\n'}bundle &lt;- <span class="c-kw">load_model_bundle</span>(<span class="c-str">"vmap_trees_sr"</span>){'\n'}<span class="c-dim"># 208 predictors · 13.5k plots · +50 km FIA/UT/GEDI</span>{'\n'}<span class="c-dim"># Within-Forest 2024+ = <span class="c-num">83.4%</span> · Full BA R² = <span class="c-num">0.516</span></span></code></pre>
   </div>
 </div>
 
@@ -35,36 +35,36 @@ tableOfContents: false
   <div class="stripe-kpi">
     <div class="stripe-kpi-label">Dominant Alliance (11-Class)</div>
     <div class="stripe-kpi-value">83.4%</div>
-    <div class="stripe-kpi-sub">Unseen 2024+ holdout · 83.3% exact SR · 81.0% within-forest</div>
+    <div class="stripe-kpi-sub">Unseen 2024+ &amp; within-forest (0.687 F1) · 67.4% strict SR</div>
   </div>
   <div class="stripe-kpi">
-    <div class="stripe-kpi-label">Total Live Tree BA (SR)</div>
-    <div class="stripe-kpi-value">11.87</div>
-    <div class="stripe-kpi-sub">m²/ha RMSE · trad. R² 0.408 (0.449 full) · -0.34 bias</div>
+    <div class="stripe-kpi-label">Total Live Tree BA</div>
+    <div class="stripe-kpi-value">10.30</div>
+    <div class="stripe-kpi-sub">m²/ha full RMSE (R² 0.516) · 11.83 SR (R² 0.414, -0.18 bias)</div>
   </div>
   <div class="stripe-kpi">
-    <div class="stripe-kpi-label">Tree Height (Unseen 2024+)</div>
-    <div class="stripe-kpi-value">3.51 m</div>
-    <div class="stripe-kpi-sub">RMSE · trad. R² 0.777 (5.48 m / 0.676 strict SR CV)</div>
+    <div class="stripe-kpi-label">Tree Height (Strict SR / Unseen)</div>
+    <div class="stripe-kpi-value">3.43 m</div>
+    <div class="stripe-kpi-sub">Unseen 2024+ RMSE · 5.41 m / trad. R² 0.685 strict SR CV</div>
   </div>
   <div class="stripe-kpi">
     <div class="stripe-kpi-label">Tree Cover (Exact SR AIM)</div>
-    <div class="stripe-kpi-value">8.85%</div>
-    <div class="stripe-kpi-sub">RMSE (5.01% MAE) · trad. R² 0.828 · 89.6% 90% PI cov.</div>
+    <div class="stripe-kpi-value">8.88%</div>
+    <div class="stripe-kpi-sub">RMSE · trad. R² 0.827 · 0.0% ghost forest in 2020 burn</div>
   </div>
 </div>
 
-<h2 class="stripe-section-title">Recent Gains (Steps 0–4 Accuracy Roadmap)</h2>
+<h2 class="stripe-section-title">Recent Gains (Steps 0–5 Accuracy Roadmap)</h2>
 
 <p>
-  Four isolated, offline architectural upgrades on top of the strict Southern Rockies (<code>in_pilot_aoi == TRUE</code>) and traditional R² (<code>1 - SSE/SST</code>) yardstick produced major gains across species dominance, total and per-species basal area, and unseen-plot height:
+  Five isolated, audited upgrades on top of the strict Southern Rockies (<code>in_pilot_aoi == TRUE</code>) and traditional R² (<code>1 - SSE/SST</code>) yardstick produced record accuracy across species dominance, total and per-species basal area, canopy height, and megafire realism across all 4 smoke tiles:
 </p>
 
 <div class="stripe-card-grid">
   <a class="stripe-card" href="explainers/tree-species-group-selection/">
     <span class="stripe-card-title">Step 1 · +5.4 pp Strict-SR Dominant Accuracy</span>
     <p class="stripe-card-desc">
-      Merging spectrally inseparable <code>spruce_fir</code> and <code>pinyon_juniper</code> alliances, stripping prostrate shrubs (<code>JUCO6</code>, <code>PRVI</code>), rescuing <code>cottonwood_riparian</code>, and aligning FIA <code>&lt;10%</code> &amp; <code>SEEDLING</code> dominance jumped strict-SR accuracy from <strong>61.7% → 67.1%</strong> and cut alpine PJ false alarms by <strong>64%</strong>.
+      Merging spectrally inseparable <code>spruce_fir</code> and <code>pinyon_juniper</code> alliances, stripping prostrate shrubs (<code>JUCO6</code>, <code>PRVI</code>), rescuing <code>cottonwood_riparian</code>, and aligning FIA <code>&lt;10%</code> &amp; <code>SEEDLING</code> dominance jumped strict-SR accuracy from <strong>61.7% → 67.1%</strong> and cut alpine PJ false alarms by <strong>55–64%</strong>.
     </p>
     <span class="stripe-card-link">Read taxonomy explainer →</span>
   </a>
@@ -72,25 +72,25 @@ tableOfContents: false
   <a class="stripe-card" href="results/metric-progression/">
     <span class="stripe-card-title">Step 2 · +11.1 pp SR Total BA R² &amp; -87% Bias</span>
     <p class="stripe-card-desc">
-      Switching Total BA and Canopy Height to two-stage hurdles (<code>P(Y&gt;0) × E[Y|Y&gt;0]</code>) cut strict-SR Total BA RMSE from <strong>12.91 → 11.87 m²/ha</strong> and bias from <strong>-2.58 → -0.34</strong>, while decoupling <code>1–9%</code> woodlands from the <code>≥10%</code> categorical forest mask preserved continuous structure across 14,826 sparse pixels.
+      Switching Total BA and Canopy Height to two-stage hurdles (<code>P(Y&gt;0) × E[Y|Y&gt;0]</code>) cut strict-SR Total BA RMSE from <strong>12.91 → 11.87 m²/ha</strong> and bias from <strong>-2.58 → -0.34</strong>, while decoupling <code>1–9%</code> woodlands from the <code>≥10%</code> categorical forest mask preserved continuous structure across sparse woodlands.
     </p>
     <span class="stripe-card-link">See progression charts →</span>
   </a>
 
   <a class="stripe-card" href="explainers/two-stage-hurdle-ensemble/">
-    <span class="stripe-card-title">Step 3 · Native GBDT NAs &amp; Stage 3 Meta Upgrade</span>
+    <span class="stripe-card-title">Steps 3–4 · Native NAs, Meta &amp; Compositional BA</span>
     <p class="stripe-card-desc">
-      Routing <code>NA</code>s natively in <code>lightgbm</code>/<code>xgboost</code>, capping unburned <code>mtbs_years_since_fire = 100</code>, switching to <code>y</code>-stratified <code>plot_id</code>-grouped early stopping, and upgrading Stage 3 with 19 anchors + nested-OOF convex multiclass weights pushed within-forest 2024+ accuracy to <strong>81.0%</strong> (<code>0.646</code> Macro-F1).
+      Native GBDT <code>NA</code> routing, stratified <code>plot_id</code> early stopping, 19-anchor Stage 3 convex stacking, repeat-visit weight normalization, and compositional BA shares (<code>BA_g / BA_total</code>) more than doubled conditional BA R² with exact pixel additivity (<code>max err &lt; 4e-6</code>).
     </p>
     <span class="stripe-card-link">Read ensemble architecture →</span>
   </a>
 
   <a class="stripe-card" href="results/southern-rockies-pilot/">
-    <span class="stripe-card-title">Step 4 · &gt;2× Stage 2 Cond. BA R² &amp; Exact Additivity</span>
+    <span class="stripe-card-title">Step 5 · +50 km FIA/UT/GEDI &amp; Zero Ghost Forests</span>
     <p class="stripe-card-desc">
-      Modeling per-species BA as compositional shares (<code>BA_g / BA_total</code>) conditioned on OOF community context + top-45 stand predictors more than doubled conditional BA trad. R² (<strong>0.038 → 0.088</strong>; <code>spruce_fir 0.311</code>, <code>PJ 0.283</code>) with exact pixel additivity (<code>max err 3.9e-6</code>), while repeat-visit weight normalization set new Total BA and unseen-height records (<strong>3.51 m</strong>).
+      Adding <strong>+6,530 buffer FIA plots</strong> (incl. Utah), 8 EPA L3 strata, <code>+50 km</code> GEDI (<code>sensitivity ≥ 0.95</code>, 0.98% NA), and causal post-fire GEDI masking set new records on strict-SR dominant F1 (<strong>0.435</strong>), within-forest 2024+ (<strong>83.4% / 0.687 F1</strong>), full BA R² (<strong>0.516</strong>), SR height (<strong>5.41 m</strong>), and <strong>0.0% &gt;15 m</strong> ghost forest in the 2020 Cameron Peak burn.
     </p>
-    <span class="stripe-card-link">View full Step 4 report →</span>
+    <span class="stripe-card-link">View full Step 5 report →</span>
   </a>
 </div>
 

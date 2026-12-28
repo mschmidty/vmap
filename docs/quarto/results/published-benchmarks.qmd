@@ -35,7 +35,7 @@ sr_pres_roc <- mean(tc$per_group_summary$sr_roc_auc, na.rm = TRUE)
 sr_pres_pr <- mean(tc$per_group_summary$sr_pr_auc, na.rm = TRUE)
 ```
 
-This page compares **`vmap`'s out-of-fold 50 km spatial block CV accuracy** (pulled live from `_targets` after **Step 4**, reporting **strict Southern Rockies `in_pilot_aoi == TRUE`** metrics and **traditional $R^2 = 1 - \text{SSE}/\text{SST}$** alongside full `+50 km` buffer and unseen `2024+` temporal holdout results) against **published accuracy metrics reported in the literature** for major operational 30 m US vegetation products. External products are used strictly as accuracy reference benchmarks—never as training targets or predictors.
+This page compares **`vmap`'s out-of-fold 50 km spatial block CV accuracy** (pulled live from `_targets` after **Step 5**, reporting **strict Southern Rockies `in_pilot_aoi == TRUE`** metrics and **traditional $R^2 = 1 - \text{SSE}/\text{SST}$** alongside full `+50 km` buffer and unseen `2024+` temporal holdout results) against **published accuracy metrics reported in the literature** for major operational 30 m US vegetation products. External products are used strictly as accuracy reference benchmarks—never as training targets or predictors.
 
 > **Apples-to-Apples Caveats**
 >
@@ -194,7 +194,7 @@ tibble::tibble(
   `Published / CV Metric` = c(
     sprintf("RMSE = %.2f m²/ha | MAE = %.2f | R² = %.3f | bias = %+.2f", tc$total_ba_metrics_sr$rmse, tc$total_ba_metrics_sr$mae, tc$total_ba_metrics_sr$rsq_trad, tc$total_ba_metrics_sr$bias),
     sprintf("RMSE = %.2f m²/ha | MAE = %.2f | R² = %.3f | bias = %+.2f", tc$total_ba_metrics$rmse, tc$total_ba_metrics$mae, tc$total_ba_metrics$rsq_trad, tc$total_ba_metrics$bias),
-    sprintf("Mean RMSE = %.2f m²/ha | Mean R² = %.3f (spruce_fir 0.311, PJ 0.283, aspen 0.215)", ens_ba$mean_rmse, ens_ba$mean_rsq_trad),
+    sprintf("Mean RMSE = %.2f m²/ha | Mean R² = %.3f (9-group core 0.120; spruce_fir 0.299, PJ 0.284, aspen 0.236)", ens_ba$mean_rmse, ens_ba$mean_rsq_trad),
     "No pixel-level BA RMSE/R² reported (validated at state totals)",
     "Plot-level R² modest at 30 m; r > 0.74 (R² > 0.55) at stand/hex scale"
   ),
