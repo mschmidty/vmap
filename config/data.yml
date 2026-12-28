@@ -170,6 +170,10 @@ data_sources:
     shots_years: [2019, 2020, 2021, 2022]
     shots_per_tile_year: 120
     shots_workers: 12
+  nlcd:
+    wcs_url: "https://www.mrlc.gov/geoserver/mrlc_download/wcs"
+    landcover_id: "mrlc_download__NLCD_2021_Land_Cover_L48"
+    impervious_id: "mrlc_download__NLCD_2021_Impervious_L48"
 
 terra:
   memfrac: 0.6

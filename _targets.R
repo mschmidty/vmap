@@ -810,6 +810,7 @@ list(
               has_lidar_premodel = !is.null(model_lidar_rh98_30m),
               smooth_forest_probs = use_smooth,
               water_barren_gate = TRUE,
+              developed_gate = TRUE,
               non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh
             )
           ),

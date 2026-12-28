@@ -408,6 +408,25 @@ build_covariate_stack_tile <- function(
   }
   paths <- c(paths, naip = naip_path)
 
+  nlcd_cfg <- config$data_sources$nlcd
+  if (!is.null(nlcd_cfg)) {
+    nlcd_target <- file.path(out_dir, "nlcd_developed_30m.tif")
+    nlcd_ok <- file.exists(nlcd_target) &&
+      all(nlcd_developed_feature_names() %in% names(terra::rast(nlcd_target)))
+    nlcd_path <- if (nlcd_ok) {
+      nlcd_target
+    } else {
+      build_nlcd_developed_tile(
+        template_grid = template_grid,
+        out_path = nlcd_target,
+        wcs_url = nlcd_cfg$wcs_url,
+        landcover_id = nlcd_cfg$landcover_id,
+        impervious_id = nlcd_cfg$impervious_id
+      )
+    }
+    paths <- c(paths, nlcd = nlcd_path)
+  }
+
   purrr::walk(paths, function(p) {
     assert_grid_aligned(terra::rast(p), template_grid, check_extent = TRUE)
   })
@@ -519,6 +538,9 @@ predict_tree_species_tile <- function(
   lidar_height_model = NULL,
   smooth_forest_probs = TRUE,
   water_barren_gate = TRUE,
+  developed_gate = TRUE,
+  developed_classes = c(22L, 23L, 24L),
+  developed_impervious_thresh = 20,
   aoi_mask = NULL,
   file_tag = NULL,
   compute_species_intervals = TRUE,
@@ -814,6 +836,8 @@ predict_tree_species_tile <- function(
   id_map <- stats::setNames(c(0L, canon_ids), c("non_forest", group_ids))
   has_wb_bands <- isTRUE(water_barren_gate) &&
     all(c("ls_ndvi", "ls_green", "ls_swir1") %in% names(r_in))
+  has_dev_bands <- isTRUE(developed_gate) &&
+    any(nlcd_developed_feature_names() %in% names(r_in))
   fmask_thresh <- if (!is.null(forest_mask_model)) {
     as.numeric(forest_mask_model$prob_threshold %||% 0.5)
   } else {
@@ -954,7 +978,7 @@ predict_tree_species_tile <- function(
       max_p <- apply(p_sub, 1L, max)
       tot_ba_sum <- rowSums(b_sub)
 
-      # Sharp 30 m physical water / bare-rock / snow gate
+      # Sharp 30 m physical water / bare-rock / snow + NLCD urban/developed gate
       is_wb <- if (has_wb_bands) {
         nd_v <- as.numeric(valid_df$ls_ndvi)
         gr_v <- as.numeric(valid_df$ls_green)
@@ -964,6 +988,16 @@ predict_tree_species_tile <- function(
       } else {
         rep(FALSE, length(valid_idx))
       }
+      is_dev <- if (has_dev_bands) {
+        is_developed_pixel(
+          valid_df,
+          classes = developed_classes,
+          min_impervious_pct = developed_impervious_thresh
+        )
+      } else {
+        rep(FALSE, length(valid_idx))
+      }
+      is_nonveg <- is_wb | is_dev
 
       p_forest <- if (!is.null(forest_mask_model)) {
         pf <- predict_forest_mask_df(
@@ -972,7 +1006,7 @@ predict_tree_species_tile <- function(
           hydrated = hydrated_fmask,
           num_threads = num_threads
         )
-        ifelse(is_wb, 0.0, pf)
+        ifelse(is_nonveg, 0.0, pf)
       } else {
         NULL
       }
@@ -1020,16 +1054,16 @@ predict_tree_species_tile <- function(
         )
       }
 
-      # Apply sharp 30 m forest/non-forest + water/barren ONE-WAY gate
-      # When community_meta_model is forest_only, forest_mask_model + water/barren
+      # Apply sharp 30 m forest/non-forest + water/barren/developed ONE-WAY gate
+      # When community_meta_model is forest_only, forest_mask_model + nonveg gate
       # solely own the forest/non-forest boundary while meta owns P(species | forest).
       is_decoupled <- !is.null(community_meta_model) &&
         isTRUE(community_meta_model$forest_only)
       if (!is.null(p_forest)) {
-        is_for <- !is_wb & (dom_id != 0L) & (p_forest >= fmask_thresh)
+        is_for <- !is_nonveg & (dom_id != 0L) & (p_forest >= fmask_thresh)
         dom_id[!is_for] <- 0L
         dom_prob[!is_for] <- ifelse(
-          is_wb[!is_for],
+          is_nonveg[!is_for],
           1.0,
           if (is_decoupled) {
             1 - p_forest[!is_for]
@@ -1038,32 +1072,33 @@ predict_tree_species_tile <- function(
           }
         )
       } else {
-        is_for <- !is_wb & (dom_id != 0L)
+        is_for <- !is_nonveg & (dom_id != 0L)
         dom_id[!is_for] <- 0L
-        dom_prob[is_wb] <- 1.0
+        dom_prob[is_nonveg] <- 1.0
       }
 
       # Continuous structure & BA rasters are gated ONLY by the physical
-      # water/barren gate (`is_wb`) and their own P(Y > 0) hurdle probabilities,
-      # preserving nonzero cover, height, and BA in sparse 1%-9% woodlands while
-      # reserving the >=10% `forest_mask_model` strictly for categorical `dominant_group_id = 0`.
+      # water/barren/developed gate (`is_nonveg`) and their own P(Y > 0) hurdle
+      # probabilities, preserving nonzero cover, height, and BA in sparse 1%-9%
+      # woodlands while reserving the >=10% `forest_mask_model` strictly for
+      # categorical `dominant_group_id = 0`.
       if (write_struct) {
         s_col <- 1L
         if (!is.null(cov_pred)) {
-          cov_v <- ifelse(is_wb, 0.0, cov_pred$.pred)
+          cov_v <- ifelse(is_nonveg, 0.0, cov_pred$.pred)
           struct_mat[valid_idx, s_col] <- cov_v
           struct_mat[valid_idx, s_col + 1L] <- ifelse(
-            is_wb,
+            is_nonveg,
             0.0,
             cov_pred$.pred_width
           )
           s_col <- s_col + 2L
         }
         if (!is.null(hgt_pred)) {
-          hgt_v <- ifelse(is_wb, 0.0, hgt_pred$.pred)
+          hgt_v <- ifelse(is_nonveg, 0.0, hgt_pred$.pred)
           struct_mat[valid_idx, s_col] <- hgt_v
           struct_mat[valid_idx, s_col + 1L] <- ifelse(
-            is_wb,
+            is_nonveg,
             0.0,
             hgt_pred$.pred_width
           )
@@ -1071,16 +1106,16 @@ predict_tree_species_tile <- function(
       }
 
       if (!is.null(tot_ba_direct)) {
-        tot_ba_final <- ifelse(is_wb, 0.0, tot_ba_direct)
+        tot_ba_final <- ifelse(is_nonveg, 0.0, tot_ba_direct)
         scale_vec <- ifelse(
-          is_wb | tot_ba_sum <= 0,
+          is_nonveg | tot_ba_sum <= 0,
           0.0,
           tot_ba_final / tot_ba_sum
         )
         ba_mat[valid_idx, ] <- b_sub * scale_vec
       } else {
-        tot_ba_final <- ifelse(is_wb, 0.0, tot_ba_sum)
-        ba_mat[valid_idx, ] <- ifelse(is_wb, 0.0, b_sub)
+        tot_ba_final <- ifelse(is_nonveg, 0.0, tot_ba_sum)
+        ba_mat[valid_idx, ] <- ifelse(is_nonveg, 0.0, b_sub)
       }
       mean_w <- if (isTRUE(compute_species_intervals)) {
         rowMeans(w_sub)

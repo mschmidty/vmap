@@ -642,6 +642,7 @@ predict_tile_from_pin <- function(
   compute_species_intervals = is.null(tile_id),
   smooth_forest_probs = NULL,
   water_barren_gate = NULL,
+  developed_gate = TRUE,
   num_threads = 8L,
   block_nrows = 250L
 ) {
@@ -700,6 +701,7 @@ predict_tile_from_pin <- function(
     lidar_height_model = bundle$lidar_height_model,
     smooth_forest_probs = use_smooth,
     water_barren_gate = use_water_gate,
+    developed_gate = isTRUE(developed_gate),
     aoi_mask = aoi_mask,
     file_tag = file_tag,
     compute_species_intervals = isTRUE(compute_species_intervals),
@@ -720,6 +722,7 @@ predict_tile_from_pin <- function(
         has_forest_mask = has_forest_mask,
         smooth_forest_probs = use_smooth,
         water_barren_gate = use_water_gate,
+        developed_gate = isTRUE(developed_gate),
         non_forest_prob_thresh = non_forest_thresh,
         compute_species_intervals = isTRUE(compute_species_intervals)
       )
