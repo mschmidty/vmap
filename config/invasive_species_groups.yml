@@ -1,0 +1,176 @@
+# Western US noxious & invasive grass/forb species-group taxonomy (11 Western states)
+# Schema matches config/tree_species_groups.yml & config/shrub_species_groups.yml
+# (lifeform: invasive_herb) so load_tree_species_groups() and
+# build_cover_species_targets() parse it directly.
+
+lifeform: invasive_herb
+
+groups:
+  - id: cheatgrass
+    code: 1
+    color: "#dc2626"
+    label: "Cheatgrass (Bromus tectorum)"
+    functional_class: invasive_grass
+    rollup: false
+    species_codes: [BRTE, BRTEG]
+    scientific_names: ["Bromus tectorum"]
+    genera: []
+
+  - id: invasive_brome
+    code: 2
+    color: "#ea580c"
+    label: "Smooth / Japanese / field brome"
+    functional_class: invasive_grass
+    rollup: false
+    species_codes: [BRIN2, BRAR5, BRJA, BRDI3, BRRU2, BRMO2, BRST2]
+    scientific_names:
+      [
+        "Bromus inermis",
+        "Bromus arvensis",
+        "Bromus japonicus",
+        "Bromus diandrus",
+        "Bromus rubens",
+        "Bromus hordeaceus",
+        "Bromus sterilis",
+      ]
+    genera: []
+
+  - id: medusahead_ventenata
+    code: 3
+    color: "#991b1b"
+    label: "Medusahead / ventenata"
+    functional_class: invasive_grass
+    rollup: false
+    species_codes: [TACA8, VEDU]
+    scientific_names: ["Taeniatherum caput-medusae", "Ventenata dubia"]
+    genera: [Taeniatherum, Ventenata]
+
+  - id: halogeton_russian_thistle
+    code: 4
+    color: "#d97706"
+    label: "Halogeton / Russian thistle"
+    functional_class: invasive_forb
+    rollup: false
+    species_codes: [HAGL, SATR12, SAKA, SACO8, SAPA8, SAIB, SALSO]
+    scientific_names:
+      [
+        "Halogeton glomeratus",
+        "Salsola tragus",
+        "Salsola kali",
+        "Salsola collina",
+        "Salsola paulsenii",
+      ]
+    genera: [Halogeton, Salsola]
+
+  - id: invasive_annual_mustard
+    code: 5
+    color: "#eab308"
+    label: "Invasive annual mustards (alyssum / tumble mustard / flixweed)"
+    functional_class: invasive_forb
+    rollup: false
+    species_codes: [ALDE, ALAL3, ALSI8, ALYSS, SIAL2, DESO2, LEPE2, LELA2, THAR5, CHDO, CHTE2]
+    scientific_names:
+      [
+        "Alyssum desertorum",
+        "Alyssum alyssoides",
+        "Alyssum simplex",
+        "Sisymbrium altissimum",
+        "Descurainia sophia",
+        "Lepidium perfoliatum",
+        "Lepidium latifolium",
+        "Thlaspi arvense",
+        "Chorispora tenella",
+      ]
+    genera: [Alyssum, Sisymbrium]
+    exclude_species_codes: [DEPI, LEDE, LEMO2, LEAL4, LECR12, LEVI3]
+
+  - id: bur_buttercup
+    code: 6
+    color: "#f59e0b"
+    label: "Bur buttercup (Ceratocephala testiculata)"
+    functional_class: invasive_forb
+    rollup: false
+    species_codes: [CETE5]
+    scientific_names: ["Ceratocephala testiculata", "Ranunculus testiculatus"]
+    genera: [Ceratocephala]
+
+  - id: redstem_filaree
+    code: 7
+    color: "#ec4899"
+    label: "Redstem filaree (Erodium cicutarium)"
+    functional_class: invasive_forb
+    rollup: false
+    species_codes: [ERCI6, ERCIC]
+    scientific_names: ["Erodium cicutarium"]
+    genera: []
+
+  - id: invasive_thistle
+    code: 8
+    color: "#9333ea"
+    label: "Canada / musk / bull / Scotch thistle"
+    functional_class: invasive_forb
+    rollup: false
+    species_codes: [CIAR4, CANU4, CRNU, CIVU, ONAC]
+    scientific_names:
+      [
+        "Cirsium arvense",
+        "Carduus nutans",
+        "Cirsium vulgare",
+        "Onopordum acanthium",
+      ]
+    genera: [Carduus, Onopordum]
+
+  - id: kochia
+    code: 9
+    color: "#b45309"
+    label: "Kochia (Bassia scoparia)"
+    functional_class: invasive_forb
+    rollup: false
+    species_codes: [BASC5, KOSC]
+    scientific_names: ["Bassia scoparia", "Kochia scoparia"]
+    genera: []
+
+  - id: knapweed
+    code: 10
+    color: "#c026d3"
+    label: "Spotted / diffuse / Russian knapweed / starthistle"
+    functional_class: invasive_forb
+    rollup: false
+    species_codes: [CEST8, CESTM, CEBI2, CEMA4, CEDI3, CESO3, ACRE3, RHRE3]
+    scientific_names:
+      [
+        "Centaurea stoebe",
+        "Centaurea maculosa",
+        "Centaurea diffusa",
+        "Centaurea solstitialis",
+        "Acroptilon repens",
+        "Rhaponticum repens",
+      ]
+    genera: [Acroptilon, Rhaponticum]
+
+  - id: leafy_spurge
+    code: 11
+    color: "#65a30d"
+    label: "Leafy / myrtle spurge"
+    functional_class: invasive_forb
+    rollup: false
+    species_codes: [EUES, EUMY2]
+    scientific_names: ["Euphorbia esula", "Euphorbia myrsinites"]
+    genera: []
+
+  - id: toadflax_mullein_houndstongue
+    code: 12
+    color: "#7c3aed"
+    label: "Dalmatian / yellow toadflax / mullein / houndstongue"
+    functional_class: invasive_forb
+    rollup: false
+    species_codes: [LIDA, LIVU2, CYOF, VETH, HYPE]
+    scientific_names:
+      [
+        "Linaria dalmatica",
+        "Linaria vulgaris",
+        "Cynoglossum officinale",
+        "Verbascum thapsus",
+        "Hypericum perforatum",
+      ]
+    genera: [Linaria, Cynoglossum]

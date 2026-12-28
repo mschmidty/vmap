@@ -340,4 +340,82 @@ test_that("build_cover_species_targets and fit_cover_species_group fit shrub hur
   expect_true(all(c_vals[seq_len(half)] > 0))
   expect_true(all(p_vals[seq.int(half + 1L, nc)] == 0))
   expect_true(all(c_vals[seq.int(half + 1L, nc)] == 0))
+
+  # Verify invasive taxonomy YAML & invasive tile COG outputs (native DEPI excluded)
+  inv_gd <- load_tree_species_groups(
+    testthat::test_path("..", "..", "config", "invasive_species_groups.yml")
+  )
+  expect_true(all(
+    c("cheatgrass", "invasive_thistle", "halogeton_russian_thistle") %in%
+      inv_gd$group_id
+  ))
+  inv_sp <- dplyr::bind_rows(
+    tibble::tibble(
+      source = pts$source[sage_idx],
+      source_plot_id = pts$source_plot_id[sage_idx],
+      obs_year = pts$obs_year[sage_idx],
+      species_code = "BRTE",
+      scientific_name = "Bromus tectorum",
+      presence = 1L,
+      cover_pct = 12
+    ),
+    tibble::tibble(
+      source = pts$source[1:5],
+      source_plot_id = pts$source_plot_id[1:5],
+      obs_year = pts$obs_year[1:5],
+      species_code = "DEPI",
+      scientific_name = "Descurainia pinnata",
+      presence = 1L,
+      cover_pct = 8
+    )
+  )
+  inv_tgts <- build_cover_species_targets(
+    plots_sf = pts,
+    species_tbl = inv_sp,
+    group_defs = inv_gd,
+    min_plots_presence = 10L,
+    col_prefix = "inv_cov_"
+  )
+  expect_equal(inv_tgts$active_groups$group_id, "cheatgrass")
+
+  inv_splits <- attach_cover_species_targets_to_splits(
+    splits,
+    inv_tgts$plot_targets
+  )
+  im <- fit_cover_species_group(
+    splits_obj = inv_splits,
+    group_id = "cheatgrass",
+    target_col = "inv_cov_cheatgrass",
+    predictor_cols = c("ls_ndvi", "elev_m"),
+    engines = c("ranger", "lightgbm"),
+    num_trees = 25L,
+    seed = 99L,
+    num_threads = 2L
+  )
+  out_inv <- predict_tree_species_tile(
+    cov_stack = r_stack,
+    group_models = list(gm),
+    group_defs = gdefs,
+    year = 2024L,
+    out_dir = tmp_dir,
+    invasive_group_models = list(im),
+    invasive_group_defs = inv_gd,
+    water_barren_gate = FALSE,
+    developed_gate = TRUE,
+    smooth_forest_probs = FALSE,
+    num_threads = 2L
+  )
+  expect_true(all(
+    c(
+      "invasive_presence_prob",
+      "invasive_expected_cover",
+      "invasive_lookup_csv"
+    ) %in%
+      names(out_inv)
+  ))
+  r_ic <- terra::rast(out_inv[["invasive_expected_cover"]])
+  expect_true(assert_grid_aligned(r_ic, tpl, check_extent = TRUE))
+  ic_vals <- terra::values(r_ic, mat = FALSE)
+  expect_true(all(ic_vals[seq_len(half)] > 0))
+  expect_true(all(ic_vals[seq.int(half + 1L, nc)] == 0))
 })

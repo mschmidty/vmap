@@ -202,8 +202,12 @@ list(
   tar_target(raw_model_config, yaml::read_yaml(model_config_file)),
   tar_target(
     model_config,
-    raw_model_config[setdiff(names(raw_model_config), "registry")]
+    raw_model_config[setdiff(
+      names(raw_model_config),
+      c("registry", "invasive_species")
+    )]
   ),
+  tar_target(invasive_config, raw_model_config$invasive_species),
   tar_target(registry_config, raw_model_config$registry),
 
   # Tracked staged inputs from Stage A (_targets_data.R)
@@ -556,6 +560,71 @@ list(
     shrub_group_summary,
     if (length(shrub_group_models) > 0L) {
       summarize_cover_species_metrics(shrub_group_models)
+    } else {
+      NULL
+    }
+  ),
+  # Step 9: Exact-GPS noxious & invasive grasses/forbs (presence + foliar cover hurdle)
+  tar_target(
+    invasive_groups_config_file,
+    invasive_config$groups_config,
+    format = "file"
+  ),
+  tar_target(
+    invasive_group_defs,
+    load_tree_species_groups(invasive_groups_config_file)
+  ),
+  tar_target(
+    invasive_group_targets,
+    build_cover_species_targets(
+      plots_sf = tree_pilot_plots,
+      species_tbl = harmonized_plots$species,
+      group_defs = invasive_group_defs,
+      min_plots_presence = as.integer(
+        invasive_config$min_plots_presence %||% 40L
+      ),
+      col_prefix = "inv_cov_"
+    )
+  ),
+  tar_target(
+    active_invasive_groups,
+    if (isTRUE(invasive_config$enabled)) {
+      invasive_group_targets$active_groups$group_id
+    } else {
+      character()
+    }
+  ),
+  tar_target(
+    invasive_shared_splits,
+    attach_cover_species_targets_to_splits(
+      tree_shared_splits_lidar,
+      invasive_group_targets$plot_targets
+    )
+  ),
+  tar_target(
+    invasive_group_models,
+    fit_cover_species_group(
+      splits_obj = invasive_shared_splits,
+      group_id = active_invasive_groups,
+      target_col = paste0("inv_cov_", active_invasive_groups),
+      predictor_cols = c(
+        tree_sharp_traj_predictor_cols,
+        if (!is.null(model_lidar_rh98_30m)) "pred_lidar_rh98_30m"
+      ),
+      engines = unlist(model_config$tree_species$engines),
+      ensemble_method = model_config$tree_species$ensemble_method,
+      normalize_visits = isTRUE(invasive_config$normalize_visits %||% TRUE),
+      num_trees = as.integer(model_config$tree_species$num_trees),
+      seed = model_config$seed,
+      num_threads = 8L
+    ),
+    pattern = map(active_invasive_groups),
+    iteration = "list"
+  ),
+  tar_target(
+    invasive_group_summary,
+    if (length(invasive_group_models) > 0L) {
+      summarize_cover_species_metrics(invasive_group_models)
     } else {
       NULL
     }
@@ -925,6 +994,12 @@ list(
             NULL
           },
           shrub_group_defs = shrub_group_defs,
+          invasive_group_models = if (length(invasive_group_models) > 0L) {
+            invasive_group_models
+          } else {
+            NULL
+          },
+          invasive_group_defs = invasive_group_defs,
           smooth_forest_probs = use_smooth,
           file_tag = paste0(tag_prefix, "_", short_ver)
         )
@@ -999,6 +1074,12 @@ list(
           NULL
         },
         shrub_group_summary = shrub_group_summary,
+        invasive_group_models = if (length(invasive_group_models) > 0L) {
+          invasive_group_models
+        } else {
+          NULL
+        },
+        invasive_group_summary = invasive_group_summary,
         community_eval = tree_community_eval,
         model_config = model_config,
         data_files = c(

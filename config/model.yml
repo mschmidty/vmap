@@ -90,12 +90,18 @@ shrub_species:
   min_plots_presence: 40
   normalize_visits: true
 
+invasive_species:
+  enabled: true
+  groups_config: "config/invasive_species_groups.yml"
+  min_plots_presence: 40
+  normalize_visits: true
+
 registry:
   enabled: true
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "Step 8: Exact-GPS Western Shrub Species Groups (15 Alliances, Hurdle Presence + Foliar Cover)"
+  run_label: "Step 9: Exact-GPS Noxious & Invasive Grasses/Forbs (9 Active Groups, Hurdle Presence + Cover)"
   max_versions: 10
 
 terra:

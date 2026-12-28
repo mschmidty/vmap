@@ -55,6 +55,8 @@ register_model_run <- function(
   functional_cover_models = NULL,
   shrub_group_models = NULL,
   shrub_group_summary = NULL,
+  invasive_group_models = NULL,
+  invasive_group_summary = NULL,
   community_eval,
   model_config,
   data_files = character(),
@@ -455,6 +457,64 @@ register_model_run <- function(
       round(mean(shrub_group_summary$sr_rsq_trad, na.rm = TRUE), 4)
     } else {
       NA_real_
+    },
+    inv_sp_roc_auc = if (
+      !is.null(invasive_group_summary) &&
+        "roc_auc" %in% names(invasive_group_summary)
+    ) {
+      round(mean(invasive_group_summary$roc_auc, na.rm = TRUE), 4)
+    } else {
+      NA_real_
+    },
+    inv_sp_pr_auc = if (
+      !is.null(invasive_group_summary) &&
+        "pr_auc" %in% names(invasive_group_summary)
+    ) {
+      round(mean(invasive_group_summary$pr_auc, na.rm = TRUE), 4)
+    } else {
+      NA_real_
+    },
+    inv_sp_rmse = if (
+      !is.null(invasive_group_summary) &&
+        "rmse" %in% names(invasive_group_summary)
+    ) {
+      round(mean(invasive_group_summary$rmse, na.rm = TRUE), 3)
+    } else {
+      NA_real_
+    },
+    inv_sp_rsq_trad = if (
+      !is.null(invasive_group_summary) &&
+        "rsq_trad" %in% names(invasive_group_summary)
+    ) {
+      round(mean(invasive_group_summary$rsq_trad, na.rm = TRUE), 4)
+    } else {
+      NA_real_
+    },
+    cheatgrass_roc_auc = if (
+      !is.null(invasive_group_summary) &&
+        "cheatgrass" %in% invasive_group_summary$group_id
+    ) {
+      round(
+        invasive_group_summary$roc_auc[
+          invasive_group_summary$group_id == "cheatgrass"
+        ][[1L]],
+        4
+      )
+    } else {
+      NA_real_
+    },
+    cheatgrass_rsq_trad = if (
+      !is.null(invasive_group_summary) &&
+        "cheatgrass" %in% invasive_group_summary$group_id
+    ) {
+      round(
+        invasive_group_summary$rsq_trad[
+          invasive_group_summary$group_id == "cheatgrass"
+        ][[1L]],
+        4
+      )
+    } else {
+      NA_real_
     }
   )
 
@@ -478,6 +538,12 @@ register_model_run <- function(
       NULL
     },
     shrub_group_summary = shrub_group_summary,
+    invasive_group_models = if (!is.null(invasive_group_models)) {
+      purrr::map(invasive_group_models, strip_preds)
+    } else {
+      NULL
+    },
+    invasive_group_summary = invasive_group_summary,
     community_summary = list(
       dominant_method = community_eval$dominant_method,
       dominant_metrics = community_eval$dominant_metrics,
@@ -621,7 +687,13 @@ register_model_run <- function(
     sr_shrub_sp_roc_auc = metrics_summary$sr_shrub_sp_roc_auc,
     sr_shrub_sp_pr_auc = metrics_summary$sr_shrub_sp_pr_auc,
     sr_shrub_sp_rmse = metrics_summary$sr_shrub_sp_rmse,
-    sr_shrub_sp_rsq_trad = metrics_summary$sr_shrub_sp_rsq_trad
+    sr_shrub_sp_rsq_trad = metrics_summary$sr_shrub_sp_rsq_trad,
+    inv_sp_roc_auc = metrics_summary$inv_sp_roc_auc,
+    inv_sp_pr_auc = metrics_summary$inv_sp_pr_auc,
+    inv_sp_rmse = metrics_summary$inv_sp_rmse,
+    inv_sp_rsq_trad = metrics_summary$inv_sp_rsq_trad,
+    cheatgrass_roc_auc = metrics_summary$cheatgrass_roc_auc,
+    cheatgrass_rsq_trad = metrics_summary$cheatgrass_rsq_trad
   )
 
   # Append to CSV ledger cleanly (skipping duplicate pin_version)
@@ -843,6 +915,7 @@ predict_tile_from_pin <- function(
     lidar_height_model = bundle$lidar_height_model,
     functional_cover_models = bundle$functional_cover_models,
     shrub_group_models = bundle$shrub_group_models,
+    invasive_group_models = bundle$invasive_group_models,
     smooth_forest_probs = use_smooth,
     water_barren_gate = use_water_gate,
     developed_gate = isTRUE(developed_gate),
