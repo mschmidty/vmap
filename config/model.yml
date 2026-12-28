@@ -84,12 +84,18 @@ functional_cover:
   feedback_into_tree_mask: false
   feedback_cols: [cover_shrub_pct, cover_bare_soil_pct]
 
+shrub_species:
+  enabled: true
+  groups_config: "config/shrub_species_groups.yml"
+  min_plots_presence: 40
+  normalize_visits: true
+
 registry:
   enabled: true
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "Step 7: Exact-GPS Functional Cover (5 Layers + NEON DP1.10058.001) & NLCD Developed Screen"
+  run_label: "Step 8: Exact-GPS Western Shrub Species Groups (15 Alliances, Hurdle Presence + Foliar Cover)"
   max_versions: 10
 
 terra:

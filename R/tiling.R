@@ -518,6 +518,7 @@ run_regional_prediction <- function(
         forest_mask_model = model_bundle$forest_mask_model,
         lidar_height_model = model_bundle$lidar_height_model,
         functional_cover_models = model_bundle$functional_cover_models,
+        shrub_group_models = model_bundle$shrub_group_models,
         smooth_forest_probs = use_smooth,
         water_barren_gate = use_water_gate,
         aoi_mask = aoi_sf,

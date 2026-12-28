@@ -3200,6 +3200,7 @@ predict_structural_ensemble_df <- function(
   new_df,
   hydrated = NULL,
   compute_intervals = TRUE,
+  return_prob = FALSE,
   num_threads = NULL
 ) {
   preds_in <- new_df[, struct_model$predictor_cols, drop = FALSE]
@@ -3309,12 +3310,20 @@ predict_structural_ensemble_df <- function(
     p_hi <- na_v
     p_w <- na_v
   }
-  tibble::tibble(
+  out_tbl <- tibble::tibble(
     .pred = p_ens,
     .pred_lower = p_lo,
     .pred_upper = p_hi,
     .pred_width = p_w
   )
+  if (isTRUE(return_prob)) {
+    out_tbl$.pred_prob <- if (is_hurdle) {
+      p1_ens
+    } else {
+      rep(NA_real_, nrow(x_new))
+    }
+  }
+  out_tbl
 }
 
 #' Fit a sharp 30 m binary Forest vs. Non-Forest mask ensemble

@@ -53,6 +53,8 @@ register_model_run <- function(
   forest_mask_model = NULL,
   lidar_height_model = NULL,
   functional_cover_models = NULL,
+  shrub_group_models = NULL,
+  shrub_group_summary = NULL,
   community_eval,
   model_config,
   data_files = character(),
@@ -62,6 +64,18 @@ register_model_run <- function(
   run_label = NULL,
   max_versions = 10L
 ) {
+  slim_rec <- function(rec) {
+    if (is.null(rec) || !is.list(rec)) {
+      return(rec)
+    }
+    list(
+      var_info = rec$var_info,
+      steps = lapply(rec$steps, function(st) {
+        st$terms <- NULL
+        st
+      })
+    )
+  }
   strip_preds <- function(obj) {
     if (is.null(obj) || !is.list(obj)) {
       return(obj)
@@ -70,6 +84,15 @@ register_model_run <- function(
     obj$temporal_predictions <- NULL
     obj$train_oof_preds <- NULL
     obj$temporal_preds <- NULL
+    if ("final_recipe" %in% names(obj)) {
+      obj$final_recipe <- slim_rec(obj$final_recipe)
+    }
+    if ("final_stage1_recipe" %in% names(obj)) {
+      obj$final_stage1_recipe <- slim_rec(obj$final_stage1_recipe)
+    }
+    if ("final_stage2_recipe" %in% names(obj)) {
+      obj$final_stage2_recipe <- slim_rec(obj$final_stage2_recipe)
+    }
     obj
   }
 
@@ -400,7 +423,39 @@ register_model_run <- function(
         "rsq_trad"
       ),
       4
-    )
+    ),
+    sr_shrub_sp_roc_auc = if (
+      !is.null(shrub_group_summary) &&
+        "sr_roc_auc" %in% names(shrub_group_summary)
+    ) {
+      round(mean(shrub_group_summary$sr_roc_auc, na.rm = TRUE), 4)
+    } else {
+      NA_real_
+    },
+    sr_shrub_sp_pr_auc = if (
+      !is.null(shrub_group_summary) &&
+        "sr_pr_auc" %in% names(shrub_group_summary)
+    ) {
+      round(mean(shrub_group_summary$sr_pr_auc, na.rm = TRUE), 4)
+    } else {
+      NA_real_
+    },
+    sr_shrub_sp_rmse = if (
+      !is.null(shrub_group_summary) &&
+        "sr_rmse" %in% names(shrub_group_summary)
+    ) {
+      round(mean(shrub_group_summary$sr_rmse, na.rm = TRUE), 3)
+    } else {
+      NA_real_
+    },
+    sr_shrub_sp_rsq_trad = if (
+      !is.null(shrub_group_summary) &&
+        "sr_rsq_trad" %in% names(shrub_group_summary)
+    ) {
+      round(mean(shrub_group_summary$sr_rsq_trad, na.rm = TRUE), 4)
+    } else {
+      NA_real_
+    }
   )
 
   # Assemble privacy-safe portable model bundle (ready for predict_tree_species_tile)
@@ -417,6 +472,12 @@ register_model_run <- function(
     } else {
       NULL
     },
+    shrub_group_models = if (!is.null(shrub_group_models)) {
+      purrr::map(shrub_group_models, strip_preds)
+    } else {
+      NULL
+    },
+    shrub_group_summary = shrub_group_summary,
     community_summary = list(
       dominant_method = community_eval$dominant_method,
       dominant_metrics = community_eval$dominant_metrics,
@@ -556,7 +617,11 @@ register_model_run <- function(
     sr_forb_rmse = metrics_summary$sr_forb_rmse,
     sr_forb_rsq_trad = metrics_summary$sr_forb_rsq_trad,
     sr_bare_rmse = metrics_summary$sr_bare_rmse,
-    sr_bare_rsq_trad = metrics_summary$sr_bare_rsq_trad
+    sr_bare_rsq_trad = metrics_summary$sr_bare_rsq_trad,
+    sr_shrub_sp_roc_auc = metrics_summary$sr_shrub_sp_roc_auc,
+    sr_shrub_sp_pr_auc = metrics_summary$sr_shrub_sp_pr_auc,
+    sr_shrub_sp_rmse = metrics_summary$sr_shrub_sp_rmse,
+    sr_shrub_sp_rsq_trad = metrics_summary$sr_shrub_sp_rsq_trad
   )
 
   # Append to CSV ledger cleanly (skipping duplicate pin_version)
@@ -777,6 +842,7 @@ predict_tile_from_pin <- function(
     forest_mask_model = bundle$forest_mask_model,
     lidar_height_model = bundle$lidar_height_model,
     functional_cover_models = bundle$functional_cover_models,
+    shrub_group_models = bundle$shrub_group_models,
     smooth_forest_probs = use_smooth,
     water_barren_gate = use_water_gate,
     developed_gate = isTRUE(developed_gate),

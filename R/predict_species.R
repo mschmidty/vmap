@@ -537,6 +537,8 @@ predict_tree_species_tile <- function(
   forest_mask_model = NULL,
   lidar_height_model = NULL,
   functional_cover_models = NULL,
+  shrub_group_models = NULL,
+  shrub_group_defs = NULL,
   smooth_forest_probs = TRUE,
   water_barren_gate = TRUE,
   developed_gate = TRUE,
@@ -570,6 +572,9 @@ predict_tree_species_tile <- function(
     if (!is.null(lidar_height_model)) lidar_height_model$predictor_cols,
     if (!is.null(functional_cover_models)) {
       unlist(lapply(functional_cover_models, `[[`, "predictor_cols"))
+    },
+    if (!is.null(shrub_group_models)) {
+      unlist(lapply(shrub_group_models, `[[`, "predictor_cols"))
     },
     if (!is.null(community_meta_model)) community_meta_model$anchor_cols
   ))
@@ -717,6 +722,26 @@ predict_tree_species_tile <- function(
   } else {
     NULL
   }
+  write_shrub <- !is.null(shrub_group_models) && length(shrub_group_models) > 0L
+  shrub_ids <- if (write_shrub) {
+    vapply(shrub_group_models, `[[`, character(1), "group_id")
+  } else {
+    character()
+  }
+  hydrated_shrub <- if (write_shrub) {
+    purrr::map(shrub_group_models, function(sm) {
+      if (isTRUE(sm$hurdle) && !is.null(sm$final_stage1_fits)) {
+        list(
+          stage1 = purrr::map(sm$final_stage1_fits, hydrate_base_engine),
+          stage2 = purrr::map(sm$final_fits, hydrate_base_engine)
+        )
+      } else {
+        purrr::map(sm$final_fits, hydrate_base_engine)
+      }
+    })
+  } else {
+    NULL
+  }
 
   r_tpl <- terra::rast(r_in[[1]])
   tmp_dir <- tempfile("vmap_pred_blk_")
@@ -733,6 +758,8 @@ predict_tree_species_tile <- function(
   write_func <- !is.null(functional_cover_models) &&
     length(functional_cover_models) > 0L
   tmp_func <- file.path(tmp_dir, "func_cover.tif")
+  tmp_shrub_prob <- file.path(tmp_dir, "shrub_prob.tif")
+  tmp_shrub_cov <- file.path(tmp_dir, "shrub_cov.tif")
   do_smooth <- isTRUE(smooth_forest_probs) &&
     terra::nrow(r_tpl) >= 3L &&
     terra::ncol(r_tpl) >= 3L
@@ -778,6 +805,12 @@ predict_tree_species_tile <- function(
   if (write_func) {
     r_func <- terra::rast(r_tpl, nlyrs = length(func_names))
     names(r_func) <- func_names
+  }
+  if (write_shrub) {
+    r_shrub_prob <- terra::rast(r_tpl, nlyrs = length(shrub_ids))
+    names(r_shrub_prob) <- shrub_ids
+    r_shrub_cov <- terra::rast(r_tpl, nlyrs = length(shrub_ids))
+    names(r_shrub_cov) <- shrub_ids
   }
 
   r_mask <- if (!is.null(aoi_mask)) {
@@ -843,6 +876,20 @@ predict_tree_species_tile <- function(
     terra::writeStart(
       r_func,
       filename = tmp_func,
+      overwrite = TRUE,
+      datatype = "FLT4S"
+    )
+  }
+  if (write_shrub) {
+    terra::writeStart(
+      r_shrub_prob,
+      filename = tmp_shrub_prob,
+      overwrite = TRUE,
+      datatype = "FLT4S"
+    )
+    terra::writeStart(
+      r_shrub_cov,
+      filename = tmp_shrub_cov,
       overwrite = TRUE,
       datatype = "FLT4S"
     )
@@ -923,6 +970,16 @@ predict_tree_species_tile <- function(
     }
     func_mat <- if (write_func) {
       matrix(NA_real_, nrow = n_cells, ncol = length(func_names))
+    } else {
+      NULL
+    }
+    shrub_prob_mat <- if (write_shrub) {
+      matrix(NA_real_, nrow = n_cells, ncol = length(shrub_ids))
+    } else {
+      NULL
+    }
+    shrub_cov_mat <- if (write_shrub) {
+      matrix(NA_real_, nrow = n_cells, ncol = length(shrub_ids))
     } else {
       NULL
     }
@@ -1185,6 +1242,24 @@ predict_tree_species_tile <- function(
           f_col <- f_col + 2L
         }
       }
+      if (write_shrub) {
+        for (sg in seq_along(shrub_ids)) {
+          sp_pr <- predict_structural_ensemble_df(
+            shrub_group_models[[sg]],
+            valid_df,
+            hydrated = hydrated_shrub[[sg]],
+            compute_intervals = FALSE,
+            return_prob = TRUE,
+            num_threads = num_threads
+          )
+          shrub_prob_mat[valid_idx, sg] <- ifelse(
+            is_nonveg,
+            0.0,
+            sp_pr$.pred_prob
+          )
+          shrub_cov_mat[valid_idx, sg] <- ifelse(is_nonveg, 0.0, sp_pr$.pred)
+        }
+      }
 
       if (!is.null(tot_ba_direct)) {
         tot_ba_final <- ifelse(is_nonveg, 0.0, tot_ba_direct)
@@ -1226,6 +1301,20 @@ predict_tree_species_tile <- function(
     if (write_func) {
       terra::writeValues(r_func, func_mat, start = row_i, nrows = nrows_i)
     }
+    if (write_shrub) {
+      terra::writeValues(
+        r_shrub_prob,
+        shrub_prob_mat,
+        start = row_i,
+        nrows = nrows_i
+      )
+      terra::writeValues(
+        r_shrub_cov,
+        shrub_cov_mat,
+        start = row_i,
+        nrows = nrows_i
+      )
+    }
     if (do_smooth) {
       terra::writeValues(r_sp_prob, sp_prob_mat, start = row_i, nrows = nrows_i)
       terra::writeValues(r_fmask, fmask_vec, start = row_i, nrows = nrows_i)
@@ -1240,6 +1329,10 @@ predict_tree_species_tile <- function(
   }
   if (write_func) {
     terra::writeStop(r_func)
+  }
+  if (write_shrub) {
+    terra::writeStop(r_shrub_prob)
+    terra::writeStop(r_shrub_cov)
   }
   if (do_smooth) {
     terra::writeStop(r_sp_prob)
@@ -1326,6 +1419,15 @@ predict_tree_species_tile <- function(
     out_dir,
     sprintf("functional_cover_%d%s.tif", year, tag_suffix)
   )
+  out_shrub_prob <- file.path(
+    out_dir,
+    sprintf("shrub_presence_prob_%d%s.tif", year, tag_suffix)
+  )
+  out_shrub_cov <- file.path(
+    out_dir,
+    sprintf("shrub_expected_cover_%d%s.tif", year, tag_suffix)
+  )
+  out_shrub_lu <- file.path(out_dir, "shrub_group_lookup.csv")
   out_lu <- file.path(out_dir, "tree_group_lookup.csv")
 
   write_cog <- function(src, dst) {
@@ -1341,6 +1443,26 @@ predict_tree_species_tile <- function(
   }
   if (write_func) {
     write_cog(tmp_func, out_func)
+  }
+  if (write_shrub) {
+    write_cog(tmp_shrub_prob, out_shrub_prob)
+    write_cog(tmp_shrub_cov, out_shrub_cov)
+    sh_lu <- tibble::tibble(
+      band_index = seq_along(shrub_ids),
+      group_id = shrub_ids
+    )
+    if (!is.null(shrub_group_defs) && is.data.frame(shrub_group_defs)) {
+      s_cols <- intersect(
+        c("group_id", "canonical_id", "group_label", "color"),
+        names(shrub_group_defs)
+      )
+      sh_lu <- dplyr::left_join(
+        sh_lu,
+        shrub_group_defs[, s_cols, drop = FALSE],
+        by = "group_id"
+      )
+    }
+    utils::write.csv(sh_lu, out_shrub_lu, row.names = FALSE)
   }
 
   def_cols <- intersect(
@@ -1382,6 +1504,14 @@ predict_tree_species_tile <- function(
   }
   if (write_func) {
     out_paths <- c(out_paths, functional_cover = out_func)
+  }
+  if (write_shrub) {
+    out_paths <- c(
+      out_paths,
+      shrub_presence_prob = out_shrub_prob,
+      shrub_expected_cover = out_shrub_cov,
+      shrub_lookup_csv = out_shrub_lu
+    )
   }
   out_paths
 }

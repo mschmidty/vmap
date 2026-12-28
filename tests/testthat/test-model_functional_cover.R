@@ -170,3 +170,174 @@ test_that("fit_functional_cover_models fits exact-GPS hurdle models and writes a
   expect_true(all(vals[seq_len(half), 1] > 0))
   expect_true(all(vals[seq.int(half + 1L, nc), ] == 0))
 })
+
+test_that("build_cover_species_targets and fit_cover_species_group fit shrub hurdles and emit tile COGs", {
+  gd <- load_tree_species_groups(
+    testthat::test_path("..", "..", "config", "shrub_species_groups.yml")
+  )
+  expect_gte(nrow(gd), 12L)
+  expect_true(all(
+    c("big_sagebrush", "gambel_shrub_oak", "common_juniper", "willow") %in%
+      gd$group_id
+  ))
+
+  set.seed(88)
+  n <- 90L
+  ndvi <- runif(n, 0.10, 0.78)
+  elev <- runif(n, 1800, 3100)
+  src <- rep(c("blm_aim", "neon_cover", "fia"), times = c(55L, 20L, 15L))
+  pts <- sf::st_as_sf(
+    tibble::tibble(
+      plot_id = sprintf("p_%03d", seq_len(n)),
+      source = src,
+      source_plot_id = sprintf("sp_%03d", seq_len(n)),
+      coord_precision = ifelse(src == "fia", "fuzzed", "exact"),
+      obs_year = c(rep(2021L, n - 10L), rep(2024L, 10L)),
+      in_pilot_aoi = TRUE,
+      ecoregion_l3 = "21",
+      ls_ndvi = ndvi,
+      elev_m = elev,
+      cover_shrub_pct = ifelse(src == "fia", NA_real_, 15),
+      pres_spruce_fir = as.integer(ndvi > 0.45),
+      ba_spruce_fir = ifelse(ndvi > 0.45, 18, 0),
+      total_tree_ba_m2_ha = ifelse(ndvi > 0.45, 18, 0),
+      x = runif(n, -814515, -813915),
+      y = runif(n, 1924515, 1925115)
+    ),
+    coords = c("x", "y"),
+    crs = "EPSG:5070"
+  )
+
+  # Sagebrush present at lower elev, excluded prostrate forb ARLU ignored
+  sage_idx <- which(src != "fia" & elev < 2500)
+  sp_tbl <- dplyr::bind_rows(
+    tibble::tibble(
+      source = pts$source[sage_idx],
+      source_plot_id = pts$source_plot_id[sage_idx],
+      obs_year = pts$obs_year[sage_idx],
+      species_code = "ARTRW8",
+      scientific_name = "Artemisia tridentata subsp. wyomingensis",
+      presence = 1L,
+      cover_pct = pmin(50, pmax(2, 30 - 0.01 * (elev[sage_idx] - 1800)))
+    ),
+    tibble::tibble(
+      source = pts$source[1:5],
+      source_plot_id = pts$source_plot_id[1:5],
+      obs_year = pts$obs_year[1:5],
+      species_code = "ARLU",
+      scientific_name = "Artemisia ludoviciana",
+      presence = 1L,
+      cover_pct = 5
+    )
+  )
+
+  tgts <- build_cover_species_targets(
+    plots_sf = pts,
+    species_tbl = sp_tbl,
+    group_defs = gd,
+    min_plots_presence = 10L,
+    col_prefix = "shrub_cov_"
+  )
+  expect_equal(tgts$active_groups$group_id, "big_sagebrush")
+  # FIA rows must be NA (never false zeros); surveyed absences must be 0
+  expect_true(all(is.na(tgts$plot_targets$shrub_cov_big_sagebrush[
+    src == "fia"
+  ])))
+  expect_true(all(
+    !is.na(tgts$plot_targets$shrub_cov_big_sagebrush[src != "fia"])
+  ))
+
+  splits <- make_spatial_temporal_splits(
+    pts,
+    target_col = NULL,
+    v = 3L,
+    default_block_size_m = 200,
+    temporal_holdout_year = 2024L,
+    grouping_col = "plot_id",
+    seed = 88L
+  ) |>
+    attach_cover_species_targets_to_splits(tgts$plot_targets)
+
+  sm <- fit_cover_species_group(
+    splits_obj = splits,
+    group_id = "big_sagebrush",
+    target_col = "shrub_cov_big_sagebrush",
+    predictor_cols = c("ls_ndvi", "elev_m"),
+    engines = c("ranger", "lightgbm"),
+    num_trees = 30L,
+    seed = 88L,
+    num_threads = 2L
+  )
+  expect_equal(sm$group_id, "big_sagebrush")
+  expect_gt(sm$stage1_cv_metrics$roc_auc[[1]], 0.7)
+
+  summ <- summarize_cover_species_metrics(list(sm))
+  expect_equal(nrow(summ), 1L)
+  expect_true(is.finite(summ$sr_roc_auc[[1]]))
+
+  gm <- fit_tree_hurdle_group(
+    splits_obj = splits,
+    group_id = "spruce_fir",
+    predictor_cols = c("ls_ndvi", "elev_m"),
+    engines = c("ranger"),
+    num_trees = 25L,
+    seed = 88L,
+    num_threads = 2L
+  )
+  tpl <- make_template_grid(c(
+    xmin = -814515,
+    xmax = -814215,
+    ymin = 1924515,
+    ymax = 1924815
+  ))
+  nc <- terra::ncell(tpl)
+  half <- nc / 2L
+  r_stack <- c(
+    terra::setValues(terra::rast(tpl), rep(0.35, nc)),
+    terra::setValues(terra::rast(tpl), rep(2000, nc)),
+    terra::setValues(terra::rast(tpl), c(rep(52, half), rep(23, half))),
+    terra::setValues(terra::rast(tpl), c(rep(0, half), rep(65, half)))
+  )
+  names(r_stack) <- c(
+    "ls_ndvi",
+    "elev_m",
+    "nlcd_landcover",
+    "nlcd_impervious_pct"
+  )
+
+  tmp_dir <- tempfile("vmap_shrub_tile_")
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+  gdefs <- tibble::tibble(
+    group_id = "spruce_fir",
+    group_label = "Spruce-Fir",
+    canonical_id = 4L,
+    color = "#1b4332"
+  )
+  out_paths <- predict_tree_species_tile(
+    cov_stack = r_stack,
+    group_models = list(gm),
+    group_defs = gdefs,
+    year = 2024L,
+    out_dir = tmp_dir,
+    shrub_group_models = list(sm),
+    shrub_group_defs = gd,
+    water_barren_gate = FALSE,
+    developed_gate = TRUE,
+    smooth_forest_probs = FALSE,
+    num_threads = 2L
+  )
+  expect_true(all(
+    c("shrub_presence_prob", "shrub_expected_cover", "shrub_lookup_csv") %in%
+      names(out_paths)
+  ))
+  r_sp <- terra::rast(out_paths[["shrub_presence_prob"]])
+  r_sc <- terra::rast(out_paths[["shrub_expected_cover"]])
+  expect_true(assert_grid_aligned(r_sp, tpl, check_extent = TRUE))
+  expect_true(assert_grid_aligned(r_sc, tpl, check_extent = TRUE))
+  p_vals <- terra::values(r_sp, mat = FALSE)
+  c_vals <- terra::values(r_sc, mat = FALSE)
+  expect_true(all(p_vals[seq_len(half)] > 0.3))
+  expect_true(all(c_vals[seq_len(half)] > 0))
+  expect_true(all(p_vals[seq.int(half + 1L, nc)] == 0))
+  expect_true(all(c_vals[seq.int(half + 1L, nc)] == 0))
+})

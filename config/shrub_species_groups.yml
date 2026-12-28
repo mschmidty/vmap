@@ -1,0 +1,237 @@
+# Western US shrub species-group taxonomy (11 Western CONUS states)
+# Schema matches config/tree_species_groups.yml (lifeform: shrub) so
+# load_tree_species_groups() and assign_tree_species_groups() parse it directly.
+# Each group carries a canonical integer `code` and curated hex `color`.
+
+lifeform: shrub
+
+groups:
+  - id: big_sagebrush
+    code: 1
+    color: "#6b8e23"
+    label: "Big sagebrush"
+    functional_class: shrub
+    rollup: false
+    species_codes: [ARTR2, ARTRW8, ARTRV, ARTRT, ARTRS2, ARTRX]
+    scientific_names: ["Artemisia tridentata"]
+    genera: []
+
+  - id: low_mountain_sagebrush
+    code: 2
+    color: "#84a98c"
+    label: "Low / black / fringed / silver sagebrush"
+    functional_class: shrub
+    rollup: false
+    species_codes: [ARNO4, ARAR8, ARFR4, ARCA13, ARTR4, ARBI3, ARPE6, ARRI2, ARPY2]
+    scientific_names:
+      [
+        "Artemisia nova",
+        "Artemisia arbuscula",
+        "Artemisia frigida",
+        "Artemisia cana",
+        "Artemisia tripartita",
+        "Artemisia bigelovii",
+        "Artemisia pedatifida",
+        "Artemisia rigida",
+      ]
+    genera: []
+    exclude_species_codes: [ARLU, ARDR4, ARCA14, ARBI2, ARSC]
+
+  - id: gambel_shrub_oak
+    code: 3
+    color: "#9a3412"
+    label: "Gambel / shrub oak"
+    functional_class: shrub
+    rollup: false
+    species_codes: [QUGA, QUGAG, QUTU2, QUPA4, QUHA3, QUHAT, QUBE5, QUTO2, QUVA, QUPU]
+    scientific_names:
+      [
+        "Quercus gambelii",
+        "Quercus turbinella",
+        "Quercus pauciloba",
+        "Quercus havardii",
+        "Quercus berberidifolia",
+        "Quercus toumeyi",
+        "Quercus vacciniifolia",
+        "Quercus pungens",
+      ]
+    genera: []
+
+  - id: mountain_mahogany
+    code: 4
+    color: "#7c2d12"
+    label: "Mountain mahogany"
+    functional_class: shrub
+    rollup: false
+    species_codes: [CEMO2, CELE3, CEIN7, CEBE3, CERCO]
+    scientific_names:
+      [
+        "Cercocarpus montanus",
+        "Cercocarpus ledifolius",
+        "Cercocarpus intricatus",
+        "Cercocarpus betuloides",
+      ]
+    genera: [Cercocarpus]
+
+  - id: bitterbrush_cliffrose
+    code: 5
+    color: "#a16207"
+    label: "Antelope bitterbrush / cliffrose"
+    functional_class: shrub
+    rollup: false
+    species_codes: [PUTR2, PUST, PUGL2, PUME, PURSH]
+    scientific_names:
+      [
+        "Purshia tridentata",
+        "Purshia stansburiana",
+        "Purshia glandulosa",
+        "Purshia mexicana",
+      ]
+    genera: [Purshia]
+
+  - id: serviceberry
+    code: 6
+    color: "#be185d"
+    label: "Serviceberry"
+    functional_class: shrub
+    rollup: false
+    species_codes: [AMAL2, AMUT, AMPA2, AMELA]
+    scientific_names: ["Amelanchier alnifolia", "Amelanchier utahensis", "Amelanchier pallida"]
+    genera: [Amelanchier]
+
+  - id: chokecherry
+    code: 7
+    color: "#881337"
+    label: "Chokecherry / bitter cherry"
+    functional_class: shrub
+    rollup: false
+    species_codes: [PRVI, PRVIM, PRVID, PREM, PRSU2]
+    scientific_names: ["Prunus virginiana", "Prunus emarginata", "Prunus subcordata"]
+    genera: [Prunus]
+
+  - id: common_juniper
+    code: 8
+    color: "#065f46"
+    label: "Common / prostrate juniper"
+    functional_class: shrub
+    rollup: false
+    species_codes: [JUCO6, JUCOD, JUCOM, JUCOS2, JUHO2]
+    scientific_names: ["Juniperus communis", "Juniperus horizontalis"]
+    genera: []
+
+  - id: rabbitbrush_snakeweed
+    code: 9
+    color: "#ca8a04"
+    label: "Rabbitbrush / broom snakeweed"
+    functional_class: shrub
+    rollup: false
+    species_codes: [ERNA10, ERPA30, CHVI8, CHGR6, CHDE2, CHVA2, CHRYS9, GUSA2, GUMI, GUTI]
+    scientific_names:
+      [
+        "Ericameria nauseosa",
+        "Ericameria parryi",
+        "Chrysothamnus viscidiflorus",
+        "Chrysothamnus greenei",
+        "Chrysothamnus depressus",
+        "Gutierrezia sarothrae",
+        "Gutierrezia microcephala",
+      ]
+    genera: [Ericameria, Chrysothamnus, Gutierrezia]
+
+  - id: willow
+    code: 10
+    color: "#0284c7"
+    label: "Willow"
+    functional_class: shrub
+    rollup: false
+    species_codes: [SALIX, SADR, SAEX, SABE2, SAMO2, SASC, SAWO, SAPL2, SAGA, SAGO, SABO, SAGL, SABR, SAAR27, SARE2]
+    scientific_names: []
+    genera: [Salix]
+
+  - id: snowberry
+    code: 11
+    color: "#4d7c0f"
+    label: "Snowberry"
+    functional_class: shrub
+    rollup: false
+    species_codes: [SYRO, SYOR2, SYAL, SYOC, SYMO, SYMPH]
+    scientific_names:
+      [
+        "Symphoricarpos rotundifolius",
+        "Symphoricarpos oreophilus",
+        "Symphoricarpos albus",
+        "Symphoricarpos occidentalis",
+      ]
+    genera: [Symphoricarpos]
+
+  - id: saltbush_greasewood
+    code: 12
+    color: "#64748b"
+    label: "Saltbush / greasewood / winterfat"
+    functional_class: shrub
+    rollup: false
+    species_codes: [ATCO, ATCA2, ATGA, ATCO4, ATNU2, ATPO, SAVE4, KRLA2, GRSP, TECA2]
+    scientific_names:
+      [
+        "Atriplex confertifolia",
+        "Atriplex canescens",
+        "Atriplex gardneri",
+        "Atriplex corrugata",
+        "Sarcobatus vermiculatus",
+        "Krascheninnikovia lanata",
+        "Grayia spinosa",
+      ]
+    genera: [Atriplex, Sarcobatus, Krascheninnikovia, Grayia]
+
+  - id: subalpine_ericaceous_shrub
+    code: 13
+    color: "#4338ca"
+    label: "Subalpine bilberry / kinnikinnick / manzanita"
+    functional_class: shrub
+    rollup: false
+    species_codes: [VASC, VAMY2, VACE, VAME, ARUV, ARPA6, ARPU5, PAMY]
+    scientific_names:
+      [
+        "Vaccinium scoparium",
+        "Vaccinium myrtillus",
+        "Vaccinium cespitosum",
+        "Arctostaphylos uva-ursi",
+        "Arctostaphylos patula",
+        "Paxistima myrsinites",
+      ]
+    genera: [Vaccinium, Arctostaphylos, Paxistima]
+
+  - id: currant_rose_montane_shrub
+    code: 14
+    color: "#b91c1c"
+    label: "Currant / wild rose / Oregon-grape"
+    functional_class: shrub
+    rollup: false
+    species_codes: [RICE, RIMO2, RIAU, ROWO, ROACS, ROAC, MARE11, BERE, SHCA, RHTR]
+    scientific_names:
+      [
+        "Ribes cereum",
+        "Rosa woodsii",
+        "Rosa acicularis",
+        "Mahonia repens",
+        "Berberis repens",
+        "Shepherdia canadensis",
+        "Rhus trilobata",
+      ]
+    genera: [Ribes, Rosa, Mahonia, Berberis, Shepherdia]
+
+  - id: desert_shrub_ephedra_blackbrush
+    code: 15
+    color: "#92400e"
+    label: "Mormon tea / blackbrush / creosote"
+    functional_class: shrub
+    rollup: false
+    species_codes: [EPVI, EPTO, EPNE, EPTR, CORA, LATR2]
+    scientific_names:
+      [
+        "Ephedra viridis",
+        "Ephedra torreyana",
+        "Coleogyne ramosissima",
+        "Larrea tridentata",
+      ]
+    genera: [Ephedra, Coleogyne, Larrea]

@@ -493,6 +493,73 @@ list(
       NULL
     }
   ),
+  # Step 8: Exact-GPS Western shrub species groups (presence + foliar cover hurdle)
+  tar_target(
+    shrub_groups_config_file,
+    model_config$shrub_species$groups_config,
+    format = "file"
+  ),
+  tar_target(
+    shrub_group_defs,
+    load_tree_species_groups(shrub_groups_config_file)
+  ),
+  tar_target(
+    shrub_group_targets,
+    build_cover_species_targets(
+      plots_sf = tree_pilot_plots,
+      species_tbl = harmonized_plots$species,
+      group_defs = shrub_group_defs,
+      min_plots_presence = as.integer(
+        model_config$shrub_species$min_plots_presence %||% 40L
+      ),
+      col_prefix = "shrub_cov_"
+    )
+  ),
+  tar_target(
+    active_shrub_groups,
+    if (isTRUE(model_config$shrub_species$enabled)) {
+      shrub_group_targets$active_groups$group_id
+    } else {
+      character()
+    }
+  ),
+  tar_target(
+    shrub_shared_splits,
+    attach_cover_species_targets_to_splits(
+      tree_shared_splits_lidar,
+      shrub_group_targets$plot_targets
+    )
+  ),
+  tar_target(
+    shrub_group_models,
+    fit_cover_species_group(
+      splits_obj = shrub_shared_splits,
+      group_id = active_shrub_groups,
+      target_col = paste0("shrub_cov_", active_shrub_groups),
+      predictor_cols = c(
+        tree_sharp_traj_predictor_cols,
+        if (!is.null(model_lidar_rh98_30m)) "pred_lidar_rh98_30m"
+      ),
+      engines = unlist(model_config$tree_species$engines),
+      ensemble_method = model_config$tree_species$ensemble_method,
+      normalize_visits = isTRUE(
+        model_config$shrub_species$normalize_visits %||% TRUE
+      ),
+      num_trees = as.integer(model_config$tree_species$num_trees),
+      seed = model_config$seed,
+      num_threads = 8L
+    ),
+    pattern = map(active_shrub_groups),
+    iteration = "list"
+  ),
+  tar_target(
+    shrub_group_summary,
+    if (length(shrub_group_models) > 0L) {
+      summarize_cover_species_metrics(shrub_group_models)
+    } else {
+      NULL
+    }
+  ),
   tar_target(
     tree_shared_splits_func,
     if (
@@ -852,6 +919,12 @@ list(
           forest_mask_model = model_forest_mask,
           lidar_height_model = model_lidar_rh98_30m,
           functional_cover_models = model_functional_cover,
+          shrub_group_models = if (length(shrub_group_models) > 0L) {
+            shrub_group_models
+          } else {
+            NULL
+          },
+          shrub_group_defs = shrub_group_defs,
           smooth_forest_probs = use_smooth,
           file_tag = paste0(tag_prefix, "_", short_ver)
         )
@@ -920,6 +993,12 @@ list(
         forest_mask_model = model_forest_mask,
         lidar_height_model = model_lidar_rh98_30m,
         functional_cover_models = model_functional_cover,
+        shrub_group_models = if (length(shrub_group_models) > 0L) {
+          shrub_group_models
+        } else {
+          NULL
+        },
+        shrub_group_summary = shrub_group_summary,
         community_eval = tree_community_eval,
         model_config = model_config,
         data_files = c(

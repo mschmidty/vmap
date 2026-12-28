@@ -77,11 +77,15 @@ assign_tree_species_groups <- function(species_tbl, group_defs) {
       tibble::tibble(code_key = codes, gid_code = gid)
     }
   ) |>
-    dplyr::bind_rows() |>
-    dplyr::distinct(.data$code_key, .keep_all = TRUE)
+    dplyr::bind_rows()
+  code_lu <- if (nrow(code_lu) == 0L) {
+    tibble::tibble(code_key = character(), gid_code = character())
+  } else {
+    dplyr::distinct(code_lu, .data$code_key, .keep_all = TRUE)
+  }
 
   binom_lu <- if ("scientific_names" %in% names(group_defs)) {
-    purrr::map2(
+    tmp_b <- purrr::map2(
       group_defs$group_id,
       group_defs$scientific_names,
       function(gid, bns) {
@@ -91,8 +95,12 @@ assign_tree_species_groups <- function(species_tbl, group_defs) {
         tibble::tibble(binom_key = bns, gid_binom = gid)
       }
     ) |>
-      dplyr::bind_rows() |>
-      dplyr::distinct(.data$binom_key, .keep_all = TRUE)
+      dplyr::bind_rows()
+    if (nrow(tmp_b) == 0L) {
+      tibble::tibble(binom_key = character(), gid_binom = character())
+    } else {
+      dplyr::distinct(tmp_b, .data$binom_key, .keep_all = TRUE)
+    }
   } else {
     tibble::tibble(binom_key = character(), gid_binom = character())
   }
@@ -107,8 +115,12 @@ assign_tree_species_groups <- function(species_tbl, group_defs) {
       tibble::tibble(genus_key = gens, gid_genus = gid)
     }
   ) |>
-    dplyr::bind_rows() |>
-    dplyr::distinct(.data$genus_key, .keep_all = TRUE)
+    dplyr::bind_rows()
+  genus_lu <- if (nrow(genus_lu) == 0L) {
+    tibble::tibble(genus_key = character(), gid_genus = character())
+  } else {
+    dplyr::distinct(genus_lu, .data$genus_key, .keep_all = TRUE)
+  }
 
   spgrp_lu <- purrr::map2(
     group_defs$group_id,
@@ -120,8 +132,12 @@ assign_tree_species_groups <- function(species_tbl, group_defs) {
       tibble::tibble(spgrp_key = cds, gid_spgrp = gid)
     }
   ) |>
-    dplyr::bind_rows() |>
-    dplyr::distinct(.data$spgrp_key, .keep_all = TRUE)
+    dplyr::bind_rows()
+  spgrp_lu <- if (nrow(spgrp_lu) == 0L) {
+    tibble::tibble(spgrp_key = integer(), gid_spgrp = character())
+  } else {
+    dplyr::distinct(spgrp_lu, .data$spgrp_key, .keep_all = TRUE)
+  }
 
   excl_codes <- if ("exclude_species_codes" %in% names(group_defs)) {
     unique(toupper(trimws(unlist(group_defs$exclude_species_codes))))
@@ -544,5 +560,146 @@ build_tree_group_targets <- function(
     plot_targets = plot_targets,
     active_groups = final_counts,
     rolled_up_groups = rare_groups
+  )
+}
+
+#' Build wide exact-GPS plot-level species-group foliar cover targets (shrub / invasive)
+#'
+#' Aggregates exact-coordinate understory species cover records (`blm_aim`,
+#' `neon`, `neon_cover` visits with `!is.na(cover_shrub_pct)`) to canonical
+#' species groups defined in YAML (e.g. `config/shrub_species_groups.yml` or
+#' `config/invasive_species_groups.yml`). Surveyed absences receive `0.0` cover;
+#' unsurveyed or fuzzed plots (`fia`, `blm_riparian`, woody-only `neon`) receive
+#' `NA_real_` so downstream exact-GPS hurdle ensembles never see false zeros.
+#'
+#' @param plots_sf Harmonized plot `sf` or data frame (`EPSG:5070`).
+#' @param species_tbl Harmonized long-format species tibble.
+#' @param group_defs Tibble from [load_tree_species_groups()].
+#' @param min_plots_presence Integer minimum unique physical `plot_id`
+#'   occurrences required to retain a group (`40L`).
+#' @param col_prefix Character target column prefix (`"shrub_cov_"` or
+#'   `"inv_cov_"`).
+#' @param surveyed_sources Character vector of exact-GPS sources with full
+#'   understory species cover inventories.
+#'
+#' @return A list with `plot_targets` (wide tibble keyed by `source`,
+#'   `source_plot_id`, `obs_year`) and `active_groups` (metadata tibble).
+build_cover_species_targets <- function(
+  plots_sf,
+  species_tbl,
+  group_defs,
+  min_plots_presence = 40L,
+  col_prefix = "shrub_cov_",
+  surveyed_sources = c("blm_aim", "neon", "neon_cover")
+) {
+  keys <- c("source", "source_plot_id", "obs_year")
+  plots_df <- sf::st_drop_geometry(plots_sf)
+  plot_base <- plots_df |>
+    dplyr::select(dplyr::all_of(c(
+      keys,
+      "plot_id",
+      intersect(c("coord_precision", "cover_shrub_pct"), names(plots_df))
+    ))) |>
+    dplyr::distinct(
+      .data$source,
+      .data$source_plot_id,
+      .data$obs_year,
+      .keep_all = TRUE
+    )
+
+  is_surveyed <- plot_base$source %in%
+    surveyed_sources &
+    (!"coord_precision" %in% names(plot_base) |
+      plot_base$coord_precision == "exact") &
+    (!"cover_shrub_pct" %in% names(plot_base) |
+      !is.na(plot_base$cover_shrub_pct))
+
+  surveyed_keys <- plot_base[is_surveyed, c(keys, "plot_id"), drop = FALSE]
+
+  assigned <- species_tbl[,
+    setdiff(names(species_tbl), "plot_id"),
+    drop = FALSE
+  ] |>
+    dplyr::filter(
+      !is.na(.data$presence),
+      .data$presence > 0L,
+      !is.na(.data$cover_pct),
+      .data$cover_pct > 0
+    ) |>
+    dplyr::inner_join(
+      surveyed_keys[, c(keys, "plot_id"), drop = FALSE],
+      by = keys
+    ) |>
+    assign_tree_species_groups(group_defs) |>
+    dplyr::filter(!is.na(.data$group_id))
+
+  if (nrow(assigned) == 0L) {
+    return(list(
+      plot_targets = plot_base[, keys, drop = FALSE],
+      active_groups = tibble::tibble(
+        group_id = character(),
+        n_visits_presence = integer(),
+        n_plots_presence = integer(),
+        median_cover_pct = numeric(),
+        group_label = character(),
+        functional_class = character(),
+        canonical_id = integer(),
+        color = character()
+      )
+    ))
+  }
+
+  visit_grp <- assigned |>
+    dplyr::group_by(dplyr::across(dplyr::all_of(c(
+      keys,
+      "plot_id",
+      "group_id"
+    )))) |>
+    dplyr::summarise(
+      cov_sum = pmin(sum(.data$cover_pct, na.rm = TRUE), 100),
+      .groups = "drop"
+    )
+
+  active_groups <- visit_grp |>
+    dplyr::group_by(.data$group_id) |>
+    dplyr::summarise(
+      n_visits_presence = dplyr::n(),
+      n_plots_presence = dplyr::n_distinct(.data$plot_id),
+      median_cover_pct = stats::median(.data$cov_sum, na.rm = TRUE),
+      .groups = "drop"
+    ) |>
+    dplyr::left_join(
+      group_defs |>
+        dplyr::select(
+          "group_id",
+          "group_label",
+          "functional_class",
+          "canonical_id",
+          "color"
+        ),
+      by = "group_id"
+    ) |>
+    dplyr::filter(.data$n_plots_presence >= as.integer(min_plots_presence)) |>
+    dplyr::arrange(dplyr::desc(.data$n_plots_presence), .data$group_id)
+
+  out <- plot_base[, keys, drop = FALSE]
+  for (gid in active_groups$group_id) {
+    sub_g <- visit_grp[
+      visit_grp$group_id == gid,
+      c(keys, "cov_sum"),
+      drop = FALSE
+    ]
+    joined <- dplyr::left_join(out[, keys, drop = FALSE], sub_g, by = keys)
+    cov_vec <- ifelse(
+      is_surveyed,
+      dplyr::coalesce(as.numeric(joined$cov_sum), 0.0),
+      NA_real_
+    )
+    out[[paste0(col_prefix, gid)]] <- cov_vec
+  }
+
+  list(
+    plot_targets = out,
+    active_groups = active_groups
   )
 }
