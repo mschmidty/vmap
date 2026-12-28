@@ -296,6 +296,10 @@ build_tree_group_targets <- function(
   ba_sources <- c("fia", "neon")
 
   assigned <- species_tbl |>
+    dplyr::filter(
+      .data$source != "neon_cover",
+      !(.data$source == "neon" & is.na(.data$basal_area_m2_ha))
+    ) |>
     dplyr::inner_join(
       plot_base |> dplyr::select(dplyr::all_of(keys)),
       by = keys

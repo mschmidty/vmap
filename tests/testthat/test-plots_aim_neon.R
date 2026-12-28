@@ -96,3 +96,79 @@ test_that("fetch_neon_plots returns empty schema gracefully when NEON_TOKEN unse
   expect_equal(nrow(res$species), 0L)
   expect_equal(sf::st_crs(res$plots), sf::st_crs("EPSG:5070"))
 })
+
+test_that("summarize_neon_cover aggregates functional groups, bare soil, and merges with woody", {
+  div <- data.frame(
+    plotID = rep("NIWO_001", 6L),
+    subplotID = c("31_1_1", "31_1_1", "31_1_1", "31_1_1", "32_1_1", "32_1_1"),
+    endDate = rep("2023-08-15", 6L),
+    boutNumber = rep(1L, 6L),
+    decimalLatitude = rep(40.05, 6L),
+    decimalLongitude = rep(-105.58, 6L),
+    divDataType = c(
+      "plantSpecies",
+      "plantSpecies",
+      "plantSpecies",
+      "otherVariables",
+      "plantSpecies",
+      "otherVariables"
+    ),
+    taxonID = c("ARTR2", "BRTE", "FEID", "", "ACHIL", ""),
+    scientificName = c(
+      "Artemisia tridentata",
+      "Bromus tectorum",
+      "Festuca idahoensis",
+      "",
+      "Achillea millefolium",
+      ""
+    ),
+    family = c("Asteraceae", "Poaceae", "Poaceae", "", "Asteraceae", ""),
+    otherVariables = c("", "", "", "soil", "", "soil"),
+    percentCover = c(30, 10, 20, 15, 25, 5),
+    stringsAsFactors = FALSE
+  )
+  traits <- tibble::tibble(
+    species_code = c("ARTR2", "BRTE", "FEID", "ACHIL"),
+    growth_habit_sub = c("Shrub", "Graminoid", "Graminoid", "Forb"),
+    duration = c("Perennial", "Annual", "Perennial", "Perennial")
+  )
+  res <- summarize_neon_cover(div, trait_lookup = traits)
+  expect_equal(nrow(res$plots), 1L)
+  expect_equal(res$plots$plot_id, "neon:NIWO_001")
+  expect_equal(res$plots$cover_shrub_pct, 15)
+  expect_equal(res$plots$cover_ann_grass_pct, 5)
+  expect_equal(res$plots$cover_peren_grass_pct, 10)
+  expect_equal(res$plots$cover_forb_pct, 12.5)
+  expect_equal(res$plots$cover_bare_soil_pct, 10)
+  expect_equal(nrow(res$species), 4L)
+
+  cov_sf <- sf::st_as_sf(res$plots, coords = c(".lon", ".lat"), crs = 4326) |>
+    sf::st_transform("EPSG:5070")
+  woody_sf <- cov_sf
+  woody_sf$canopy_height_m <- 14.5
+  woody_sf$cover_shrub_pct <- NA_real_
+  woody_sf$cover_peren_grass_pct <- NA_real_
+  woody_sf$cover_ann_grass_pct <- NA_real_
+  woody_sf$cover_forb_pct <- NA_real_
+  woody_sf$cover_bare_soil_pct <- NA_real_
+
+  merged <- merge_neon_woody_and_cover(
+    list(
+      plots = woody_sf,
+      species = tibble::tibble(
+        source = "neon",
+        source_plot_id = "NIWO_001_2023",
+        species_code = "PIEN",
+        scientific_name = "Picea engelmannii",
+        presence = 1L,
+        cover_pct = NA_real_,
+        basal_area_m2_ha = 22.0
+      )
+    ),
+    list(plots = cov_sf, species = res$species)
+  )
+  expect_equal(nrow(merged$plots), 1L)
+  expect_equal(merged$plots$canopy_height_m, 14.5)
+  expect_equal(merged$plots$cover_shrub_pct, 15)
+  expect_equal(nrow(merged$species), 5L)
+})

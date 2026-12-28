@@ -461,16 +461,79 @@ list(
     tree_shared_splits_lidar,
     attach_lidar_height_to_splits(tree_shared_splits, model_lidar_rh98_30m)
   ),
+  tar_target(
+    model_functional_cover,
+    if (isTRUE(model_config$functional_cover$enabled)) {
+      fit_functional_cover_models(
+        splits_obj = tree_shared_splits_lidar,
+        target_cols = functional_cover_targets(),
+        predictor_cols = c(
+          tree_sharp_traj_predictor_cols,
+          if (!is.null(model_lidar_rh98_30m)) "pred_lidar_rh98_30m"
+        ),
+        engines = unlist(model_config$tree_species$engines),
+        ensemble_method = model_config$tree_species$ensemble_method,
+        hurdle = isTRUE(model_config$functional_cover$hurdle),
+        normalize_visits = isTRUE(
+          model_config$functional_cover$normalize_visits
+        ),
+        num_trees = as.integer(model_config$tree_species$num_trees),
+        seed = model_config$seed,
+        num_threads = 8L
+      )
+    } else {
+      NULL
+    }
+  ),
+  tar_target(
+    functional_cover_summary,
+    if (!is.null(model_functional_cover)) {
+      summarize_functional_cover_metrics(model_functional_cover)
+    } else {
+      NULL
+    }
+  ),
+  tar_target(
+    tree_shared_splits_func,
+    if (
+      isTRUE(model_config$functional_cover$feedback_into_tree_mask) &&
+        !is.null(model_functional_cover)
+    ) {
+      attach_functional_cover_to_splits(
+        tree_shared_splits_lidar,
+        model_functional_cover,
+        cols = unlist(
+          model_config$functional_cover$feedback_cols %||%
+            c("cover_shrub_pct", "cover_bare_soil_pct")
+        ),
+        num_threads = 8L
+      )
+    } else {
+      tree_shared_splits_lidar
+    }
+  ),
 
   # 4-season 3-engine structural ensembles on shared spatial CV folds
   tar_target(
     model_cover_tree,
     fit_structural_ensemble(
-      splits_obj = tree_shared_splits_lidar,
+      splits_obj = tree_shared_splits_func,
       target_col = "cover_tree_pct",
       predictor_cols = c(
         tree_sharp_traj_predictor_cols,
-        if (!is.null(model_lidar_rh98_30m)) "pred_lidar_rh98_30m"
+        if (!is.null(model_lidar_rh98_30m)) "pred_lidar_rh98_30m",
+        if (
+          isTRUE(model_config$functional_cover$feedback_into_tree_mask) &&
+            !is.null(model_functional_cover)
+        ) {
+          paste0(
+            "pred_",
+            unlist(
+              model_config$functional_cover$feedback_cols %||%
+                c("cover_shrub_pct", "cover_bare_soil_pct")
+            )
+          )
+        }
       ),
       engines = unlist(model_config$tree_species$engines),
       ensemble_method = model_config$tree_species$ensemble_method,
@@ -489,10 +552,22 @@ list(
   tar_target(
     model_forest_mask,
     fit_forest_mask_ensemble(
-      splits_obj = tree_shared_splits_lidar,
+      splits_obj = tree_shared_splits_func,
       predictor_cols = c(
         tree_sharp_traj_predictor_cols,
-        if (!is.null(model_lidar_rh98_30m)) "pred_lidar_rh98_30m"
+        if (!is.null(model_lidar_rh98_30m)) "pred_lidar_rh98_30m",
+        if (
+          isTRUE(model_config$functional_cover$feedback_into_tree_mask) &&
+            !is.null(model_functional_cover)
+        ) {
+          paste0(
+            "pred_",
+            unlist(
+              model_config$functional_cover$feedback_cols %||%
+                c("cover_shrub_pct", "cover_bare_soil_pct")
+            )
+          )
+        }
       ),
       engines = unlist(model_config$tree_species$engines),
       exact_weight = as.numeric(
@@ -620,7 +695,7 @@ list(
   tar_target(
     tree_community_meta_model,
     fit_community_meta_classifier(
-      splits_obj = tree_shared_splits_lidar,
+      splits_obj = tree_shared_splits_func,
       group_models = tree_group_models,
       total_ba_model = tree_total_ba_model,
       cover_tree_model = model_cover_tree,
@@ -776,6 +851,7 @@ list(
           },
           forest_mask_model = model_forest_mask,
           lidar_height_model = model_lidar_rh98_30m,
+          functional_cover_models = model_functional_cover,
           smooth_forest_probs = use_smooth,
           file_tag = paste0(tag_prefix, "_", short_ver)
         )
@@ -843,6 +919,7 @@ list(
         },
         forest_mask_model = model_forest_mask,
         lidar_height_model = model_lidar_rh98_30m,
+        functional_cover_models = model_functional_cover,
         community_eval = tree_community_eval,
         model_config = model_config,
         data_files = c(

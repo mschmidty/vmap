@@ -246,6 +246,26 @@ list(
     format = "file"
   ),
   tar_target(
+    staged_neon_cover,
+    stage_if_missing(
+      file.path(
+        data_config$processed_dir,
+        sprintf("neon_cover%s.qs2", aim_buffer_suffix)
+      ),
+      function() {
+        fetch_neon_cover(
+          sites = unlist(data_config$study_area$pilot_ecoregion$neon_sites),
+          aoi = aim_acquisition_aoi,
+          api_base = data_config$data_sources$neon$api_base,
+          cover_product = data_config$data_sources$neon$cover_product,
+          min_year = data_config$temporal$plot_min_year,
+          crs = data_config$grid$crs
+        )
+      }
+    ),
+    format = "file"
+  ),
+  tar_target(
     fia_db_paths,
     download_fia_sqlite(
       states = data_config$study_area$pilot_ecoregion$states,
@@ -300,7 +320,10 @@ list(
       aim_p <- stage_read(staged_aim_plots)
       aim_s <- stage_read(staged_aim_species)
       rip_p <- stage_read(staged_aim_riparian)
-      neon <- stage_read(staged_neon_data)
+      neon <- merge_neon_woody_and_cover(
+        stage_read(staged_neon_data),
+        stage_read(staged_neon_cover)
+      )
       lfrdb <- stage_read(staged_lfrdb_data)
       fia <- stage_read(staged_fia_data)
       h <- harmonize_plots(

@@ -536,6 +536,7 @@ predict_tree_species_tile <- function(
   community_meta_model = NULL,
   forest_mask_model = NULL,
   lidar_height_model = NULL,
+  functional_cover_models = NULL,
   smooth_forest_probs = TRUE,
   water_barren_gate = TRUE,
   developed_gate = TRUE,
@@ -567,6 +568,9 @@ predict_tree_species_tile <- function(
     if (!is.null(canopy_height_model)) canopy_height_model$predictor_cols,
     if (!is.null(forest_mask_model)) forest_mask_model$predictor_cols,
     if (!is.null(lidar_height_model)) lidar_height_model$predictor_cols,
+    if (!is.null(functional_cover_models)) {
+      unlist(lapply(functional_cover_models, `[[`, "predictor_cols"))
+    },
     if (!is.null(community_meta_model)) community_meta_model$anchor_cols
   ))
   derived_eco <- ecological_feature_names()
@@ -596,7 +600,13 @@ predict_tree_species_tile <- function(
 
   raw_req_preds <- setdiff(
     req_preds,
-    c(derived_eco, if (!is.null(lidar_height_model)) "pred_lidar_rh98_30m")
+    c(
+      derived_eco,
+      if (!is.null(lidar_height_model)) "pred_lidar_rh98_30m",
+      if (!is.null(functional_cover_models)) {
+        paste0("pred_", names(functional_cover_models))
+      }
+    )
   )
   missing_preds <- setdiff(raw_req_preds, names(r_in))
   if (length(missing_preds) > 0L) {
@@ -691,6 +701,22 @@ predict_tree_species_tile <- function(
   } else {
     NULL
   }
+  hydrated_func <- if (
+    !is.null(functional_cover_models) && length(functional_cover_models) > 0L
+  ) {
+    purrr::map(functional_cover_models, function(fm) {
+      if (isTRUE(fm$hurdle) && !is.null(fm$final_stage1_fits)) {
+        list(
+          stage1 = purrr::map(fm$final_stage1_fits, hydrate_base_engine),
+          stage2 = purrr::map(fm$final_fits, hydrate_base_engine)
+        )
+      } else {
+        purrr::map(fm$final_fits, hydrate_base_engine)
+      }
+    })
+  } else {
+    NULL
+  }
 
   r_tpl <- terra::rast(r_in[[1]])
   tmp_dir <- tempfile("vmap_pred_blk_")
@@ -704,6 +730,9 @@ predict_tree_species_tile <- function(
   tmp_fmask <- file.path(tmp_dir, "fmask.tif")
   write_struct <- !is.null(cover_tree_model) || !is.null(canopy_height_model)
   tmp_struct <- file.path(tmp_dir, "struct.tif")
+  write_func <- !is.null(functional_cover_models) &&
+    length(functional_cover_models) > 0L
+  tmp_func <- file.path(tmp_dir, "func_cover.tif")
   do_smooth <- isTRUE(smooth_forest_probs) &&
     terra::nrow(r_tpl) >= 3L &&
     terra::ncol(r_tpl) >= 3L
@@ -737,6 +766,18 @@ predict_tree_species_tile <- function(
   if (write_struct) {
     r_struct <- terra::rast(r_tpl, nlyrs = length(struct_names))
     names(r_struct) <- struct_names
+  }
+  func_ids <- if (write_func) names(functional_cover_models) else character()
+  func_names <- if (write_func) {
+    unlist(lapply(func_ids, function(nm) {
+      c(nm, sub("_pct$", "_width_pct", nm))
+    }))
+  } else {
+    character()
+  }
+  if (write_func) {
+    r_func <- terra::rast(r_tpl, nlyrs = length(func_names))
+    names(r_func) <- func_names
   }
 
   r_mask <- if (!is.null(aoi_mask)) {
@@ -794,6 +835,14 @@ predict_tree_species_tile <- function(
     terra::writeStart(
       r_struct,
       filename = tmp_struct,
+      overwrite = TRUE,
+      datatype = "FLT4S"
+    )
+  }
+  if (write_func) {
+    terra::writeStart(
+      r_func,
+      filename = tmp_func,
       overwrite = TRUE,
       datatype = "FLT4S"
     )
@@ -872,6 +921,11 @@ predict_tree_species_tile <- function(
     } else {
       NULL
     }
+    func_mat <- if (write_func) {
+      matrix(NA_real_, nrow = n_cells, ncol = length(func_names))
+    } else {
+      NULL
+    }
 
     comm_mat <- matrix(NA_real_, nrow = n_cells, ncol = 4L)
     sp_prob_mat <- if (do_smooth) {
@@ -897,6 +951,20 @@ predict_tree_species_tile <- function(
           hydrated = hydrated_lidar,
           num_threads = num_threads
         )
+      }
+      func_preds <- if (write_func) {
+        purrr::imap(functional_cover_models, function(fm, nm) {
+          fp <- predict_structural_ensemble_df(
+            fm,
+            valid_df,
+            hydrated = hydrated_func[[nm]],
+            num_threads = num_threads
+          )
+          valid_df[[paste0("pred_", nm)]] <<- fp$.pred
+          fp
+        })
+      } else {
+        NULL
       }
 
       cov_pred <- if (!is.null(cover_tree_model)) {
@@ -1104,6 +1172,19 @@ predict_tree_species_tile <- function(
           )
         }
       }
+      if (write_func && !is.null(func_preds)) {
+        f_col <- 1L
+        for (nm in func_ids) {
+          fp <- func_preds[[nm]]
+          func_mat[valid_idx, f_col] <- ifelse(is_nonveg, 0.0, fp$.pred)
+          func_mat[valid_idx, f_col + 1L] <- ifelse(
+            is_nonveg,
+            0.0,
+            fp$.pred_width
+          )
+          f_col <- f_col + 2L
+        }
+      }
 
       if (!is.null(tot_ba_direct)) {
         tot_ba_final <- ifelse(is_nonveg, 0.0, tot_ba_direct)
@@ -1142,6 +1223,9 @@ predict_tree_species_tile <- function(
     if (write_struct) {
       terra::writeValues(r_struct, struct_mat, start = row_i, nrows = nrows_i)
     }
+    if (write_func) {
+      terra::writeValues(r_func, func_mat, start = row_i, nrows = nrows_i)
+    }
     if (do_smooth) {
       terra::writeValues(r_sp_prob, sp_prob_mat, start = row_i, nrows = nrows_i)
       terra::writeValues(r_fmask, fmask_vec, start = row_i, nrows = nrows_i)
@@ -1153,6 +1237,9 @@ predict_tree_species_tile <- function(
   terra::writeStop(r_comm)
   if (write_struct) {
     terra::writeStop(r_struct)
+  }
+  if (write_func) {
+    terra::writeStop(r_func)
   }
   if (do_smooth) {
     terra::writeStop(r_sp_prob)
@@ -1235,6 +1322,10 @@ predict_tree_species_tile <- function(
     out_dir,
     sprintf("forest_structure_%d%s.tif", year, tag_suffix)
   )
+  out_func <- file.path(
+    out_dir,
+    sprintf("functional_cover_%d%s.tif", year, tag_suffix)
+  )
   out_lu <- file.path(out_dir, "tree_group_lookup.csv")
 
   write_cog <- function(src, dst) {
@@ -1247,6 +1338,9 @@ predict_tree_species_tile <- function(
   write_cog(tmp_comm, out_comm)
   if (write_struct) {
     write_cog(tmp_struct, out_struct)
+  }
+  if (write_func) {
+    write_cog(tmp_func, out_func)
   }
 
   def_cols <- intersect(
@@ -1285,6 +1379,9 @@ predict_tree_species_tile <- function(
   )
   if (write_struct) {
     out_paths <- c(out_paths, structure = out_struct)
+  }
+  if (write_func) {
+    out_paths <- c(out_paths, functional_cover = out_func)
   }
   out_paths
 }

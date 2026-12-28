@@ -77,12 +77,19 @@ tree_species:
   lidar_premodel_engines: [lightgbm, xgboost]
   lidar_premodel_num_trees: 500
 
+functional_cover:
+  enabled: true
+  hurdle: true
+  normalize_visits: true
+  feedback_into_tree_mask: false
+  feedback_cols: [cover_shrub_pct, cover_bare_soil_pct]
+
 registry:
   enabled: true
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "Step 6a: 25m GEDI L2A -> Sharp 30m LiDAR Height Pre-Model (pred_lidar_rh98_30m)"
+  run_label: "Step 7: Exact-GPS Functional Cover (5 Layers + NEON DP1.10058.001) & NLCD Developed Screen"
   max_versions: 10
 
 terra:

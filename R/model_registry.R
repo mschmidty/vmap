@@ -52,6 +52,7 @@ register_model_run <- function(
   community_meta_model = NULL,
   forest_mask_model = NULL,
   lidar_height_model = NULL,
+  functional_cover_models = NULL,
   community_eval,
   model_config,
   data_files = character(),
@@ -338,6 +339,67 @@ register_model_run <- function(
     height_temp_unseen_rsq_trad = round(
       get_val(canopy_height_model$temporal_metrics_unseen, "rsq_trad"),
       4
+    ),
+    sr_shrub_rmse = round(
+      get_val(functional_cover_models$cover_shrub_pct$cv_metrics_sr, "rmse"),
+      3
+    ),
+    sr_shrub_rsq_trad = round(
+      get_val(
+        functional_cover_models$cover_shrub_pct$cv_metrics_sr,
+        "rsq_trad"
+      ),
+      4
+    ),
+    sr_pgrass_rmse = round(
+      get_val(
+        functional_cover_models$cover_peren_grass_pct$cv_metrics_sr,
+        "rmse"
+      ),
+      3
+    ),
+    sr_pgrass_rsq_trad = round(
+      get_val(
+        functional_cover_models$cover_peren_grass_pct$cv_metrics_sr,
+        "rsq_trad"
+      ),
+      4
+    ),
+    sr_agrass_rmse = round(
+      get_val(
+        functional_cover_models$cover_ann_grass_pct$cv_metrics_sr,
+        "rmse"
+      ),
+      3
+    ),
+    sr_agrass_rsq_trad = round(
+      get_val(
+        functional_cover_models$cover_ann_grass_pct$cv_metrics_sr,
+        "rsq_trad"
+      ),
+      4
+    ),
+    sr_forb_rmse = round(
+      get_val(functional_cover_models$cover_forb_pct$cv_metrics_sr, "rmse"),
+      3
+    ),
+    sr_forb_rsq_trad = round(
+      get_val(functional_cover_models$cover_forb_pct$cv_metrics_sr, "rsq_trad"),
+      4
+    ),
+    sr_bare_rmse = round(
+      get_val(
+        functional_cover_models$cover_bare_soil_pct$cv_metrics_sr,
+        "rmse"
+      ),
+      3
+    ),
+    sr_bare_rsq_trad = round(
+      get_val(
+        functional_cover_models$cover_bare_soil_pct$cv_metrics_sr,
+        "rsq_trad"
+      ),
+      4
     )
   )
 
@@ -350,6 +412,11 @@ register_model_run <- function(
     community_meta_model = strip_preds(community_meta_model),
     forest_mask_model = strip_preds(forest_mask_model),
     lidar_height_model = strip_preds(lidar_height_model),
+    functional_cover_models = if (!is.null(functional_cover_models)) {
+      purrr::map(functional_cover_models, strip_preds)
+    } else {
+      NULL
+    },
     community_summary = list(
       dominant_method = community_eval$dominant_method,
       dominant_metrics = community_eval$dominant_metrics,
@@ -479,7 +546,17 @@ register_model_run <- function(
     sr_total_ba_rec_bias = metrics_summary$sr_total_ba_rec_bias,
     dom_temp_unseen_acc = metrics_summary$dom_temp_unseen_acc,
     height_temp_unseen_rmse = metrics_summary$height_temp_unseen_rmse,
-    height_temp_unseen_rsq_trad = metrics_summary$height_temp_unseen_rsq_trad
+    height_temp_unseen_rsq_trad = metrics_summary$height_temp_unseen_rsq_trad,
+    sr_shrub_rmse = metrics_summary$sr_shrub_rmse,
+    sr_shrub_rsq_trad = metrics_summary$sr_shrub_rsq_trad,
+    sr_pgrass_rmse = metrics_summary$sr_pgrass_rmse,
+    sr_pgrass_rsq_trad = metrics_summary$sr_pgrass_rsq_trad,
+    sr_agrass_rmse = metrics_summary$sr_agrass_rmse,
+    sr_agrass_rsq_trad = metrics_summary$sr_agrass_rsq_trad,
+    sr_forb_rmse = metrics_summary$sr_forb_rmse,
+    sr_forb_rsq_trad = metrics_summary$sr_forb_rsq_trad,
+    sr_bare_rmse = metrics_summary$sr_bare_rmse,
+    sr_bare_rsq_trad = metrics_summary$sr_bare_rsq_trad
   )
 
   # Append to CSV ledger cleanly (skipping duplicate pin_version)
@@ -699,6 +776,7 @@ predict_tile_from_pin <- function(
     community_meta_model = bundle$community_meta_model,
     forest_mask_model = bundle$forest_mask_model,
     lidar_height_model = bundle$lidar_height_model,
+    functional_cover_models = bundle$functional_cover_models,
     smooth_forest_probs = use_smooth,
     water_barren_gate = use_water_gate,
     developed_gate = isTRUE(developed_gate),
