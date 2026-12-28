@@ -73,13 +73,16 @@ tree_species:
   include_lfrdb: false
   lfrdb_max_nbr_drop10: 0.20
   smooth_forest_probs: true
+  use_lidar_rh98_premodel: true
+  lidar_premodel_engines: [lightgbm, xgboost]
+  lidar_premodel_num_trees: 500
 
 registry:
   enabled: true
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "Step 5: +50km FIA/UT/GEDI Buffer, GEDI sens>=0.95, Causal Disturbance Mask & 4 Smoke Tiles"
+  run_label: "Step 6a: 25m GEDI L2A -> Sharp 30m LiDAR Height Pre-Model (pred_lidar_rh98_30m)"
   max_versions: 10
 
 terra:

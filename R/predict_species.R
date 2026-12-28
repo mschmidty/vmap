@@ -496,6 +496,11 @@ write_community_qml <- function(lookup_df, qml_path) {
 #'   [fit_community_meta_classifier()]; when supplied, drives
 #'   `dominant_group_id` and calibrated `dominant_group_prob` instead of the
 #'   heuristic `argmax(BA)` rule.
+#' @param forest_mask_model Optional fitted sharp 30 m forest/non-forest mask
+#'   from [fit_forest_mask_ensemble()].
+#' @param lidar_height_model Optional fitted sharp 30 m GEDI L2A LiDAR height
+#'   pre-model from [fit_lidar_height_premodel()]; when supplied, computes
+#'   `pred_lidar_rh98_30m` dynamically per block before structural/BA inference.
 #'
 #' @return Named character vector of written output file paths (`presence_prob`,
 #'   `expected_ba`, `community`, optional `structure`, and `lookup_csv`).
@@ -511,6 +516,7 @@ predict_tree_species_tile <- function(
   canopy_height_model = NULL,
   community_meta_model = NULL,
   forest_mask_model = NULL,
+  lidar_height_model = NULL,
   smooth_forest_probs = TRUE,
   water_barren_gate = TRUE,
   aoi_mask = NULL,
@@ -538,6 +544,7 @@ predict_tree_species_tile <- function(
     if (!is.null(cover_tree_model)) cover_tree_model$predictor_cols,
     if (!is.null(canopy_height_model)) canopy_height_model$predictor_cols,
     if (!is.null(forest_mask_model)) forest_mask_model$predictor_cols,
+    if (!is.null(lidar_height_model)) lidar_height_model$predictor_cols,
     if (!is.null(community_meta_model)) community_meta_model$anchor_cols
   ))
   derived_eco <- ecological_feature_names()
@@ -565,7 +572,10 @@ predict_tree_species_tile <- function(
     }
   }
 
-  raw_req_preds <- setdiff(req_preds, derived_eco)
+  raw_req_preds <- setdiff(
+    req_preds,
+    c(derived_eco, if (!is.null(lidar_height_model)) "pred_lidar_rh98_30m")
+  )
   missing_preds <- setdiff(raw_req_preds, names(r_in))
   if (length(missing_preds) > 0L) {
     stop(
@@ -651,6 +661,11 @@ predict_tree_species_tile <- function(
   }
   hydrated_fmask <- if (!is.null(forest_mask_model)) {
     purrr::map(forest_mask_model$final_fits, hydrate_base_engine)
+  } else {
+    NULL
+  }
+  hydrated_lidar <- if (!is.null(lidar_height_model)) {
+    purrr::map(lidar_height_model$final_fits, hydrate_base_engine)
   } else {
     NULL
   }
@@ -850,6 +865,14 @@ predict_tree_species_tile <- function(
         valid_df$lon_deg <- as.numeric(tile_ll[valid_cells, 1])
         valid_df$lat_deg <- as.numeric(tile_ll[valid_cells, 2])
         valid_df <- compute_ecological_features(valid_df)
+      }
+      if (!is.null(lidar_height_model)) {
+        valid_df$pred_lidar_rh98_30m <- predict_lidar_height_df(
+          lidar_height_model,
+          valid_df,
+          hydrated = hydrated_lidar,
+          num_threads = num_threads
+        )
       }
 
       cov_pred <- if (!is.null(cover_tree_model)) {

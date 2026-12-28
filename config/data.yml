@@ -167,6 +167,9 @@ data_sources:
     scale_m: 500
     regional_path: "outputs/covariates/sr_2024/_regional/gedi_regional_500m_buf50km_sens95.tif"
     workers: 6
+    shots_years: [2019, 2020, 2021, 2022]
+    shots_per_tile_year: 120
+    shots_workers: 12
 
 terra:
   memfrac: 0.6

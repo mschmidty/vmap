@@ -679,6 +679,29 @@ list(
     ),
     format = "file"
   ),
+  tar_target(
+    staged_gedi_shots,
+    build_gedi_shots_dataset(
+      aoi_sf = aim_acquisition_aoi,
+      mtbs_perims = stage_read(staged_mtbs_perims),
+      out_path = file.path(
+        data_config$processed_dir,
+        sprintf("gedi_shots%s.qs2", aim_buffer_suffix)
+      ),
+      years = as.integer(unlist(
+        data_config$data_sources$gedi$shots_years %||% 2019:2022
+      )),
+      shots_per_tile_year = as.integer(
+        data_config$data_sources$gedi$shots_per_tile_year %||% 120L
+      ),
+      workers = as.integer(
+        data_config$data_sources$gedi$shots_workers %||% 12L
+      ),
+      crs = data_config$grid$crs,
+      seed = as.integer(data_config$seed)
+    ),
+    format = "file"
+  ),
 
   # Milestone 2 high-signal biophysical covariates (incremental)
   tar_target(

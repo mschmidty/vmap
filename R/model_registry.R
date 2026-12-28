@@ -51,6 +51,7 @@ register_model_run <- function(
   canopy_height_model,
   community_meta_model = NULL,
   forest_mask_model = NULL,
+  lidar_height_model = NULL,
   community_eval,
   model_config,
   data_files = character(),
@@ -66,6 +67,8 @@ register_model_run <- function(
     }
     obj$cv_predictions <- NULL
     obj$temporal_predictions <- NULL
+    obj$train_oof_preds <- NULL
+    obj$temporal_preds <- NULL
     obj
   }
 
@@ -346,6 +349,7 @@ register_model_run <- function(
     canopy_height_model = strip_preds(canopy_height_model),
     community_meta_model = strip_preds(community_meta_model),
     forest_mask_model = strip_preds(forest_mask_model),
+    lidar_height_model = strip_preds(lidar_height_model),
     community_summary = list(
       dominant_method = community_eval$dominant_method,
       dominant_metrics = community_eval$dominant_metrics,
@@ -693,6 +697,7 @@ predict_tile_from_pin <- function(
     canopy_height_model = bundle$canopy_height_model,
     community_meta_model = bundle$community_meta_model,
     forest_mask_model = bundle$forest_mask_model,
+    lidar_height_model = bundle$lidar_height_model,
     smooth_forest_probs = use_smooth,
     water_barren_gate = use_water_gate,
     aoi_mask = aoi_mask,

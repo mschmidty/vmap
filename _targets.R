@@ -237,6 +237,11 @@ list(
     file.path(proc_dir, "cov_mtbs.qs2"),
     format = "file"
   ),
+  tar_target(
+    gedi_shots_file,
+    file.path(proc_dir, "gedi_shots_buf50km.qs2"),
+    format = "file"
+  ),
   # Automatically detects newly staged seasonal covariate tables without requiring them upfront
   tar_target(
     optional_seasonal_cov_manifest,
@@ -428,14 +433,45 @@ list(
       seed = model_config$seed
     )
   ),
+  tar_target(
+    model_lidar_rh98_30m,
+    if (
+      isTRUE(model_config$tree_species$use_lidar_rh98_premodel) &&
+        file.exists(gedi_shots_file)
+    ) {
+      fit_lidar_height_premodel(
+        shots_sf = stage_read(gedi_shots_file),
+        splits_obj = tree_shared_splits,
+        predictor_cols = tree_sharp_traj_predictor_cols,
+        engines = unlist(
+          model_config$tree_species$lidar_premodel_engines %||%
+            c("lightgbm", "xgboost")
+        ),
+        num_trees = as.integer(
+          model_config$tree_species$lidar_premodel_num_trees %||% 500L
+        ),
+        seed = model_config$seed,
+        num_threads = 8L
+      )
+    } else {
+      NULL
+    }
+  ),
+  tar_target(
+    tree_shared_splits_lidar,
+    attach_lidar_height_to_splits(tree_shared_splits, model_lidar_rh98_30m)
+  ),
 
   # 4-season 3-engine structural ensembles on shared spatial CV folds
   tar_target(
     model_cover_tree,
     fit_structural_ensemble(
-      splits_obj = tree_shared_splits,
+      splits_obj = tree_shared_splits_lidar,
       target_col = "cover_tree_pct",
-      predictor_cols = tree_sharp_traj_predictor_cols,
+      predictor_cols = c(
+        tree_sharp_traj_predictor_cols,
+        if (!is.null(model_lidar_rh98_30m)) "pred_lidar_rh98_30m"
+      ),
       engines = unlist(model_config$tree_species$engines),
       ensemble_method = model_config$tree_species$ensemble_method,
       lower_bound = 0,
@@ -453,8 +489,11 @@ list(
   tar_target(
     model_forest_mask,
     fit_forest_mask_ensemble(
-      splits_obj = tree_shared_splits,
-      predictor_cols = tree_sharp_traj_predictor_cols,
+      splits_obj = tree_shared_splits_lidar,
+      predictor_cols = c(
+        tree_sharp_traj_predictor_cols,
+        if (!is.null(model_lidar_rh98_30m)) "pred_lidar_rh98_30m"
+      ),
       engines = unlist(model_config$tree_species$engines),
       exact_weight = as.numeric(
         model_config$tree_species$forest_mask_exact_weight %||% 3.0
@@ -472,9 +511,12 @@ list(
   tar_target(
     model_canopy_height,
     fit_structural_ensemble(
-      splits_obj = tree_shared_splits,
+      splits_obj = tree_shared_splits_lidar,
       target_col = "tree_height_m",
-      predictor_cols = tree_predictor_cols,
+      predictor_cols = c(
+        tree_predictor_cols,
+        if (!is.null(model_lidar_rh98_30m)) "pred_lidar_rh98_30m"
+      ),
       engines = unlist(model_config$tree_species$engines),
       ensemble_method = model_config$tree_species$ensemble_method,
       lower_bound = 0,
@@ -531,8 +573,11 @@ list(
   tar_target(
     tree_total_ba_model,
     fit_total_tree_ba(
-      splits_obj = tree_shared_splits,
-      predictor_cols = tree_predictor_cols,
+      splits_obj = tree_shared_splits_lidar,
+      predictor_cols = c(
+        tree_predictor_cols,
+        if (!is.null(model_lidar_rh98_30m)) "pred_lidar_rh98_30m"
+      ),
       engines = unlist(model_config$tree_species$engines),
       ensemble_method = model_config$tree_species$ensemble_method,
       ba_transform = model_config$tree_species$ba_transform,
@@ -550,7 +595,7 @@ list(
     tree_group_models,
     if (isTRUE(model_config$tree_species$stage2_compositional_share)) {
       fit_compositional_ba_shares(
-        splits_obj = tree_shared_splits,
+        splits_obj = tree_shared_splits_lidar,
         group_models = tree_hurdle_models,
         total_ba_model = tree_total_ba_model,
         cover_tree_model = model_cover_tree,
@@ -575,7 +620,7 @@ list(
   tar_target(
     tree_community_meta_model,
     fit_community_meta_classifier(
-      splits_obj = tree_shared_splits,
+      splits_obj = tree_shared_splits_lidar,
       group_models = tree_group_models,
       total_ba_model = tree_total_ba_model,
       cover_tree_model = model_cover_tree,
@@ -730,6 +775,7 @@ list(
             NULL
           },
           forest_mask_model = model_forest_mask,
+          lidar_height_model = model_lidar_rh98_30m,
           smooth_forest_probs = use_smooth,
           file_tag = paste0(tag_prefix, "_", short_ver)
         )
@@ -761,6 +807,7 @@ list(
             year = pred_yr,
             options = list(
               has_forest_mask = !is.null(model_forest_mask),
+              has_lidar_premodel = !is.null(model_lidar_rh98_30m),
               smooth_forest_probs = use_smooth,
               water_barren_gate = TRUE,
               non_forest_prob_thresh = model_config$tree_species$non_forest_prob_thresh
@@ -794,6 +841,7 @@ list(
           NULL
         },
         forest_mask_model = model_forest_mask,
+        lidar_height_model = model_lidar_rh98_30m,
         community_eval = tree_community_eval,
         model_config = model_config,
         data_files = c(
@@ -803,6 +851,7 @@ list(
           cov_prism_file,
           cov_soilgrids_file,
           cov_mtbs_file,
+          gedi_shots_file,
           optional_seasonal_cov_manifest$path
         ),
         board_path = registry_config$board_path,

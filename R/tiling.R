@@ -516,6 +516,7 @@ run_regional_prediction <- function(
         canopy_height_model = model_bundle$canopy_height_model,
         community_meta_model = model_bundle$community_meta_model,
         forest_mask_model = model_bundle$forest_mask_model,
+        lidar_height_model = model_bundle$lidar_height_model,
         smooth_forest_probs = use_smooth,
         water_barren_gate = use_water_gate,
         aoi_mask = aoi_sf,
