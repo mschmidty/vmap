@@ -6,7 +6,7 @@ description: >-
   NLCD/USFS TCC, RAP, LANDFIRE, USFS TreeMap, BIGMAP/LEMMA GNN, and GLAD
   GEDI+Landsat.
 sidebar:
-  order: 2
+  order: 4
 ---
 
 

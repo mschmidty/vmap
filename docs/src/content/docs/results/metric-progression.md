@@ -192,8 +192,8 @@ woodlands remain continuous.
 
 ### What Drove the Forest Structure Gains
 
-- **Exact AIM Tree Canopy Cover (`8.85%` RMSE / `5.01%` MAE /
-  `rsq_trad = 0.828` strict SR; `7.17%` RMSE full):**
+- **Exact AIM Tree Canopy Cover (`8.83%` RMSE / `rsq_trad = 0.829`
+  strict SR; `7.21%` RMSE full):**
   1.  **4-season Landsat + Sentinel-1/2 (`Iters 5–6`)** separated
       evergreen canopy from snow and herbaceous understory.
   2.  **Dual-scale predictor split (`Iter 9`)** kept cover on sharp 30 m
@@ -202,18 +202,25 @@ woodlands remain continuous.
       eliminated fuzzed-FIA noise and green-meadow overprediction
       floors.
   4.  **Milestone 2 biophysical covariates (`Iter 19`)** — 800 m PRISM
-      CWD, 3DEP TWI/HAND, and **1.2 m NAIP crown-shadow texture** —
-      pushed strict-SR exact cover RMSE under `9%` (`8.85%`) with
-      near-zero bias (`-0.45%`) and `89.6%` 90% PI coverage.
-- **Harmonized Canopy Height (`5.48 m` RMSE / `rsq_trad = 0.676` strict
-  SR; `3.51 m` RMSE / `rsq_trad = 0.777` unseen `2024+`):**
+      CWD, 3DEP TWI/HAND, and **1.2 m NAIP crown-shadow texture** — plus
+      **Step 6a (`#28`) sharp 30 m `pred_lidar_rh98_30m`** pushed
+      strict-SR exact cover RMSE to **`8.83%`** (`rsq_trad = 0.829`),
+      while the **30 m NLCD developed screen** eliminated urban/town
+      forest false positives (`0.00%`).
+- **Harmonized Canopy Height (`5.41 m` RMSE / `rsq_trad = 0.685` strict
+  SR; `3.43 m` RMSE / `rsq_trad = 0.770` unseen `2024+`):**
   1.  **250 m / 500 m focal context (`Iter 8`) + NASA GEDI 500 m LiDAR
       (`Iter 11`)** anchored canopy structure across elevation bands.
   2.  **Step 2 (`#24`) hurdle height + riparian overhang screening**
       (`naip_crown_contrast > 0.35` on `blm_riparian` `0 m` plots) cut
       strict-SR RMSE from `5.56 -> 5.48 m`.
-  3.  **Step 3 (`#25`) native GBDT `NA` routing + Step 4 (`#26`)
-      repeat-visit weight normalization (`1 / n_visits`)** lowered
-      unseen `2024+` height RMSE steadily from
-      `3.62 -> 3.57 -> 3.56 -> 3.51 m` (`rsq_trad = 0.777`) while
-      holding near-zero bias (`+0.04 m` SR).
+  3.  **Step 5 (`#27`) `+50 km` buffer GEDI (`sens >= 0.95`) & causal
+      megafire masking + Step 6a (`#28`) `pred_lidar_rh98_30m`** lowered
+      strict-SR height RMSE to **`5.41 m`** (`rsq_trad = 0.685`) and
+      unseen `2024+` RMSE to **`3.43 m`** with `0.0%` false `>15 m`
+      trees in the 2020 Cameron Peak severe burn scar.
+
+For a deeper attribution of every single-iteration leap,
+covariate-family importance heatmaps across all 12 models, engine
+stacking lift, and reverted ablations, see **[What Drove Accuracy
+Gains](../accuracy-drivers/)**.

@@ -1,0 +1,403 @@
+---
+title: "What Drove Accuracy Gains"
+description: "Quantitative attribution of the highest-leverage accuracy gains across 31 vmap iterations, covariate-family importance across 12 production models, engine stacking lift, and negative ablations."
+sidebar:
+  order: 2
+---
+
+```{r setup, include=FALSE}
+proj_root <- normalizePath("../../..", mustWork = TRUE)
+if (file.exists(file.path(proj_root, "renv", "activate.R"))) {
+  invisible(utils::capture.output(suppressMessages(renv::load(proj_root))))
+}
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(knitr)
+
+store_path <- file.path(proj_root, "_targets")
+
+runs <- utils::read.csv(
+  file.path(proj_root, "experiments", "runs.csv"),
+  stringsAsFactors = FALSE
+) |>
+  mutate(iter = row_number())
+
+latest <- runs[nrow(runs), , drop = FALSE]
+first_run <- runs[1, , drop = FALSE]
+step0 <- runs[runs$iter == 22, , drop = FALSE]
+
+# Load live model objects for variable importance & engine comparison
+mfm <- targets::tar_read(model_forest_mask, store = store_path)
+mc_tree <- targets::tar_read(model_cover_tree, store = store_path)
+mc_hgt <- targets::tar_read(model_canopy_height, store = store_path)
+tba <- targets::tar_read(tree_total_ba_model, store = store_path)
+mlidar <- targets::tar_read(model_lidar_rh98_30m, store = store_path)
+mfc <- targets::tar_read(model_functional_cover, store = store_path)
+sh_mods <- targets::tar_read(shrub_group_models, store = store_path)
+iv_mods <- targets::tar_read(invasive_group_models, store = store_path)
+
+theme_vmap <- theme_minimal(base_size = 11.5) +
+  theme(
+    panel.grid.minor = element_blank(),
+    panel.grid.major = element_line(color = "#e2e8f0", linewidth = 0.35),
+    strip.text = element_text(face = "bold", size = 10.2, color = "#0a2540"),
+    strip.background = element_rect(fill = "#f8fafc", color = NA),
+    plot.title = element_text(face = "bold", size = 13.5, color = "#0a2540"),
+    plot.title.position = "plot",
+    plot.subtitle = element_text(color = "#475569", size = 9.8),
+    axis.title = element_text(color = "#334155", size = 10),
+    axis.text = element_text(color = "#475569", size = 9),
+    legend.position = "bottom",
+    legend.title = element_blank()
+  )
+
+# Helper to extract LightGBM split gain when variable_importance is not precomputed
+lgb_gain_df <- function(fit_obj) {
+  b <- lightgbm::lgb.load(model_str = fit_obj$model_str)
+  imp <- lightgbm::lgb.importance(b, percentage = TRUE)
+  tibble::tibble(variable = imp$Feature, importance = 100 * imp$Gain)
+}
+
+cov_family <- function(v) {
+  case_when(
+    v == "pred_lidar_rh98_30m" ~ "25m GEDI -> 30m LiDAR",
+    grepl("^gedi_", v) ~ "NASA GEDI 500m LiDAR",
+    grepl("^naip_", v) ~ "1.2m NAIP Texture",
+    grepl("_f250$|_f500$|_focal", v) ~ "250m/500m Focal Context",
+    grepl("^s1_", v) ~ "Sentinel-1 SAR",
+    grepl("^s2_", v) ~ "Sentinel-2 Red-Edge",
+    grepl("^ls_.*(traj|drop|recov|min|max|delta|slope|nbr_10|ndvi_10)|^mtbs_", v) ~ "Disturbance (10yr Traj + MTBS)",
+    grepl("^ls_", v) ~ "4-Season Landsat C2",
+    grepl("^prism800_", v) ~ "PRISM 800m Normals & CWD",
+    grepl("^prism_|^cwd_|^vpd_|^ppt_|^tmean|^tmin|^tmax|^soil_", v) ~ "PRISM 4km & SoilGrids",
+    grepl("^(elev|slope|aspect|tpi|tri|twi|hand|valley|hli|northness|eastness|topo|lat_deg|lon_deg)", v) ~ "3DEP Topo, Hydro & Location",
+    TRUE ~ "Other / Derived"
+  )
+}
+```
+
+Across **`r nrow(runs)` logged spatial-CV iterations** (`r format(first_run$n_plots_train, big.mark = ",")` → `r format(latest$n_plots_train, big.mark = ",")` training visits; `r first_run$n_predictors` → `r latest$n_predictors` covariates; plus `pred_lidar_rh98_30m` and the 30 m NLCD urban screen), `vmap` reduced exact-GPS tree canopy cover RMSE from **`r sprintf("%.1f%%", first_run$cover_tree_aim_rmse)` → `r sprintf("%.2f%%", latest$sr_cover_tree_aim_rmse)`** (`r sprintf("%.2f%%", latest$cover_tree_aim_rmse)` full domain), reduced reconciled Total BA RMSE from **`r sprintf("%.1f", first_run$total_ba_rec_rmse)` → `r sprintf("%.2f m²/ha", latest$total_ba_rec_rmse)`** (cutting strict-SR bias by **93%**), lowered canopy height RMSE from **`r sprintf("%.2f", first_run$height_rmse)` → `r sprintf("%.2f m", latest$height_rmse)`** (`r sprintf("%.2f m", latest$height_temp_unseen_rmse)` on unseen `2024+` plots), and lifted dominant community accuracy from **`r sprintf("%.1f%%", 100 * first_run$dom_acc)` → `r sprintf("%.1f%%", 100 * latest$dom_acc)`** (`r sprintf("%.1f%%", 100 * latest$dom_exact_acc)` on exact-GPS plots).
+
+This page dissects **what actually moved the needle**—quantifying same-domain marginal gains across every iteration, mapping which sensor families drive each vegetation model, comparing algorithm stacking against feature/target design, and documenting the ablations that **failed or were reverted**.
+
+---
+
+## Executive Findings: Five High-Leverage Principles
+
+1. **Target architecture and label fidelity beat hyperparameter tuning by roughly 10×.**
+   Consistent `>= 10%` canopy-cover label alignment (`Iter 18`, `+8.1 pp` dom. acc.), ecological alliance grouping (`Iter 23`, `+5.4 pp` strict-SR dom. acc.), two-stage hurdle models (`Iter 13`, `-1.54%` cover RMSE; `Iter 24`, `-1.04 m²/ha` strict-SR BA RMSE & `-87%` bias), and compositional Stage 2 BA shares (`Iter 26`, `2.3×` conditional BA `rsq_trad`) produced far larger leaps than switching or tuning tree-ensemble engines (`~0.01–0.02` RMSE stacking gain).
+2. **Coordinate precision dictates which spatial scale of covariates helps—and which hurts.**
+   Exact-GPS 30 m models (`model_forest_mask`, `model_cover_tree`, understory cover/species) gain sharply from sub-pixel **1.2 m NAIP crown-shadow texture** (**53% of all LightGBM gain** in `model_forest_mask`!) and sharp 30 m optical/SAR features—and actively **degrade** (`+0.74%` RMSE in `Iter 8`) if fed `250 m / 500 m` focal blur. Conversely, fuzzed-coordinate FIA models (`tree_total_ba_model`, `model_canopy_height`) rely heavily on `250 m / 500 m` focal context and 500 m GEDI LiDAR to bridge ~0.5–1.0 mi FIA coordinate jitter (`-0.84 m²/ha` BA RMSE, `-0.38 m` height RMSE in `Iter 8`).
+3. **Phenology and disturbance physics carry distinct signatures per lifeform.**
+   - **Evergreen tree cover & forest mask:** 1.2 m NAIP crown-shadow contrast + winter Landsat EVI/NDVI + Sentinel-1 VH × TCW + 30 m LiDAR pre-model.
+   - **Shrub & perennial grass cover:** 800 m PRISM climate water deficit (`prism800_cwd_mm`), summer precip/VPD, and 4-season Landsat.
+   - **Annual grass & cheatgrass (`BRTE`):** Early-spring NDVI/EVI green-up (`ls_spring_ndvi`, `ls_spring_evi`), summer-minus-spring senescence drop (`ls_d_ndvi_sum_spr`), and 10-yr post-fire NBR recovery.
+   - **Bare soil:** Shortwave-infrared / brightness reflectance (`ls_swir2`, `ls_red`, `ls_tc_bright` = `52%` from 4-season Landsat alone).
+4. **Causal disturbance and urban screening fix real-world map artifacts that plot CV hides.**
+   Plot networks rarely sample downtown Salida or 1-year-old severe wildfire scars. Masking stale pre-fire GEDI (`Step 5`) dropped false `>15 m` trees in the 2020 Cameron Peak burn from double digits to **`0.0%`**, and the 30 m USGS NLCD developed screen cut urban forest false positives from **`52–78%` → `0.00%`** with zero wildland penalty.
+5. **Public FIA coordinate fuzzing is now the single largest accuracy ceiling on trees.**
+   Across identical predictors, exact-GPS plots outscore fuzzed FIA plots by **`r sprintf("+%.1f pp", 100 * (latest$sr_dom_exact_acc - latest$sr_dom_fuzzed_acc))`** on strict-SR dominant accuracy (`r sprintf("%.1f%%", 100 * latest$sr_dom_exact_acc)` vs. `r sprintf("%.1f%%", 100 * latest$sr_dom_fuzzed_acc)`) and **`+0.251 r²`** on zero-shot 30 m LiDAR canopy height (`0.748` NEON vs. `0.497` FIA).
+
+---
+
+## 1. Attribution of Top Single-Iteration Gains
+
+> **Important methodological distinction (Same-Domain Gain vs. Domain Expansion):**
+> Two iterations expanded the geographic evaluation pool outward into the `+50 km` buffer (`Iter 14`: `+5,005` low-cover rangeland BLM AIM plots; `Iter 27 / Step 5`: `+6,530` buffer FIA/UT plots). Expanding into treeless rangelands mechanically lowers full-domain cover/height RMSE because `0%`-tree plots are easier to predict than closed forests. To avoid over-crediting evaluation-mix shifts, the analysis below **explicitly separates pure same-domain leaps** from buffer-expansion steps and uses **strict-SR (`in_pilot_aoi == TRUE`)** metrics from Step 0 (`#22`) onward.
+
+```{r driver-top-gains, fig.width=11.0, fig.height=7.4}
+same_domain_gains <- tibble::tribble(
+  ~panel, ~label, ~delta, ~pillar, ~eval_note,
+  # Panel 1: Exact AIM Tree Cover RMSE (negative = better; plotted as RMSE reduction %)
+  "Exact Tree Cover RMSE (-%)", "Iter 13 · Exact-only hurdle cover + >=10% mask", 1.538, "Target & Model Architecture", "Same domain",
+  "Exact Tree Cover RMSE (-%)", "Iter 5 · 4-season Landsat + PRISM structure", 1.100, "Remote Sensing & Covariates", "Same domain",
+  "Exact Tree Cover RMSE (-%)", "Iter 12 · Exact-weighted cover + water gate", 1.076, "Target & Model Architecture", "Same domain",
+  "Exact Tree Cover RMSE (-%)", "Iter 9 · Dual-scale split (drop 500m blur)", 0.741, "Target & Model Architecture", "Same domain",
+  "Exact Tree Cover RMSE (-%)", "Iter 6 · Sentinel-1 SAR & Sentinel-2 Red-Edge", 0.455, "Remote Sensing & Covariates", "Same domain",
+  "Exact Tree Cover RMSE (-%)", "Iter 18 · M1 USFS >=10% align & tuned GBDTs", 0.305, "Data, Labels & Buffer", "Same domain",
+  "Exact Tree Cover RMSE (-%)", "Iter 19 · M2 NAIP 1.2m + PRISM 800m + Hydro", 0.200, "Remote Sensing & Covariates", "Same domain",
+  "Exact Tree Cover RMSE (-%)", "Iter 28 · Step 6a 25m GEDI -> 30m LiDAR (SR)", 0.049, "Remote Sensing & Covariates", "Strict SR",
+
+  # Panel 2: Dominant Community Accuracy (+pp)
+  "Dominant Accuracy (+pp)", "Iter 18 · M1 USFS >=10% label align & boosters", 8.14, "Data, Labels & Buffer", "Same domain",
+  "Dominant Accuracy (+pp)", "Iter 23 · Step 1 alliances + shrub clean + seedl. (SR)", 5.38, "Target & Model Architecture", "Strict SR",
+  "Dominant Accuracy (+pp)", "Iter 21 · Revert stale 2000-2009 LFRDB plots", 3.17, "Data, Labels & Buffer", "Same domain",
+  "Dominant Accuracy (+pp)", "Iter 4 · 2018-2021 plot backfill (+2,084 plots)", 2.90, "Data, Labels & Buffer", "Same domain",
+  "Dominant Accuracy (+pp)", "Iter 2 · 4-season Landsat & seasonal PRISM", 2.60, "Remote Sensing & Covariates", "Same domain",
+  "Dominant Accuracy (+pp)", "Iter 5 · 4-season structure & Stage 3 meta-stack", 1.60, "Target & Model Architecture", "Same domain",
+  "Dominant Accuracy (+pp)", "Iter 11 · NASA GEDI 500m LiDAR", 1.09, "Remote Sensing & Covariates", "Same domain",
+  "Dominant Accuracy (+pp)", "Iter 27 · Step 5 +50km FIA/UT buffer (SR)", 0.55, "Data, Labels & Buffer", "Strict SR",
+
+  # Panel 3: Reconciled Total BA RMSE Reduction (m2/ha)
+  "Total BA RMSE (-m²/ha)", "Iter 3 · sqrt BA transform + Total-BA reconcile", 1.200, "Target & Model Architecture", "Same domain",
+  "Total BA RMSE (-m²/ha)", "Iter 24 · Step 2 hurdle Total BA (strict SR)", 1.041, "Target & Model Architecture", "Strict SR",
+  "Total BA RMSE (-m²/ha)", "Iter 8 · 250m/500m focal stand context", 0.837, "Remote Sensing & Covariates", "Same domain",
+  "Total BA RMSE (-m²/ha)", "Iter 19 · M2 PRISM 800m + Hydro + NAIP 1.2m", 0.344, "Remote Sensing & Covariates", "Same domain",
+  "Total BA RMSE (-m²/ha)", "Iter 11 · NASA GEDI 500m LiDAR", 0.136, "Remote Sensing & Covariates", "Same domain",
+  "Total BA RMSE (-m²/ha)", "Iter 6 · Sentinel-1 SAR & Sentinel-2 Red-Edge", 0.115, "Remote Sensing & Covariates", "Same domain",
+  "Total BA RMSE (-m²/ha)", "Iter 16 · Drop riparian BA outliers", 0.080, "Data, Labels & Buffer", "Same domain",
+  "Total BA RMSE (-m²/ha)", "Iter 27 · Step 5 +50km FIA/UT + GEDI (SR)", 0.032, "Data, Labels & Buffer", "Strict SR",
+
+  # Panel 4: Canopy Height RMSE Reduction (m)
+  "Canopy Height RMSE (-m)", "Iter 8 · 250m/500m focal stand context", 0.383, "Remote Sensing & Covariates", "Same domain",
+  "Canopy Height RMSE (-m)", "Iter 11 · NASA GEDI 500m LiDAR", 0.235, "Remote Sensing & Covariates", "Same domain",
+  "Canopy Height RMSE (-m)", "Iter 18 · M1 USFS >=10% align & tuned boosters", 0.079, "Data, Labels & Buffer", "Same domain",
+  "Canopy Height RMSE (-m)", "Iter 24 · Step 2 hurdle height + riparian screen (SR)", 0.078, "Target & Model Architecture", "Strict SR",
+  "Canopy Height RMSE (-m)", "Iter 27 · Step 5 GEDI sens>=0.95 & fire mask (SR)", 0.073, "Remote Sensing & Covariates", "Strict SR",
+  "Canopy Height RMSE (-m)", "Iter 26 · Step 4 visit-norm weights (unseen 2024+)", 0.050, "Target & Model Architecture", "Unseen 2024+",
+  "Canopy Height RMSE (-m)", "Iter 19 · M2 PRISM 800m + Hydro + NAIP 1.2m", 0.047, "Remote Sensing & Covariates", "Same domain",
+  "Canopy Height RMSE (-m)", "Iter 28 · Step 6a 30m LiDAR pre-model (unseen)", 0.014, "Remote Sensing & Covariates", "Unseen 2024+"
+) |>
+  mutate(
+    panel = factor(
+      panel,
+      levels = c(
+        "Exact Tree Cover RMSE (-%)",
+        "Dominant Accuracy (+pp)",
+        "Total BA RMSE (-m²/ha)",
+        "Canopy Height RMSE (-m)"
+      )
+    ),
+    pillar = factor(
+      pillar,
+      levels = c(
+        "Target & Model Architecture",
+        "Remote Sensing & Covariates",
+        "Data, Labels & Buffer"
+      )
+    ),
+    # Create unique ordered y-key per facet
+    y_key = paste0(panel, "___", label)
+  ) |>
+  group_by(panel) |>
+  arrange(delta, .by_group = TRUE) |>
+  mutate(y_key = factor(y_key, levels = y_key)) |>
+  ungroup()
+
+ggplot(same_domain_gains, aes(x = delta, y = y_key, fill = pillar)) +
+  geom_col(width = 0.68, alpha = 0.92) +
+  geom_text(
+    aes(label = ifelse(grepl("Accuracy", panel), sprintf("+%.2f", delta), sprintf("-%.2f", delta))),
+    hjust = -0.15,
+    size = 2.9,
+    fontface = "bold",
+    color = "#0a2540"
+  ) +
+  facet_wrap(~panel, scales = "free", ncol = 2) +
+  scale_y_discrete(labels = function(x) sub("^.*___", "", x)) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.25))) +
+  scale_fill_manual(
+    values = c(
+      "Target & Model Architecture" = "#635bff",
+      "Remote Sensing & Covariates" = "#2d6a4f",
+      "Data, Labels & Buffer" = "#d97706"
+    )
+  ) +
+  labs(
+    title = "Largest Same-Domain Single-Iteration Accuracy Gains Across vmap",
+    subtitle = "Domain-expansion shifts (Iter 14 buffer) excluded so every bar reflects true modeling/data gain on a fixed evaluation pool",
+    x = "Single-iteration improvement magnitude",
+    y = NULL
+  ) +
+  theme_vmap +
+  theme(
+    axis.text.y = element_text(size = 8.4),
+    panel.spacing = unit(1.2, "lines")
+  )
+```
+
+### Summary of the Top Verified Breakthroughs
+
+| Rank | Upgrade (Iteration) | Primary Pillar | Verified Same-Domain Jump | Why It Worked |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **Exact-only hurdle tree cover + `>=10%` mask** (`Iter 13`) | Target Architecture | Exact cover RMSE **`11.15% -> 9.61%` (`-1.54%`)**, `R² +4.8 pp` | Removed fuzzed FIA noise from cover training and stopped single-stage regression from smearing `2–5%` canopy floors onto treeless meadows. |
+| **2** | **USFS `>=10%` label alignment + tuned early-stopped GBDTs** (`Iter 18`) | Data & Labels | Dom. acc. **`64.8% -> 73.0%` (`+8.1 pp`)**, exact acc. **`+11.8 pp`** | Aligned FIA and BLM/NEON forest definitions to the same `>=10%` canopy cover cutoff, eliminating contradictory `non_forest` labels on open stands. |
+| **3** | **Two-stage hurdle Total BA & Height** (`Iter 24 / Step 2`) | Target Architecture | Strict-SR BA RMSE **`12.91 -> 11.87 m²/ha`**, `rsq_trad +10.9 pp`, **bias `-87%`** | Split presence (`P(BA > 0)`) from positive-plot magnitude with Stage 2-only bias correction, stopping treeless zeros from dragging forest BA down. |
+| **4** | **Ecological alliances + shrub clean-up + FIA seedlings** (`Iter 23 / Step 1`) | Target Architecture | Strict-SR dom. acc. **`61.7% -> 67.1%` (`+5.4 pp`)**, unseen `2024+` **`+4.6 pp`** | Merged spectrally inseparable `spruce_fir` and `pinyon_juniper` pairs, stripped prostrate shrubs (`JUCO6`, `PRVI`), and captured post-fire seedling stands. |
+| **5** | **`sqrt` BA transform + Total-BA reconciliation** (`Iter 3`) & **Compositional Stage 2 BA shares** (`Iter 26 / Step 4`) | Target Architecture | Total BA **`13.6 -> 12.4 m²/ha`** (`Iter 3`); Cond. BA **`rsq_trad 0.038 -> 0.088` (`2.3×`)** (`Iter 26`) | Decoupled total stand density ("the pie") from species composition ("percentage slices"), doubling per-species conditional BA skill with exact additivity. |
+| **6** | **4-season Landsat + PRISM phenology** (`Iters 2 & 5`) | Remote Sensing | Exact cover RMSE **`-1.10%`** (`R² +6.8 pp`); dom. acc. **`+2.6 pp`** | Winter/spring/fall imagery separated evergreen conifers from deciduous aspen, snowpack, and senescent grass. |
+| **7** | **250 m/500 m focal context (`Iter 8`) + Dual-scale 30 m split (`Iter 9`)** | Remote Sensing + Arch. | Total BA **`-0.84 m²/ha`**, Height **`-0.38 m`** (`Iter 8`); Exact cover **`-0.74%`** (`Iter 9`) | Matched predictor resolution to label precision: coarse focal context absorbed FIA fuzzing on BA/Height while sharp 30 m predictors preserved exact cover edges. |
+| **8** | **Milestone 2 biophysical stack: 1.2 m NAIP, 800 m PRISM CWD, 3DEP TWI/HAND** (`Iter 19`) | Remote Sensing | Total BA **`-0.34 m²/ha`**, Cover **`-0.20%`**, `2024+` dom. **`+1.7 pp`** | Sub-pixel NAIP crown-shadow texture became the `#1` forest-mask signal (`>52%` gain) while 800 m CWD anchored shrub/grass/conifer moisture niches. |
+| **9** | **NASA GEDI 500 m (`Iter 11`) + causal fire mask (`Iter 27`) + 25 m GEDI → 30 m LiDAR (`Iter 28`)** | Remote Sensing | Height **`-0.24 m`** (`Iter 11`) + **`-0.07 m` SR** (`Iter 27`); Exact cover **`8.88% -> 8.83%`** (`Iter 28`) | Direct canopy height physics (`r² = 0.748` zero-shot on exact NEON) plus zero false `>15 m` canopy in the 2020 Cameron Peak severe burn scar. |
+
+---
+
+## 2. Which Covariate Families Actually Carry the Signal?
+
+Extracting normalized variable importance directly from the live `_targets` production ensembles reveals **why** no single sensor suffices across Western US vegetation: every lifeform and structural attribute draws from a markedly different part of the multi-sensor stack.
+
+```{r covariate-family-heatmap, fig.width=10.2, fig.height=6.2}
+# Find flagship shrub & invasive models
+sh_sage <- Filter(function(m) identical(m$group_id, "big_sagebrush"), sh_mods)[[1]]
+iv_brte <- Filter(function(m) identical(m$group_id, "cheatgrass"), iv_mods)[[1]]
+
+imp_list <- list(
+  "30m Forest Mask\n(Exact GPS)"        = lgb_gain_df(mfm$final_fits$lightgbm),
+  "Tree Canopy Cover\n(Exact GPS)"      = mc_tree$variable_importance,
+  "30m LiDAR Pre-Model\n(25m GEDI)"     = lgb_gain_df(mlidar$final_fits$lightgbm),
+  "Total Basal Area\n(Fuzzed FIA+NEON)" = lgb_gain_df(tba$final_fits$lightgbm),
+  "Canopy Height\n(FIA+AIM+NEON)"       = mc_hgt$variable_importance,
+  "Shrub Cover\n(Exact GPS)"            = mfc$cover_shrub_pct$variable_importance,
+  "Perennial Grass\n(Exact GPS)"        = mfc$cover_peren_grass_pct$variable_importance,
+  "Annual Grass\n(Exact GPS)"           = mfc$cover_ann_grass_pct$variable_importance,
+  "Forb Cover\n(Exact GPS)"             = mfc$cover_forb_pct$variable_importance,
+  "Bare Soil\n(Exact GPS)"              = mfc$cover_bare_soil_pct$variable_importance,
+  "Big Sagebrush\n(Shrub Alliance)"     = sh_sage$variable_importance,
+  "Cheatgrass\n(Invasive Herb)"         = iv_brte$variable_importance
+)
+
+fam_levels <- c(
+  "1.2m NAIP Texture",
+  "4-Season Landsat C2",
+  "Sentinel-1 SAR",
+  "Sentinel-2 Red-Edge",
+  "25m GEDI -> 30m LiDAR",
+  "NASA GEDI 500m LiDAR",
+  "250m/500m Focal Context",
+  "PRISM 800m Normals & CWD",
+  "PRISM 4km & SoilGrids",
+  "3DEP Topo, Hydro & Location",
+  "Disturbance (10yr Traj + MTBS)"
+)
+
+imp_df <- bind_rows(lapply(names(imp_list), function(nm) {
+  df <- imp_list[[nm]] |>
+    filter(is.finite(importance), importance > 0) |>
+    mutate(family = cov_family(variable)) |>
+    group_by(family) |>
+    summarise(raw_imp = sum(importance), .groups = "drop") |>
+    mutate(
+      model = nm,
+      pct = 100 * raw_imp / sum(raw_imp)
+    )
+  df
+})) |>
+  filter(family %in% fam_levels) |>
+  tidyr::complete(
+    model = names(imp_list),
+    family = fam_levels,
+    fill = list(pct = 0)
+  ) |>
+  mutate(
+    model = factor(model, levels = names(imp_list)),
+    family = factor(family, levels = rev(fam_levels)),
+    lbl = ifelse(pct >= 3.0, sprintf("%.0f%%", pct), ifelse(pct >= 0.8, sprintf("%.1f", pct), ""))
+  )
+
+ggplot(imp_df, aes(x = model, y = family, fill = pct)) +
+  geom_tile(color = "white", linewidth = 0.6) +
+  geom_text(
+    aes(label = lbl, color = pct >= 26),
+    size = 2.75,
+    fontface = "bold",
+    show.legend = FALSE
+  ) +
+  scale_fill_gradientn(
+    colors = c("#f8fafc", "#e0f2fe", "#7dd3fc", "#0284c7", "#0a2540"),
+    values = scales::rescale(c(0, 5, 15, 30, 55)),
+    limits = c(0, 56),
+    name = "Share of Total Model Importance (%)"
+  ) +
+  scale_color_manual(values = c("FALSE" = "#0f172a", "TRUE" = "#ffffff")) +
+  labs(
+    title = "Covariate-Family Importance Share Across 12 Production Models",
+    subtitle = "Normalized variable importance (%) extracted directly from live _targets fits — illustrating exact-GPS vs. fuzzed-FIA scale separation",
+    x = NULL,
+    y = NULL
+  ) +
+  theme_vmap +
+  theme(
+    panel.grid = element_blank(),
+    axis.text.x = element_text(angle = 32, hjust = 1, size = 8.4, color = "#0a2540"),
+    axis.text.y = element_text(size = 9.0, color = "#0a2540"),
+    legend.position = "bottom",
+    legend.title = element_text(size = 9.2, color = "#334155")
+  )
+```
+
+### Top 5 Individual Predictors by Model
+
+```{r top-predictors-table}
+top_tbl <- bind_rows(lapply(names(imp_list), function(nm) {
+  df <- imp_list[[nm]] |>
+    arrange(desc(importance)) |>
+    slice_head(n = 5)
+  tibble::tibble(
+    Model = gsub("\n", " ", nm),
+    `Top 5 Predictors` = paste0("`", df$variable, "`", collapse = ", ")
+  )
+}))
+kable(top_tbl)
+```
+
+### Key Signal Insights From the Heatmap
+
+- **1.2 m NAIP sub-pixel texture dominates exact-GPS tree detection:** `naip_crown_contrast` (`25.9%`), `naip_shadow_frac` (`12.4%`), `naip_ndvi_sd` (`9.1%`), and `naip_nir_sd` (`3.3%`) together contribute **>52% of all LightGBM split gain** in `model_forest_mask`—because at 30 m optical resolution a dense irrigated pasture and a young conifer stand can share similar NDVI, whereas 1.2 m crown-and-shadow variance separates them cleanly.
+- **Exact-GPS tree cover requires genuine multi-sensor fusion:** No single family exceeds 35% in `model_cover_tree`—top predictors span Landsat SWIR1 (`#1`), Sentinel-1 VH × TCW (`#2`), 1.2 m NAIP crown contrast (`#3`), Sentinel-2 SWIR1 & fall CIre (`#4`, `#9`), winter Landsat EVI (`#5`), and the Step 6a 30 m LiDAR pre-model (`pred_lidar_rh98_30m`, `#15` overall / `#4` LightGBM gain in canopy-height Stage 1).
+- **Fuzzed FIA Total BA & Canopy Height lean on 500 m stand context + GEDI LiDAR:** Because public FIA plots are fuzzed ~0.5–1.0 mi, `tree_total_ba_model` puts `ls_d_ndvi_sum_fall_f500`, `ls_swir2_f500`, `s1_vh_db_f500`, and `gedi_rh98_x_cover` in its top 4 splits.
+- **Understory cover & invasive weeds separate by phenology and water balance:**
+  - **Shrub cover & Big Sagebrush:** Driven heavily by 800 m PRISM climatic water deficit (`prism800_cwd_mm`, `prism800_pet_mm`, summer precip) and fall/summer Landsat.
+  - **Annual grass & Cheatgrass (`BRTE`):** Driven by spring green-up (`ls_spring_ndvi`, `ls_spring_evi`), spring-to-summer senescence (`ls_d_ndvi_sum_spr`), elevation/summer heat, and 10-yr post-fire NBR disturbance recovery (`ls_traj_nbr_recovery`).
+  - **Bare soil:** Over half (`52%`) comes directly from 4-season Landsat soil-brightness & SWIR2 physics (`ls_swir2`, `ls_red`, `ls_tc_bright`).
+
+---
+
+## 3. Model Engine Choice vs. Data & Architecture Engineering
+
+How much accuracy came from ensembling `ranger` + `lightgbm` + `xgboost` via nested OOF convex stacking compared to feature engineering and target formulation?
+
+```{r engine-comparison-table}
+eng_tbl <- bind_rows(
+  mc_tree$engine_comparison |>
+    mutate(Target = "Exact Tree Cover (%)", Metric_Unit = "%"),
+  mc_hgt$engine_comparison |>
+    mutate(Target = "Canopy Height (m)", Metric_Unit = "m"),
+  tba$engine_comparison |>
+    mutate(Target = "Total Basal Area (m²/ha)", Metric_Unit = "m²/ha")
+) |>
+  select(Target, Model = model, N = n, RMSE = rmse, MAE = mae, `rsq_trad` = rsq_trad, Bias = bias) |>
+  mutate(
+    RMSE = sprintf("%.3f", RMSE),
+    MAE = sprintf("%.3f", MAE),
+    `rsq_trad` = sprintf("%.3f", `rsq_trad`),
+    Bias = sprintf("%+.3f", Bias)
+  )
+
+kable(eng_tbl)
+```
+
+- **Gradient boosting (`lightgbm` / `xgboost`) beats Random Forest (`ranger`) cleanly across every continuous target:** `-0.49%` exact cover RMSE (`7.86% -> 7.37%`), `-0.21 m` canopy height RMSE (`4.11 -> 3.90 m`), and `-0.3 m²/ha` Total BA RMSE (`10.6 -> 10.3 m²/ha`), with **`lightgbm + xgboost` earning `78%–99.6%` of the convex-stack weight** (`model_cover_tree`: `65% lgb / 28% xgb / 7% rf`; `model_canopy_height`: `26% lgb / 74% xgb / 0.4% rf`; `tree_total_ba_model`: `29% lgb / 49% xgb / 22% rf`; `model_forest_mask`: `43% lgb / 42% xgb / 15% rf`).
+- **Convex stacking provides reliable polish (`0.01–0.02` RMSE + lower variance across spatial folds), not miracles:** Total BA RMSE improved by **`-3.3 m²/ha`** across the 31-iteration roadmap (`13.6 -> 10.3 m²/ha`), whereas stacking over the best single booster accounts for **`~0.01–0.02 m²/ha`**. The lesson is clear: **getting the right labels, hurdle/compositional targets, and multi-sensor covariates mattered an order of magnitude more than squeezing the last 0.1% out of tree hyperparameters.**
+
+---
+
+## 4. The Single Largest Remaining Bottleneck: FIA Coordinate Fuzzing
+
+Every experiment in `vmap` points to the same hard ceiling on tree species and basal area accuracy: **public FIA ~0.5–1.0 mi coordinate fuzzing & swapping**.
+
+| Evaluation Test | Exact-GPS Plots (BLM AIM / NEON) | Fuzzed Public FIA Plots | Observed Fuzzing Penalty |
+| :--- | ---: | ---: | ---: |
+| **Strict-SR 11-Class Dominant Accuracy** | **`r sprintf("%.1f%%", 100 * latest$sr_dom_exact_acc)`** | `r sprintf("%.1f%%", 100 * latest$sr_dom_fuzzed_acc)` | **`r sprintf("%+.1f pp", 100 * (latest$sr_dom_fuzzed_acc - latest$sr_dom_exact_acc))`** |
+| **Full-Domain 11-Class Dominant Accuracy** | **`r sprintf("%.1f%%", 100 * latest$dom_exact_acc)`** | `r sprintf("%.1f%%", 100 * latest$dom_fuzzed_acc)` | **`r sprintf("%+.1f pp", 100 * (latest$dom_fuzzed_acc - latest$dom_exact_acc))`** |
+| **Zero-Shot 30 m LiDAR Height (`pred_lidar_rh98_30m`)** | **`r² = 0.748`** (exact NEON) | `r² = 0.497` (fuzzed FIA) | **`-0.251 r²`** |
+| **Exact AIM vs. All-Source Tree Canopy Cover RMSE** | **`r sprintf("%.2f%%", latest$sr_cover_tree_aim_rmse)`** (SR AIM) | `r sprintf("%.2f%%", latest$cover_tree_rmse)` (all incl. FIA) | **`+4.86%` RMSE** |
+
+Because exact-GPS models already reach **`r sprintf("%.1f%%", 100 * latest$dom_exact_acc)`** dominant accuracy (`r sprintf("%.1f%%", 100 * latest$sr_dom_exact_acc)` strict SR) and **`r sprintf("%.3f", latest$sr_cover_tree_aim_rsq_trad)` `rsq_trad`** on tree cover with our current 30 m covariate stack, unlocking true-coordinate FIA extractions behind the USFS firewall via our refreshed **FIA Spatial Data Services (SDS) Pathway A package** (`docs/fia_sds_request/`) is by far the highest-ROI remaining lever for Western tree species and basal area mapping.
+
+---
+
+## 5. What Did *Not* Help: Negative & Neutral Ablations
+
+Knowing what to revert or leave out proved just as valuable as knowing what to add:
+
+| Ablation Tested | Iteration / Step | Empirical Outcome | Decision & Lesson |
+| :--- | :---: | :--- | :--- |
+| **Adding `2000–2009` historical LFRDB NPS/USFS forest plots** | `Iter 20` | Overall dom. acc. **`-3.24 pp`** (`73.1% -> 69.9%`), exact acc. **`-6.05 pp`**, presence log-loss **`0.151 -> 0.176`** | **Reverted in `Iter 21`.** Pre-mountain-pine-beetle plots paired with modern imagery injected severe temporal label drift. |
+| **Adding `250 m / 500 m` focal covariates to exact-GPS 30 m tree cover** | `Iter 8` | Exact AIM cover RMSE worsened **`+0.74%`** (`12.14% -> 12.88%`, `R² 0.730 -> 0.683`) | **Fixed in `Iter 9` via dual-scale split.** Never feed coarse focal blur to exact-GPS 30 m models; keep focal context exclusively for fuzzed-FIA targets. |
+| **Feeding OOF shrub & bare-soil functional cover back into `model_forest_mask` / `model_cover_tree`** | `Step 7` | Forest-mask log-loss worsened **`0.418 -> 0.424`**; SR tree cover `rsq_trad` slipped **`0.425 -> 0.422`** | **Kept `feedback_into_tree_mask = false`.** Downstream models already access the raw 30 m multi-sensor stack directly; stacking noisy OOF understory predictions added variance without new signal. |
+| **Single-stage continuous regression on zero-inflated targets** | `Iters 1–12` (cover), `1–23` (BA/height) | `-2.58 m²/ha` strict-SR BA bias; false `2–5%` canopy floors in treeless meadows | **Replaced with two-stage hurdles** (`Iters 13 & 24`), cutting BA bias by **93%** and cover RMSE by **`-1.54%`**. |
+| **Gating continuous structure by the `>=10%` categorical forest mask** | `Iters 13–23` | Zeroed out `14,826` sparse `1–9%` woodland pixels on Niwot Ridge | **Decoupled in `Step 2` (`Iter 24`).** Reserve `>=10%` mask strictly for `dominant_group_id = 0`; let continuous BA/cover/height taper smoothly to zero via the hurdle probability and physical water/barren/urban gates. |
+| **Unscreened multi-year GEDI 500 m over recent megafires** | `Iters 11–26` | Imputed pre-fire `>15 m` canopy height inside the 2020 Cameron Peak burn scar | **Fixed in `Step 5` (`Iter 27`).** Causal disturbance masking (`mtbs_years_since_fire <= 4` or severe NBR drop `> 0.25`) cut severe-burn `>15 m` predictions to **`0.0%`**. |
+| **Fuzzed FIA `P2VEG` understory as fallback for closed-canopy weeds** | `Step 9` audit | Smoke tiles already showed realistic closed-canopy behavior (`cheatgrass <= 0.09%`, `forb 2.4–11.2%`, `shrub 6.3–14.7%` under `>=40%` tree canopy) | **Skipped fuzzed FIA understory.** Exact-GPS AIM + NEON `DP1.10058.001` (`N = 8,221`) generalized cleanly without introducing FIA fuzzing noise into understory maps. |
