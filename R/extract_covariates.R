@@ -630,6 +630,34 @@ compute_ecological_features <- function(x) {
     x$s1_vh_x_tcw_f500 <- as.numeric(x$s1_vh_db_f500) *
       as.numeric(x$ls_tc_wet_f500)
   }
+  # Causal post-disturbance mask on static NASA GEDI (mission archive ~2019-2023):
+  # Mask gedi_* to NA on recent severe disturbances (<= 4 yr MTBS burn or recent
+  # NBR drop > 0.25 within <= 4 yr) so native-NA GBDTs route via current-year
+  # optical, SAR, NAIP, and 10-yr trajectory bands rather than pre-fire LiDAR.
+  gedi_cols_present <- intersect(gedi_feature_names(), nm)
+  if (length(gedi_cols_present) > 0L) {
+    is_recent_fire <- if ("mtbs_years_since_fire" %in% nm) {
+      ysf_raw <- as.numeric(x$mtbs_years_since_fire)
+      !is.na(ysf_raw) & ysf_raw >= 0 & ysf_raw <= 4
+    } else {
+      rep(FALSE, nrow(x))
+    }
+    is_recent_drop <- if (
+      all(c("ls_traj_nbr_drop10", "ls_traj_yrs_since_min_nbr") %in% nm)
+    ) {
+      drp <- as.numeric(x$ls_traj_nbr_drop10)
+      ysm <- as.numeric(x$ls_traj_yrs_since_min_nbr)
+      !is.na(drp) & drp > 0.25 & !is.na(ysm) & ysm <= 4
+    } else {
+      rep(FALSE, nrow(x))
+    }
+    gedi_dist_mask <- is_recent_fire | is_recent_drop
+    if (any(gedi_dist_mask)) {
+      for (gc in gedi_cols_present) {
+        x[[gc]][gedi_dist_mask] <- NA_real_
+      }
+    }
+  }
   if (all(c("gedi_rh50_mean", "gedi_rh98_mean") %in% nm)) {
     x$gedi_canopy_ratio <- as.numeric(x$gedi_rh50_mean) /
       pmax(as.numeric(x$gedi_rh98_mean), 1.0)

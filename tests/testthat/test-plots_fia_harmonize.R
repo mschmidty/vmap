@@ -165,8 +165,44 @@ test_that("harmonize_plots joins ecoregion strata and links species tables", {
 
   expect_equal(nrow(h$plots), 1L)
   expect_equal(h$plots$ecoregion_l3, "Southern Rockies")
+  expect_true(h$plots$in_pilot_aoi[[1]])
   expect_equal(h$plots$canopy_cover_pct, 100.0)
   expect_equal(nrow(h$species), 1L)
   expect_equal(h$species$plot_id, "blm_aim:P1")
   expect_equal(h$species$obs_year, 2024L)
+
+  # Buffer plot outside pilot AOI gets real EPA L3 stratum from ecoregions_sf while in_pilot_aoi == FALSE
+  buf_eco <- sf::st_sf(
+    ecoregion_l3_code = c("21", "20"),
+    ecoregion_l3 = c("Southern Rockies", "Colorado Plateaus"),
+    geometry = sf::st_sfc(
+      sf::st_geometry(aoi)[[1]],
+      sf::st_polygon(list(rbind(
+        c(-825000, 1924515),
+        c(-814515, 1924515),
+        c(-814515, 1933515),
+        c(-825000, 1933515),
+        c(-825000, 1924515)
+      ))),
+      crs = "EPSG:5070"
+    )
+  )
+  p_buf <- p_aim
+  p_buf$plot_id <- "blm_aim:P2"
+  p_buf$source_plot_id <- "PK2"
+  sf::st_geometry(p_buf) <- sf::st_sfc(
+    sf::st_point(c(-820000, 1929000)),
+    crs = "EPSG:5070"
+  )
+  h2 <- harmonize_plots(
+    list(dplyr::bind_rows(p_aim, p_buf)),
+    list(sp_aim),
+    aoi,
+    ecoregions_sf = buf_eco
+  )
+  expect_equal(h2$plots$in_pilot_aoi, c(TRUE, FALSE))
+  expect_equal(
+    h2$plots$ecoregion_l3,
+    c("Southern Rockies", "Colorado Plateaus")
+  )
 })

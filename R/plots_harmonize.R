@@ -15,7 +15,13 @@
 #' @return A list with `plots` (`sf` point tibble in `crs`) and `species`
 #'   (tibble keyed by `source`, `source_plot_id`, `plot_id`, `obs_year`,
 #'   `species_code`).
-harmonize_plots <- function(plot_list, species_list, aoi, crs = "EPSG:5070") {
+harmonize_plots <- function(
+  plot_list,
+  species_list,
+  aoi,
+  crs = "EPSG:5070",
+  ecoregions_sf = NULL
+) {
   non_empty_plots <- purrr::keep(plot_list, ~ !is.null(.x) && nrow(.x) > 0L)
   if (length(non_empty_plots) == 0L) {
     stop("No plot records available to harmonize.", call. = FALSE)
@@ -37,6 +43,12 @@ harmonize_plots <- function(plot_list, species_list, aoi, crs = "EPSG:5070") {
     "cover_bare_soil_pct"
   )
 
+  eco_join_sf <- if (!is.null(ecoregions_sf) && nrow(ecoregions_sf) > 0L) {
+    ecoregions_sf
+  } else {
+    aoi
+  }
+
   plots <- dplyr::bind_rows(non_empty_plots) |>
     dplyr::distinct(.data$source, .data$source_plot_id, .keep_all = TRUE) |>
     dplyr::mutate(
@@ -49,14 +61,15 @@ harmonize_plots <- function(plot_list, species_list, aoi, crs = "EPSG:5070") {
         NA_real_,
         .data$canopy_height_m
       )
-    ) |>
+    )
+  plots$in_pilot_aoi <- lengths(sf::st_intersects(plots, aoi)) > 0L
+  plots <- plots |>
     sf::st_join(
-      aoi |> dplyr::select("ecoregion_l3_code", "ecoregion_l3"),
+      eco_join_sf |> dplyr::select("ecoregion_l3_code", "ecoregion_l3"),
       join = sf::st_intersects,
       left = TRUE
     ) |>
     dplyr::mutate(
-      in_pilot_aoi = !is.na(.data$ecoregion_l3),
       ecoregion_l3_code = dplyr::coalesce(.data$ecoregion_l3_code, "buffer"),
       ecoregion_l3 = dplyr::coalesce(.data$ecoregion_l3, "buffer")
     ) |>

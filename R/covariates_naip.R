@@ -191,8 +191,15 @@ extract_naip_texture_at_plots <- function(
       if (length(hits) == 0L) {
         next
       }
-      # Prefer flight closest in year to plot obs_year (breaks ties by newest)
-      best_h <- hits[[which.min(abs(feat_yrs[hits] - obs_yrs[[j]]))]]
+      # Causal NAIP flight selection: prefer flights <= obs_year (closest prior/same-year)
+      # to avoid matching post-disturbance NAIP to pre-disturbance field observations;
+      # fall back to closest available flight when no earlier flight exists.
+      prior_hits <- hits[feat_yrs[hits] <= obs_yrs[[j]]]
+      best_h <- if (length(prior_hits) > 0L) {
+        prior_hits[[which.max(feat_yrs[prior_hits])]]
+      } else {
+        hits[[which.min(abs(feat_yrs[hits] - obs_yrs[[j]]))]]
+      }
       ft <- feats[[best_h]]
       fid <- ft$id
       plot_item_id[[idx[[j]]]] <- fid

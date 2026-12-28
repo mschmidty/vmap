@@ -165,7 +165,14 @@ make_spatial_temporal_splits <- function(
 
   assign_block_folds <- function(sf_subset, v_k, cellsize_m, seed_i) {
     set.seed(seed_i)
-    n_k <- min(as.integer(v_k), nrow(sf_subset))
+    n_sub <- nrow(sf_subset)
+    if (n_sub <= as.integer(v_k)) {
+      return(tibble::tibble(
+        plot_key = as.character(sf_subset[[grouping_col]]),
+        fold = sample.int(as.integer(v_k), n_sub, replace = FALSE)
+      ))
+    }
+    n_k <- as.integer(v_k)
     cv <- tryCatch(
       spatialsample::spatial_block_cv(
         sf_subset,

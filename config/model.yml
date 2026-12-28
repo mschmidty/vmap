@@ -12,7 +12,7 @@ cv:
   default_block_size_m: 50000
   temporal_holdout_year: 2024
   grouping_col: "plot_id"
-  strata_col: null
+  strata_col: "ecoregion_l3"
 
 targets:
   canopy_cover:
@@ -79,7 +79,7 @@ registry:
   board_path: "outputs/model_board"
   pin_name: "vmap_trees_sr"
   ledger_path: "experiments/runs.csv"
-  run_label: "Step 4: Stage 2 Compositional BA Shares (Pie x Slice) & Visit-Normalized Weights"
+  run_label: "Step 5: +50km FIA/UT/GEDI Buffer, GEDI sens>=0.95, Causal Disturbance Mask & 4 Smoke Tiles"
   max_versions: 10
 
 terra:

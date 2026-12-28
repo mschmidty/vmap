@@ -228,6 +228,12 @@ test_that("assemble_training_table harmonizes tree_height_m and computes all 15 
   # Unburned MTBS NA becomes monotonic ceiling 100; spring snow-masked flag tracks NA
   expect_equal(tbl$mtbs_years_since_fire, c(100.0, 4.0, 100.0, 12.0, 100.0))
   expect_equal(tbl$ls_spring_snow_masked, c(1, 0, 0, 1, 0))
+  # Causal post-disturbance mask nulls static GEDI on <= 4 yr burn (row 2) only
+  expect_true(
+    is.na(tbl$gedi_rh98_mean[[2]]) && is.na(tbl$gedi_rh98_x_cover[[2]])
+  )
+  expect_equal(tbl$gedi_rh98_mean[[1]], 20.0)
+  expect_equal(tbl$gedi_rh98_mean[[4]], 20.0)
 
   # All 15 derived ecological features present and finite
   expect_true(all(ecological_feature_names() %in% names(tbl)))

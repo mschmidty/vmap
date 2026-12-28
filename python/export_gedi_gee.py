@@ -28,7 +28,12 @@ def build_l2a_mean_image(region: ee.Geometry) -> ee.Image:
     """Build 4-band GEDI L2A 500 m height means image for one sub-tile."""
 
     def mask_l2a(img: ee.Image) -> ee.Image:
-        q = img.select("quality_flag").eq(1).And(img.select("degrade_flag").eq(0))
+        q = (
+            img.select("quality_flag")
+            .eq(1)
+            .And(img.select("degrade_flag").eq(0))
+            .And(img.select("sensitivity").gte(0.95))
+        )
         return (
             img.select(["rh98", "rh75", "rh50", "rh25"])
             .updateMask(q)
@@ -52,7 +57,12 @@ def build_l2a_stats_image(region: ee.Geometry) -> ee.Image:
     """Build 2-band GEDI L2A 500 m rh98 p90 and SD image for one sub-tile."""
 
     def mask_rh98(img: ee.Image) -> ee.Image:
-        q = img.select("quality_flag").eq(1).And(img.select("degrade_flag").eq(0))
+        q = (
+            img.select("quality_flag")
+            .eq(1)
+            .And(img.select("degrade_flag").eq(0))
+            .And(img.select("sensitivity").gte(0.95))
+        )
         return img.select(["rh98"]).updateMask(q).toFloat()
 
     ic = (
@@ -81,7 +91,12 @@ def build_l2b_image(region: ee.Geometry) -> ee.Image:
     """Build 3-band GEDI L2B 500 m cover/PAI/FHD image for one sub-tile."""
 
     def mask_l2b(img: ee.Image) -> ee.Image:
-        q = img.select("l2b_quality_flag").eq(1).And(img.select("degrade_flag").eq(0))
+        q = (
+            img.select("l2b_quality_flag")
+            .eq(1)
+            .And(img.select("degrade_flag").eq(0))
+            .And(img.select("algorithmrun_flag").eq(1))
+        )
         return (
             img.select(["cover", "pai", "fhd_normal"])
             .updateMask(q)

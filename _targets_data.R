@@ -136,6 +136,24 @@ list(
     }
   ),
   tar_target(
+    staged_buffer_ecoregions,
+    stage_if_missing(
+      file.path(
+        data_config$processed_dir,
+        sprintf("buffer_ecoregions%s.qs2", aim_buffer_suffix)
+      ),
+      function() {
+        fetch_ecoregion_aoi(
+          l3_codes = NULL,
+          source_url = data_config$study_area$epa_l3_url,
+          crs = data_config$grid$crs,
+          filter_sf = aim_acquisition_aoi
+        )
+      }
+    ),
+    format = "file"
+  ),
+  tar_target(
     staged_aim_plots,
     stage_if_missing(
       file.path(
@@ -241,12 +259,15 @@ list(
     stage_save(
       extract_fia_sqlite(
         db_paths = fia_db_paths,
-        aoi = stage_read(staged_pilot_aoi),
+        aoi = aim_acquisition_aoi,
         min_year = data_config$temporal$plot_min_year,
         crs = data_config$grid$crs,
         ft2_ac_to_m2_ha = data_config$data_sources$fia$ft2_ac_to_m2_ha
       ),
-      file.path(data_config$processed_dir, "fia_data.qs2")
+      file.path(
+        data_config$processed_dir,
+        sprintf("fia_data%s.qs2", aim_buffer_suffix)
+      )
     ),
     format = "file"
   ),
@@ -286,7 +307,8 @@ list(
         plot_list = list(aim_p, rip_p, neon$plots, lfrdb$plots, fia$plots),
         species_list = list(aim_s, neon$species, lfrdb$species, fia$species),
         aoi = stage_read(staged_pilot_aoi),
-        crs = data_config$grid$crs
+        crs = data_config$grid$crs,
+        ecoregions_sf = stage_read(staged_buffer_ecoregions)
       )
       stage_save(
         h,
@@ -638,7 +660,7 @@ list(
   tar_target(
     staged_gedi_regional,
     build_gedi_regional_raster(
-      aoi_sf = stage_read(staged_pilot_aoi),
+      aoi_sf = aim_acquisition_aoi,
       out_path = data_config$data_sources$gedi$regional_path,
       scale = data_config$data_sources$gedi$scale_m,
       crs = data_config$grid$crs,
@@ -652,7 +674,8 @@ list(
       plots_sf = extract_target_plots,
       out_path = file.path(data_config$processed_dir, "cov_gedi.qs2"),
       extract_fn = extract_gedi_at_plots,
-      gedi_raster_path = staged_gedi_regional
+      gedi_raster_path = staged_gedi_regional,
+      force = TRUE
     ),
     format = "file"
   ),
@@ -686,7 +709,7 @@ list(
       plots_sf = extract_target_plots,
       out_path = file.path(data_config$processed_dir, "cov_naip.qs2"),
       extract_fn = extract_naip_texture_at_plots,
-      min_year = 2019L,
+      min_year = 2015L,
       max_year = 2025L,
       overview_level = 1L,
       workers = 12L
@@ -697,26 +720,76 @@ list(
   # 9x9 km aligned 30m smoke-tile covariate COG stack for prediction verification
   tar_target(
     smoke_cov_stack_2024,
-    build_covariate_stack_tile(
-      template_grid = make_template_grid(
-        bbox = smoke_grid_spec$bbox,
-        crs = smoke_grid_spec$crs,
-        res = smoke_grid_spec$resolution[[1]],
-        origin = smoke_grid_spec$origin
-      ),
-      year = data_config$temporal$prediction_year,
-      config = data_config,
-      mtbs_perims = stage_read(staged_mtbs_perims),
-      out_dir = sprintf(
+    {
+      # Refresh GEDI band on niwot_subalpine whenever staged_gedi_regional updates
+      niwot_dir <- sprintf(
         "outputs/covariates/smoke_%d",
         data_config$temporal$prediction_year
-      ),
-      summer_landsat_path = sprintf(
-        "outputs/covariates/landsat_smoke_%d.tif",
-        data_config$temporal$prediction_year
-      ),
-      regional_gedi_path = staged_gedi_regional
-    ),
+      )
+      niwot_gedi <- file.path(niwot_dir, "gedi_500m.tif")
+      if (
+        file.exists(niwot_gedi) &&
+          file.mtime(staged_gedi_regional) > file.mtime(niwot_gedi)
+      ) {
+        unlink(niwot_gedi)
+      }
+      build_covariate_stack_tile(
+        template_grid = make_template_grid(
+          bbox = smoke_grid_spec$bbox,
+          crs = smoke_grid_spec$crs,
+          res = smoke_grid_spec$resolution[[1]],
+          origin = smoke_grid_spec$origin
+        ),
+        year = data_config$temporal$prediction_year,
+        config = data_config,
+        mtbs_perims = stage_read(staged_mtbs_perims),
+        out_dir = niwot_dir,
+        summer_landsat_path = sprintf(
+          "outputs/covariates/landsat_smoke_%d.tif",
+          data_config$temporal$prediction_year
+        ),
+        regional_gedi_path = staged_gedi_regional
+      )
+    },
+    format = "file"
+  ),
+  tar_target(
+    smoke_tiles_cov_stacks_2024,
+    {
+      extra_specs <- smoke_tile_grid_specs[setdiff(
+        names(smoke_tile_grid_specs),
+        "niwot_subalpine"
+      )]
+      paths_all <- purrr::imap(extra_specs, function(sp, tid) {
+        tile_dir <- sprintf(
+          "outputs/covariates/smoke_%s_%d",
+          tid,
+          data_config$temporal$prediction_year
+        )
+        tile_gedi <- file.path(tile_dir, "gedi_500m.tif")
+        if (
+          file.exists(tile_gedi) &&
+            file.mtime(staged_gedi_regional) > file.mtime(tile_gedi)
+        ) {
+          unlink(tile_gedi)
+        }
+        build_covariate_stack_tile(
+          template_grid = make_template_grid(
+            bbox = sp$bbox,
+            crs = sp$crs,
+            res = sp$resolution[[1]],
+            origin = sp$origin
+          ),
+          year = data_config$temporal$prediction_year,
+          config = data_config,
+          mtbs_perims = stage_read(staged_mtbs_perims),
+          out_dir = tile_dir,
+          summer_landsat_path = NULL,
+          regional_gedi_path = staged_gedi_regional
+        )
+      })
+      unname(unlist(paths_all))
+    },
     format = "file"
   )
 )
